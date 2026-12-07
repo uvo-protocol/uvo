@@ -1,6 +1,6 @@
 # UVO — Master Plan (consolidated)
 
-Sources: the concept conversation (`../chatgpt-transcript-predictia-criptomonedelor-2026-12-07.md`)
+Sources: the concept conversation (`../research/provenance/chatgpt-transcript-predictia-criptomonedelor-2026-12-07.md`)
 + the five research reports in `../research/`. Where the concept and the research disagree,
 **the research wins** (it is VERIFIED against the real trees).
 

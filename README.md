@@ -4,18 +4,21 @@
 > An open, implementation-neutral standard for representing, owning, authorizing,
 > transferring, exchanging and settling value across independent economic domains.
 
-Status: **Concept v0.1 → Genesis (research + engineering phase)**. Nothing here is
-validated, audited, or production-ready. This repository is **not** a token, a chain,
-or a money service.
+Status: **Genesis v0.1.0 — specification + reference implementation.** The Rust core, the
+deterministic execution engine, the frozen conformance corpus with two independent
+implementations, the invariant suite and the formal model are all in this repository and
+green. It is **not** a token, a chain, a network or a money service, and it is not audited:
+read `docs/limitations.md` before relying on anything.
 
 ---
 
 ## 1. What this repository is
 
-`E:\gh\uvo` is the home of the **UVO project**: the specification, the research
-dossier, the plan, and (soon) the Rust reference implementation. It is deliberately
-**independent** of Codwen/DEZUX: Codwen is planned to be the *first ecosystem to adopt
-it*, not its owner.
+`E:\gh\uvo` is the home of the **UVO project**: the specification (`spec/`), the reference
+implementation (`crates/`, `apps/`), the conformance corpus (`conformance/`), the formal
+model (`formal/`), the SDKs (`sdk/`) and the research dossier (`research/`, `docs/`). It is
+deliberately **independent** of Codwen/DEZUX: Codwen is the *first ecosystem to adopt it*,
+not its owner.
 
 The identity/security layer is **not reinvented** — UVO builds on the existing **HIDE**
 protocol (`E:\gh\HIDE`, `github.com/hide-protocol/hide`).
@@ -32,23 +35,33 @@ independently implementable even if its original creators disappear.
 ```
 uvo/
 ├── README.md                          ← this file
-├── PROMPT-NEW-CHAT.md                 ← the kickoff prompt for the build chat
-├── docs/
-│   ├── 00-master-plan.md              ← consolidated plan (goal, phases, invariants, DoD)
-│   ├── 01-research-synthesis.md       ← what the 5 research reports concluded
-│   └── 02-parallel-build-plan.md      ← wave/subagent plan, one writer per file
-├── research/                          ← raw, evidence-backed research (READ THESE FIRST)
+├── AGENTS.md                          ← the first file an agent reads
+├── Cargo.toml / rust-toolchain.toml   ← the Rust workspace (MSRV 1.88; unsafe forbidden)
+├── crates/                            ← 11 crates: uvo-types … uvo-storage
+├── apps/uvo-cli                       ← genesis, conformance run/verify, state commitment
+├── apps/uvo-node                      ← local experimental HTTP service (no network)
+├── spec/                              ← the normative specification, indexed by spec/registry.json
+├── conformance/                       ← frozen vectors + the differential harness
+│   ├── harness/run.mjs                ← runs every implementation against every vector
+│   └── implementations/independent-js ← a second implementation; imports no uvo-* crate
+├── sdk/                               ← node, python, go, wasm
+├── formal/tla                         ← the TLA+ transition model (+ its TLC config)
+├── fuzz/                              ← cargo-fuzz targets and a seeded corpus
+├── benchmarks/                        ← throughput / latency / state growth
+├── docs/                              ← plan, limitations, invariants-status, threat & trust models
+├── governance/                        ← contribution levels and recorded decisions
+├── site/                              ← the Astro documentation site
+├── research/                          ← evidence-backed research reports (READ THESE FIRST)
 │   ├── hide-inventory.md              ← what HIDE implements + gaps (VERIFIED, file:line)
 │   ├── codai-inventory.md             ← Codwen integration seams + gaps
 │   ├── axiom-inventory.md             ← Axiom relevance (prior art, not a dependency)
 │   ├── standard-inventory.md          ← Codwen Standard onboarding recipe
-│   └── web-research.md                ← external standards (NIST/MiCA/ILP/DID/AP2/…)
-└── cross-repo-docs/                   ← documentation/decisions to LAND in sibling repos
-    ├── LANDING-MANIFEST.md            ← exact target path per file + landing rules
-    ├── HIDE/…                          ← docs/integrations/uvo.md
-    ├── axiom/…                         ← docs/adr/0002, 0003
-    ├── standard/…                      ← docs/integrations/uvo.md
-    └── codai/…                         ← docs/decisions/0008-uvo-adoption.md
+│   ├── web-research.md                ← external standards (NIST/MiCA/ILP/DID/AP2/…)
+│   └── provenance/                    ← the concept conversation + the kickoff prompt, unedited
+└── cross-repo-docs/                   ← documentation/decisions landed in sibling repos
+    ├── LANDING-MANIFEST.md            ← where each document is, per repo
+    ├── LANDING-BRIEF.md               ← what it takes to land each one, and whose call it is
+    ├── HIDE/…  axiom/…  standard/…  codai/…
 ```
 
 ## 4. Non-negotiable principles (from the concept)
@@ -63,12 +76,19 @@ uvo/
 - Normative specifications are public; at least **two independent implementations**
   must agree on the same valid/invalid vectors before 1.0.
 
-## 5. How to use this repository right now
+## 5. How to build and verify it right now
 
-1. Read `docs/00-master-plan.md` (what to build, in what order).
-2. Read `docs/01-research-synthesis.md` (what is reusable, what is missing, what is risky).
-3. Read `docs/02-parallel-build-plan.md` (how to parallelise the build).
-4. Paste `PROMPT-NEW-CHAT.md` into a **fresh chat** to start the build.
+```sh
+cargo test --workspace                                     # units + INV-01..INV-20 + property tests
+cargo run -p uvo-cli -- genesis                            # the Genesis scenario; prints the conservation proof
+node conformance/harness/run.mjs --require-complete         # both implementations, every frozen vector
+cargo +nightly fuzz run canonical_decode -- -runs=100000    # the fuzz targets
+```
+
+Read `docs/00-master-plan.md` for the plan of record and `docs/02-parallel-build-plan.md` for
+how the build was parallelised. Read `docs/limitations.md` **before** claiming any property of
+this code: it lists every property that is not proven. `research/provenance/` keeps the original
+concept conversation and the kickoff prompt that started the build, unedited.
 
 ## 6. Licensing & governance (proposed, not final)
 

@@ -12,7 +12,7 @@
   **UNVERIFIED / EXPECTED** (reasoned from prior knowledge or a page that could not be extracted).
   Every concrete claim carries a URL.
 - **Context source for the project's own claims:** the ChatGPT transcript at
-  `E:\gh\uvo\chatgpt-transcript-predictia-criptomonedelor-2026-12-07.md` (read in this session).
+  `E:\gh\uvo\research\provenance\chatgpt-transcript-predictia-criptomonedelor-2026-12-07.md` (read in this session).
 
 > Scope note: this is **research only**. No UVO/HIDE repository was created or modified. The single
 > artifact written is this file.
