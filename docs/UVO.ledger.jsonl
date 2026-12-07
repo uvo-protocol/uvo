@@ -1,1 +1,2 @@
 {"v":1,"id":"01M982FQD9HQ6YC61YCQ2ESCRB","ts":"2026-12-07T10:58:39.657Z","by":"vladu@DRAGOS","op":"add","key":"UVO-0001","set":{"title":"Reference engine, invariants and Genesis","status":"done"},"hash":"4cf82dad151f3eb8"}
+{"v":1,"id":"01M982FSS36J43EH6WE6SCQ1RD","ts":"2026-12-07T10:58:42.083Z","by":"vladu@DRAGOS","op":"add","key":"UVO-0002","set":{"title":"Differential conformance: two independent implementations","status":"done"},"hash":"5ef9e31d10b3c1b2"}
