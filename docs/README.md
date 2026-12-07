@@ -25,8 +25,9 @@ Start here, then follow the path that matches what you need.
 - `threat-model.md` — the threat register and the mitigations that exist.
 - `trust-model.md` — what each deployment profile assumes about its peers.
 - `invariants-status.md` — the honest status of every property.
-- `mutation-testing.md` — what happens when the engine's code is deliberately broken: the measured
-  kill rate (74 mutants, 71 caught, 0 surviving), the history of the 30 that once survived and the
+- `mutation-testing.md` — what happens when the code is deliberately broken: the measured kill rate
+  over the library crates and the CLI (643 mutants, 573 caught, 70 unviable, 0 surviving), how the
+  scope was widened crate by crate, the history of the 30 engine mutants that once survived and the
   test now pinning each, and the blocking CI gate, so the tests are not taken on trust.
 - `limitations.md` — the unaudited and unimplemented surface.
 - `decisions/` — one record per normative change; `../governance/DECISIONS.md` is the index of every

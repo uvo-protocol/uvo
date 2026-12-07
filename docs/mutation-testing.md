@@ -1,16 +1,19 @@
-# Mutation testing of the UVO engine
+# Mutation testing of the UVO codebase
 
 Mutation testing answers one question the ordinary test suite cannot: **is the
-test suite actually testing anything?** cargo-mutants edits the engine's source
-(flips a `&&` to `||`, deletes a `!`, replaces a function body with `Ok(())`,
+test suite actually testing anything?** cargo-mutants edits the source under
+test (flips a `&&` to `||`, deletes a `!`, replaces a function body with `Ok(())`,
 and so on), rebuilds, and re-runs the whole test suite. If the suite still
 passes, the mutant **survived** -- the edited behaviour is not pinned by any
 test, and the invariant that mutant belongs to is effectively unverified.
 
 For UVO this matters directly: `crates/uvo-execution/tests/invariants.rs` holds
 40 tests (INV-01..INV-20, each with a positive and a negative half) that claim to
-pin the engine. A surviving mutant in `crates/uvo-execution/src/lib.rs` is an
-invariant whose test does not actually test it.
+pin the engine, so a surviving mutant in `crates/uvo-execution/src/lib.rs` is an
+invariant whose test does not actually test it. The gate now covers **every
+library crate and the CLI** -- 14 files, listed under Configuration -- because
+the same question applies to the canonical codec, the authority rules, the
+transaction model, the HIDE adapter and the conformance runner.
 
 ## How to run it
 
@@ -20,17 +23,20 @@ One-time tool install (cargo-mutants is the only extra tool):
 
 Then, from the repository root:
 
-    # Raw run. --timeout is a per-mutant wall-clock bound, in seconds.
-    cargo mutants -p uvo-execution --timeout 120
+    # Raw run. --timeout is a per-mutant wall-clock bound, in seconds; which
+    # files are mutated comes from .cargo/mutants.toml.
+    cargo mutants --workspace --timeout 120
 
     # The gate wrapper: same run, then FAILS if any mutant survived.
     node scripts/check-mutants.mjs
 
-The wrapper adds `-p uvo-execution` and `--timeout 120` when you do not pass
-them, forwards everything else to cargo-mutants, and exits `1` if any mutant
-survived, `0` if all were caught, `2` if the run produced no report. It is a
-**blocking gate**: the `mutation` job in `.github/workflows/ci.yml` runs it on
-every push, so a pull request that leaves a mutant alive fails CI.
+The wrapper adds `--workspace` and `--timeout 120` when you do not pass them,
+forwards everything else to cargo-mutants, and exits `1` if any mutant survived,
+`0` if all were caught, `2` if the run produced no report. `--workspace` is not
+decoration: the scope spans several packages, and a single `-p` would mutate only
+one of them while the gate still reported success. It is a **blocking gate**: the
+`mutation` job in `.github/workflows/ci.yml` runs it on every push, so a pull
+request that leaves a mutant alive fails CI.
 
 Narrow a run while iterating (for example while writing the test that kills one
 survivor), or re-check a group with a regex alternation:
@@ -45,13 +51,30 @@ files that matter are `missed.txt` (survivors) and `caught.txt`.
 
 `.cargo/mutants.toml` scopes the run:
 
-- `examine_globs = ["crates/uvo-execution/src/lib.rs"]` -- the engine is the only
-  mutation target; the tests are the oracle that must catch each mutant.
-- `test_package = ["uvo-execution"]` -- run the crate's own tests: the unit tests
-  in `src/lib.rs` plus the tests in `tests/invariants.rs`.
+- `examine_globs` -- the 14 mutation targets: the eleven library crates that
+  carry logic (`uvo-execution`, `uvo-types`, `uvo-crypto`, `uvo-ownership`,
+  `uvo-value`, `uvo-state`, `uvo-storage`, `uvo-authority`, `uvo-transaction`,
+  `uvo-format`, `uvo-hide`) and the CLI's three sources (`main.rs`, `genesis.rs`,
+  `conformance.rs`). Only library and binary sources: the tests are the oracle
+  that must catch each mutant, so mutating them would prove nothing.
+- `test_package` is **deliberately NOT set**. It runs ONE package's tests for
+  EVERY mutant, which is wrong the moment the scope spans more than one crate;
+  with it unset, cargo-mutants runs the tests of the package each mutant belongs
+  to, which is what the gate needs.
+- `exclude_re` -- the mutants that are **provably equivalent**, each with the
+  reason it cannot be killed. Today there are three classes: the five
+  `replace | with ^ in Encoder::write_head` and the one in `Encoder::bool`
+  (OR and XOR agree because the `major << 5` bits and the additional-information
+  bits never overlap), and
+  `HybridVerifier::algorithm -> u16 with 1` (the constant it returns IS 1).
+  Nothing else is excluded: an exclusion without a proof is a hidden survivor.
 - `output = "target"` -- write the report under `/target/`, which the repository
   already ignores (a bare `mutants.out/` in the repository root is not ignored).
 - `minimum_test_timeout = 60.0` -- a floor on the auto-computed test timeout.
+
+Adding a file here is the LAST step for its crate, never the first: the gate must
+be green at every commit, so the survivors in a newly covered file have to be
+killed (by tests, not by exclusion) before the file is listed.
 
 Note on cargo-mutants 27.1.0: the configuration file has **no `timeout` key** --
 `cargo mutants --emit-schema config` rejects it as an unknown field. The
@@ -60,35 +83,93 @@ the documented commands pass explicitly.
 
 ## Latest measured result -- 2026-12-07 (green)
 
-Command:
+Command -- the gate, exactly as CI runs it:
 
-    cargo mutants -p uvo-execution --timeout 120 -j 4
+  node scripts/check-mutants.mjs
 
 Environment: cargo-mutants 27.1.0, rustc/cargo 1.99.0, Windows,
-`stable-x86_64-pc-windows-msvc`. Runtime: 4m.
+`stable-x86_64-pc-windows-msvc`. Runtime: **30m for the whole 14-file scope**.
 
 Summary line (verbatim):
 
-    74 mutants tested in 4m: 71 caught, 3 unviable
+  643 mutants tested in 30m: 573 caught, 70 unviable
+
+The wrapper's own summary (verbatim), and its exit status:
+
+  check-mutants summary
+    generated : 643
+    caught    : 573
+    missed    : 0
+    unviable  : 70
+    timeout   : 0
+
+  check-mutants: PASS - every generated mutant was caught.
+  GATE_EXIT=0
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 74    | mutants the tool created from `src/lib.rs`                       |
-| caught    | 71    | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 643   | mutants the tool created from the 14 files in the scope           |
+| caught    | 573   | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
-| unviable  | 3     | the mutated code did not compile (not a test-quality signal)      |
+| unviable  | 70    | the mutated code did not compile (not a test-quality signal)      |
 | timeout   | 0     | no mutant exceeded the 120 s bound                                |
 
-Mutation score (caught / viable mutants) = **71 / 71 = 100 %**. Counting the
-three unviable mutants as generated code, 71 / 74 = 95.9 % of all mutants were
+Mutation score (caught / viable mutants) = **573 / 573 = 100 %**. Counting the
+70 unviable mutants as generated code, 573 / 643 = 89.1 % of all mutants were
 caught.
 
-The three unviable mutants (the mutated expression has no `Default`, so it does
-not compile) are unchanged:
+The 70 unviable mutants are all the same mutator -- "replace the body with
+`Default::default()`" -- applied to a function whose return type has no
+`Default` (`Device`, `Identity`, `Signature`, `VerifyingIdentity`, `TxBody`,
+`Decision`, and the id newtypes, none of which derive it). They are not a
+test-quality signal: there is no behaviour to pin, because the mutant does not
+compile.
 
-    src/lib.rs:147  replace <impl From<UvoError> for Rejection>::from -> Self with Default::default()
-    src/lib.rs:166  replace signer_identities -> BTreeSet<EntityId> with BTreeSet::from_iter([Default::default()])
-    src/lib.rs:171  replace apply -> Result<State, Rejection> with Ok(Default::default())
+## Programme history: how the scope was widened crate by crate
+
+The gate was never left red between slices. Each file was added to
+`examine_globs` only once a preliminary run over it reported `missed 0`, and the
+slice was then re-run as a whole before being committed. The measured per-slice
+totals, each from its own run:
+
+| Slice | Files covered | Mutants tested | Caught | Unviable | Missed |
+| --- | --- | --- | --- | --- | --- |
+| 0 | `uvo-execution` (the engine) | 74 | 71 | 3 | 0 |
+| 1 | + `uvo-types`, `uvo-crypto`, `uvo-ownership` | 131 | 119 | 12 | 0 |
+| 2 | + `uvo-value`, `uvo-state`, `uvo-storage` | 228 | 202 | 26 | 0 |
+| 3 | + `uvo-authority`, `uvo-transaction` | 361 | 318 | 43 | 0 |
+| 4 | + `uvo-format` | 173 | 167 | 6 | 0 |
+| 5 | + `uvo-hide`, the CLI | 109 | 88 | 21 | 0 |
+| all | the 14 files, the gate itself | 643 | 573 | 70 | 0 |
+
+Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
+"all" row is the gate over the union of every slice.
+
+The kinds of survivor that turned up, and what now pins each:
+
+- **Codec boundaries** (`uvo-format`): every header boundary (23/24, 255/256,
+  65535/65536, 2^32), every documented rejection, and the size limits -- which
+  needed a byte string of *exactly* `MAX_BYTES` to distinguish `>` from `>=`.
+- **A transaction id must bind every field** (`uvo-transaction`): the test
+  recomputes the id from domain, chain, timestamp, nonce, body and signers and
+  compares, so dropping any input from the hash is caught.
+- **Conjunctions that only ever see `true`** (the CLI's `run_genesis`): the
+  conservation check was five `&&`-ed comparisons, and the scenario only reaches
+  an input where every term is true, so `&& -> ||` survived every test. It is now
+  a named function, `conservation_holds`, tested with each term made wrong in
+  turn.
+- **The process entry point** (`main.rs`): `fn main` decides the exit status and
+  `std::process::ExitCode` exposes no value, so no in-process test can observe
+  it. `apps/uvo-cli/tests/cli.rs` spawns the real binary -- which cargo-mutants
+  rebuilds for each mutant -- and asserts the exit status and stdout of every
+  command, including the refusal paths.
+- **A clock that must advance** (the conformance runner): the scenario clock is
+  what makes two otherwise byte-identical operations two different transactions,
+  so the test asserts that a repeated issue is accepted twice instead of being
+  refused as a replay of itself.
+- **An identity named by the scenario must not also be aliased**: the runner
+  keeps an `anon-<hex8>` alias for signers the scenario never named, and a
+  crafted scenario shows the alias cannot be used to reach a named identity.
 
 ## History: the 30 mutants that survived once, and the test that now kills each
 

@@ -75,6 +75,20 @@ is a "TODO" — these are facts about the current state.**
   property suite covers the codec (round-trip, single-byte mutation, agreement of
   the two decoders); the fuzz targets cover the parser and the scenario engine at a
   bounded run count. Neither replaces an audit.
+- **Mutation testing covers the library crates and the CLI, at 100 %.** A
+  `cargo mutants` run over `.cargo/mutants.toml` reports **no survivors out of
+  643 mutants generated across 14 files** (573 caught, 70 unviable -- the tool's
+  "replace the body with `Default`" mutator applied where the return type has no
+  `Default`), and the gate is blocking in CI (`docs/mutation-testing.md`). Three
+  mutants are excluded as *provably equivalent* (OR vs XOR over disjoint bit
+  fields, and a function that returns the constant `1`), each with its proof
+  recorded in the config. This is a statement about the **tests**, not about
+  correctness: it says no simple edit of this code goes unnoticed, not that the
+  code has no bugs. Four surfaces remain unmeasured, all outside the workspace by
+  design -- `benchmarks/` (a standalone measurement harness), `fuzz/` (its own
+  nightly workspace), `sdk/wasm` (the wasm32 target, excluded from the
+  workspace), and every `tests/` file, which are the oracles and must not be
+  mutated for the score to mean anything.
 - **The independent implementation covers the deterministic core and the codec**,
   not cryptography. It reproduces every economic and encoding vector; signature
   validity is modelled (a signer is "verified" unless marked otherwise), because
