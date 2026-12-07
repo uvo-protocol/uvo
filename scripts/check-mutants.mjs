@@ -1,16 +1,18 @@
 #!/usr/bin/env node
-// A gate wrapper for `cargo mutants` over the UVO deterministic engine.
+// A gate wrapper for `cargo mutants` over the UVO reference implementation.
 //
-// It runs mutation testing on crates/uvo-execution and then FAILS (exit 1) if
-// any mutant SURVIVED. A survivor means the engine's behaviour was changed and
-// every test still passed: the invariant that mutant belongs to is not actually
-// pinned by its test in crates/uvo-execution/tests/invariants.rs.
+// It runs mutation testing over the scope in `.cargo/mutants.toml` (widened
+// crate by crate, see docs/mutation-testing.md) and then FAILS (exit 1) if any
+// mutant SURVIVED. A survivor means the code's behaviour was changed and every
+// test still passed: that behaviour is not actually pinned by any test.
 //
 // Usage:
 //   node scripts/check-mutants.mjs [cargo-mutants args...]
 //
 // Defaults are inserted only when absent:
-//   -p uvo-execution   (mutate the engine package)
+//   --workspace        (mutate every package the configured globs select; this
+//                      is what makes a multi-crate scope work -- a single `-p`
+//                      would mutate only one package)
 //   --timeout 120      (per-mutant wall-clock bound)
 // Everything else on the command line is forwarded to cargo-mutants verbatim,
 // so a run can be narrowed, e.g.:
@@ -38,7 +40,7 @@ const hasFlag = (...names) =>
   userArgs.some((a) => names.includes(a) || names.some((n) => a.startsWith(n + "=")));
 
 const args = [];
-if (!hasFlag("-p", "--package")) args.push("-p", "uvo-execution");
+if (!hasFlag("-p", "--package", "--workspace")) args.push("--workspace");
 if (!hasFlag("-t", "--timeout")) args.push("--timeout", "120");
 args.push(...userArgs);
 
@@ -86,7 +88,7 @@ console.log(`  unviable  : ${unviable.length}`);
 console.log(`  timeout   : ${timeout.length}`);
 
 if (survivors.length > 0) {
-  console.log("\nSURVIVING MUTANTS (the engine changed and every test still passed):");
+  console.log("\nSURVIVING MUTANTS (the code changed and every test still passed):");
   for (const s of survivors) console.log(`  ${s}`);
   console.error(`\ncheck-mutants: FAIL - ${survivors.length} surviving mutant(s).`);
   process.exit(1);

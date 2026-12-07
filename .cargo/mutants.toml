@@ -1,13 +1,13 @@
-# cargo-mutants configuration for the UVO deterministic engine.
+# cargo-mutants configuration for the UVO reference implementation.
 #
-# Target: the engine in crates/uvo-execution -- the code that INV-01..INV-20 in
-# crates/uvo-execution/tests/invariants.rs claims to pin. A mutant that SURVIVES
-# here is an invariant whose test does not actually test it: the engine's
-# behaviour changed and every test still passed.
+# A mutant that SURVIVES is behaviour the test suite does not actually pin: the
+# code changed and every test still passed. The gate over this scope must stay
+# green, so the scope is widened crate by crate -- only crates whose survivors
+# have been killed are listed here. See docs/mutation-testing.md.
 #
 # Run it with (from the repository root):
 #
-#   cargo mutants -p uvo-execution --timeout 120
+#   cargo mutants --workspace --timeout 120
 #
 # or through the gate wrapper, which fails on any survivor:
 #
@@ -17,14 +17,55 @@
 # (cargo mutants --emit-schema config) rejects it as an unknown field. The
 # per-mutant wall-clock bound is the --timeout CLI flag, which the wrapper and
 # the documented command both pass explicitly.
+#
+# Note on `test_package`: it is deliberately NOT set here. `test_package` runs
+# ONE package's tests for EVERY mutant, which is wrong the moment the scope
+# spans more than one crate; with it unset, cargo-mutants runs the tests of the
+# package each mutant belongs to.
 
-# The mutation target is the engine source only, never the tests -- the tests
-# are the oracle that must catch each mutant.
-examine_globs = ["crates/uvo-execution/src/lib.rs"]
+# The mutation targets are library sources only, never the tests -- the tests
+# are the oracle that must catch each mutant. Widened slice by slice; every
+# glob below belongs to a crate whose mutation score is 0 missed.
+examine_globs = [
+  "crates/uvo-execution/src/lib.rs",
+  "crates/uvo-types/src/lib.rs",
+  "crates/uvo-crypto/src/lib.rs",
+  "crates/uvo-ownership/src/lib.rs",
+  "crates/uvo-value/src/lib.rs",
+  "crates/uvo-state/src/lib.rs",
+  "crates/uvo-storage/src/lib.rs",
+  "crates/uvo-authority/src/lib.rs",
+  "crates/uvo-transaction/src/lib.rs",
+  "crates/uvo-format/src/lib.rs",
+  "crates/uvo-hide/src/lib.rs",
+  "apps/uvo-cli/src/main.rs",
+  "apps/uvo-cli/src/genesis.rs",
+  "apps/uvo-cli/src/conformance.rs",
+]
 
-# Run the mutated package's own tests: the unit tests in src/lib.rs plus the
-# 40 acceptance tests in tests/invariants.rs.
-test_package = ["uvo-execution"]
+# Mutants that are PROVABLY EQUIVALENT -- changing the code cannot change any
+# observable behaviour, so no test can ever kill them. Each entry names why:
+#
+#   * `replace | with ^ in Encoder::write_head`: `write_head` ORs a shifted major
+#     type (`major << 5`, bits 5-7) with an additional-information constant
+#     (0-23 or 24-27, bits 0-4). The two bit ranges are disjoint, so OR and XOR
+#     produce the same byte for every input, at every one of the five heads.
+#   * `replace | with ^ in Encoder::bool`: `0xf4 | u8::from(value)` -- 0xf4 sets
+#     bits 2-7 and the boolean occupies bit 0 only, so OR and XOR agree.
+#   * `HybridVerifier::algorithm -> u16 with 1`: the function returns the
+#     constant `SUITE_HYBRID_ED25519_ML_DSA_65`, whose value IS 1, so returning
+#     the literal 1 is the same function. (`with 0` is a real change and is
+#     caught.)
+#
+# Nothing in `write_head`'s or `bool`'s behaviour is left unpinned by excluding
+# these: the exhaustively tested header boundaries (see
+# crates/uvo-format/tests/mutation_coverage.rs) already pin every other mutant
+# in both functions.
+exclude_re = [
+  'replace \| with \^ in Encoder::write_head',
+  'replace \| with \^ in Encoder::bool',
+  'replace <impl SignatureVerifier for HybridVerifier>::algorithm -> u16 with 1',
+]
 
 # Write the generated report under /target/, which the repository already
 # ignores; a bare mutants.out/ in the repository root would not be ignored.

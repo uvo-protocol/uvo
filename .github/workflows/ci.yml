@@ -90,7 +90,12 @@ jobs:
   mutation:
     name: mutation testing (blocking)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The gate rebuilds and re-runs the tests once per mutant, over the 14 files
+    # in .cargo/mutants.toml: 643 mutants, measured at 30 minutes on a developer
+    # machine with a warm target directory. A shared runner is slower, so the
+    # bound is four times that. It is still a bound: a wedged run fails the job
+    # instead of hanging for hours.
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -98,8 +103,9 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Rust (MSRV 1.88.0)
-        # The engine is mutated and rebuilt once per mutant, so a warm toolchain
-        # matters; the profile is minimal because only the compiler is needed.
+        # Every file in the mutation scope is rebuilt once per mutant, so a warm
+        # toolchain matters; the profile is minimal because only the compiler is
+        # needed (no clippy, no rustfmt -- the gate runs no linters).
         run: |
           rustup toolchain install 1.88.0 --profile minimal
           rustup default 1.88.0
