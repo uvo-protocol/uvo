@@ -1,0 +1,20 @@
+[package]
+name = "uvo-storage"
+description = "UVO local persistence: canonical state snapshots and an append-only transaction log."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+uvo-types.workspace = true
+uvo-format.workspace = true
+uvo-state.workspace = true
+uvo-transaction.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

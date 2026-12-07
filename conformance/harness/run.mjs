@@ -1,0 +1,134 @@
+#!/usr/bin/env node
+// UVO differential conformance harness.
+//
+// Runs every frozen vector file against every implementation listed in
+// `implementations.json` and requires that they all agree: each implementation
+// must pass every vector. With `--require-complete` it additionally requires at
+// least two implementations and at least one vector of each kind, so the
+// "two independent implementations" launch gate cannot be claimed by a single
+// implementation passing its own tests.
+//
+// Usage:
+//   node conformance/harness/run.mjs [--require-complete] [--json]
+//
+// Set UVO_CLI_BIN to a prebuilt `uvo` binary to skip `cargo run` for the Rust
+// reference implementation.
+
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, '..', '..');
+const conformanceDir = join(repoRoot, 'conformance');
+
+const argv = process.argv.slice(2);
+const requireComplete = argv.includes('--require-complete');
+const emitJson = argv.includes('--json');
+
+function collectVectors(dir, out) {
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    const stat = statSync(path);
+    if (stat.isDirectory()) {
+      if (name === 'implementations' || name === 'harness') continue;
+      collectVectors(path, out);
+    } else if (name.endsWith('.json')) {
+      try {
+        const doc = JSON.parse(readFileSync(path, 'utf8'));
+        if (doc.kind) out.push({ path, kind: doc.kind });
+      } catch {
+        // Not a vector file; ignore.
+      }
+    }
+  }
+}
+
+function runImplementation(impl, vectorPath) {
+  const file = relative(repoRoot, vectorPath).replaceAll('\\', '/');
+  let command;
+  let args;
+  if (impl.binEnv && process.env[impl.binEnv]) {
+    command = process.env[impl.binEnv];
+    args = [...(impl.binArgs ?? []), file];
+  } else {
+    command = impl.command[0];
+    args = [...impl.command.slice(1), file];
+  }
+  const result = spawnSync(command, args, { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const stdout = result.stdout ?? '';
+  let parsed = null;
+  try {
+    parsed = JSON.parse(stdout.trim().split('\n').pop());
+  } catch {
+    parsed = null;
+  }
+  return { status: result.status, parsed, stderr: (result.stderr ?? '').slice(-2000) };
+}
+
+function main() {
+  const manifest = JSON.parse(readFileSync(join(here, 'implementations.json'), 'utf8'));
+  const implementations = manifest.implementations ?? [];
+  const vectors = [];
+  collectVectors(conformanceDir, vectors);
+  vectors.sort((a, b) => a.path.localeCompare(b.path));
+
+  const failures = [];
+  const perImplementation = new Map();
+
+  for (const impl of implementations) {
+    let passedFiles = 0;
+    for (const vector of vectors) {
+      const outcome = runImplementation(impl, vector.path);
+      const ok = outcome.parsed?.passed === true;
+      if (ok) passedFiles += 1;
+      else {
+        const failing = (outcome.parsed?.results ?? []).filter((r) => !r.ok).map((r) => `${r.id}: ${r.detail}`);
+        failures.push({
+          impl: impl.id,
+          file: relative(repoRoot, vector.path).replaceAll('\\', '/'),
+          reason: outcome.parsed ? failing.join('; ') || 'reported not passed' : `no JSON verdict (exit ${outcome.status}): ${outcome.stderr}`,
+        });
+      }
+    }
+    perImplementation.set(impl.id, passedFiles);
+  }
+
+  let complete = true;
+  if (requireComplete) {
+    if (implementations.length < 2) {
+      complete = false;
+      failures.push({ impl: '-', file: '-', reason: 'fewer than two implementations are registered' });
+    }
+    const kinds = new Set(vectors.map((v) => v.kind));
+    for (const required of ['encoding', 'rejections', 'scenario']) {
+      if (!kinds.has(required)) {
+        complete = false;
+        failures.push({ impl: '-', file: '-', reason: `no '${required}' vectors found` });
+      }
+    }
+  }
+
+  const ok = failures.length === 0 && complete;
+
+  if (emitJson) {
+    process.stdout.write(
+      `${JSON.stringify({ ok, implementations: [...perImplementation].map(([id, n]) => ({ id, passed: n })), vectors: vectors.length, failures }, null, 2)}\n`,
+    );
+  } else {
+    console.log(`UVO differential conformance: ${vectors.length} vector file(s), ${implementations.length} implementation(s)`);
+    for (const [id, passed] of perImplementation) {
+      console.log(`  ${id}: ${passed}/${vectors.length} vector files passed`);
+    }
+    if (failures.length) {
+      console.log('\nFailures:');
+      for (const failure of failures) console.log(`  [${failure.impl}] ${failure.file}: ${failure.reason}`);
+    }
+    console.log(`\n${ok ? 'CONFORMANCE OK' : 'CONFORMANCE FAILED'}`);
+  }
+
+  process.exit(ok ? 0 : 1);
+}
+
+main();

@@ -1,0 +1,24 @@
+{
+  "name": "uvo-sdk-node",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Node.js/TypeScript SDK for the UVO protocol: canonical CBOR codec, content-derived ids and the conformance vector runner.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "vectors": "node --experimental-strip-types src/index.ts conformance/vectors"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}

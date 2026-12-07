@@ -1,0 +1,14 @@
+{
+  "name": "uvo-node",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Experimental local-only HTTP wrapper around the UVO reference CLI and the conformance harness. Not a network node.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.mjs"
+  }
+}

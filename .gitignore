@@ -1,0 +1,59 @@
+# Rust
+/target/
+**/target/
+*.profraw
+*.profdata
+
+# Node / pnpm
+node_modules/
+/dist/
+.pnpm-store/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+*.egg-info/
+dist/
+build/
+
+# Go
+/sdk/go/bin/
+/sdk/go/vendor/
+
+# Environment — never commit real secrets; .env.example is the template.
+.env
+.env.*
+!.env.example
+
+# Agent / tool scratch
+.copilot-tmp/
+.scratch/
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Local state produced by the reference node / CLI runs
+/state/
+*.snapshot.log
+# --- Environment: never commit real values -----------------------------------
+# --- Build output ------------------------------------------------------------
+out/
+.next/
+.turbo/
+coverage/
+target/
+.gradle/
+# --- Editor and OS -----------------------------------------------------------
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+# --- Logs and local scratch --------------------------------------------------
+*.log

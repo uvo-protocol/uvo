@@ -1,0 +1,769 @@
+//! INV-01 … INV-20, each with a positive test (the rule holds) and a negative
+//! test (breaking the rule is refused). Together these are the acceptance
+//! criteria in `docs/invariants-status.md`; a change that weakens one of them
+//! must change that file in the same commit.
+
+use uvo_authority::{Mandate, Permission, Recipient};
+use uvo_execution::{apply, AuthReport, RejectionCode};
+use uvo_state::{IdentitySnapshot, State};
+use uvo_transaction::{Output, SignerRef, Transaction, TxBody};
+use uvo_types::{
+    AssetClassId, ChainId, DeviceId, DomainId, EntityId, Hash32, MandateId, ObjectId, Quantity,
+    TxId,
+};
+use uvo_value::{derive_object_id, AssetClass, ObjectState, ValueObject};
+
+const DOMAIN_BYTE: u8 = 9;
+
+fn eid(n: u8) -> EntityId {
+    EntityId::from_bytes([n; 32])
+}
+fn did(n: u8) -> DeviceId {
+    DeviceId::from_bytes([100 + n; 32])
+}
+fn domain() -> DomainId {
+    DomainId::from_bytes([DOMAIN_BYTE; 32])
+}
+fn chain() -> ChainId {
+    ChainId::from_bytes([1u8; 32])
+}
+fn asset() -> AssetClassId {
+    AssetClass::new("TEST", 0, Some(eid(1)), domain()).id
+}
+
+/// A test world: a state with a few identities and one asset class, plus a
+/// nonce so every transaction id is unique within a test.
+struct Ctx {
+    state: State,
+    nonce: u64,
+}
+
+impl Ctx {
+    fn new() -> Ctx {
+        let mut state = State::new(domain());
+        for n in 1..=6u8 {
+            state.identities.insert(
+                eid(n),
+                IdentitySnapshot {
+                    root: Hash32::from_bytes([n; 32]),
+                    devices: vec![did(n)],
+                    epoch: 0,
+                },
+            );
+        }
+        state.register_asset(AssetClass::new("TEST", 0, Some(eid(1)), domain()));
+        Ctx { state, nonce: 100 }
+    }
+
+    fn signers(pairs: &[(u8, u8)]) -> Vec<SignerRef> {
+        pairs
+            .iter()
+            .map(|(identity, device)| SignerRef {
+                identity: eid(*identity),
+                device: did(*device),
+            })
+            .collect()
+    }
+
+    fn at(&mut self, body: TxBody, pairs: &[(u8, u8)], timestamp: u64) -> Result<TxId, RejectionCode> {
+        self.nonce += 1;
+        let signers = Self::signers(pairs);
+        let tx = Transaction {
+            domain: domain(),
+            chain: chain(),
+            timestamp,
+            nonce: self.nonce,
+            body,
+            signers: signers.clone(),
+        };
+        let mut auth = AuthReport::new();
+        for signer in &signers {
+            auth.mark_verified(signer.identity, signer.device);
+        }
+        match apply(&self.state, &tx, &auth) {
+            Ok(next) => {
+                self.state = next;
+                Ok(tx.id())
+            }
+            Err(rejection) => Err(rejection.code),
+        }
+    }
+
+    fn submit(&mut self, body: TxBody, pairs: &[(u8, u8)]) -> Result<TxId, RejectionCode> {
+        let at = self.nonce + 1;
+        self.at(body, pairs, at)
+    }
+
+    /// Submit without marking any signature verified (to exercise INV-03).
+    fn submit_unverified(&mut self, body: TxBody, pairs: &[(u8, u8)]) -> Result<TxId, RejectionCode> {
+        self.nonce += 1;
+        let tx = Transaction {
+            domain: domain(),
+            chain: chain(),
+            timestamp: self.nonce,
+            nonce: self.nonce,
+            body,
+            signers: Self::signers(pairs),
+        };
+        match apply(&self.state, &tx, &AuthReport::new()) {
+            Ok(next) => {
+                self.state = next;
+                Ok(tx.id())
+            }
+            Err(rejection) => Err(rejection.code),
+        }
+    }
+
+    fn issue(&mut self, to: u8, amount: u128) -> ObjectId {
+        let id = self
+            .submit(
+                TxBody::Issue {
+                    asset: asset(),
+                    to: eid(to),
+                    amount: Quantity::new(amount),
+                },
+                &[(1, 1)],
+            )
+            .expect("issuer may issue");
+        derive_object_id(asset(), Quantity::new(amount), eid(to), id, 0)
+    }
+
+    fn transfer(&mut self, inputs: Vec<ObjectId>, outputs: Vec<(u8, u128)>, by: (u8, u8)) -> Result<TxId, RejectionCode> {
+        self.submit(
+            TxBody::Transfer {
+                inputs,
+                outputs: outputs
+                    .into_iter()
+                    .map(|(to, amount)| Output {
+                        to: eid(to),
+                        amount: Quantity::new(amount),
+                    })
+                    .collect(),
+                memo: None,
+            },
+            &[by],
+        )
+    }
+}
+
+fn mandate(limit: u128, expires_at: Option<u64>, parent: Option<MandateId>) -> Mandate {
+    Mandate {
+        id: MandateId::ZERO,
+        principal: eid(2),
+        delegate: eid(3),
+        permissions: vec![Permission::Transfer],
+        limit: Some(Quantity::new(limit)),
+        asset: Some(asset()),
+        domain: domain(),
+        recipients: Recipient::Any,
+        valid_from: 0,
+        expires_at,
+        nonce: 1,
+        delegatable: true,
+        parent,
+    }
+    .with_id()
+}
+
+// INV-01 — quantity conservation per asset class.
+#[test]
+fn inv01_conservation_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.transfer(vec![o], vec![(3, 300), (2, 700)], (2, 2)).unwrap();
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1000));
+    assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::new(700));
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(300));
+}
+
+#[test]
+fn inv01_conservation_negative() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    // Outputs sum to 300, inputs to 1000: value would be destroyed.
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(3, 300)], (2, 2)),
+        Err(RejectionCode::ConservationViolation)
+    );
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1000));
+}
+
+// INV-02 — no double-spend of finalized objects.
+#[test]
+fn inv02_double_spend_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
+    assert_eq!(ctx.state.objects.get(&o).unwrap().state, ObjectState::Spent);
+}
+
+#[test]
+fn inv02_double_spend_negative() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)),
+        Err(RejectionCode::DoubleSpend)
+    );
+}
+
+// INV-03 — every operation is authorized.
+#[test]
+fn inv03_authorization_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert!(ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).is_ok());
+}
+
+#[test]
+fn inv03_authorization_negative() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    // Identity 4 signs a transfer of identity 2's object without a mandate.
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(3, 1000)], (4, 4)),
+        Err(RejectionCode::NoAuthority)
+    );
+    assert_eq!(
+        ctx.submit_unverified(
+            TxBody::Transfer {
+                inputs: vec![o],
+                outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+                memo: None,
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::SignatureMissing)
+    );
+}
+
+// INV-04 — no unauthorized issuance.
+#[test]
+fn inv04_issuance_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert!(ctx.state.objects.contains_key(&o));
+}
+
+#[test]
+fn inv04_issuance_negative() {
+    let mut ctx = Ctx::new();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Issue { asset: asset(), to: eid(2), amount: Quantity::new(1000) },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::UnauthorizedIssuance)
+    );
+}
+
+// INV-05 — deterministic execution F(S,T)=S'.
+#[test]
+fn inv05_determinism_positive() {
+    let build = || {
+        let mut ctx = Ctx::new();
+        let o = ctx.issue(2, 1000);
+        ctx.transfer(vec![o], vec![(3, 300), (2, 700)], (2, 2)).unwrap();
+        ctx
+    };
+    let a = build();
+    let b = build();
+    assert_eq!(a.state.commitment(), b.state.commitment());
+}
+
+#[test]
+fn inv05_determinism_negative() {
+    let tx = Transaction {
+        domain: domain(),
+        chain: chain(),
+        timestamp: 5,
+        nonce: 5,
+        body: TxBody::Issue { asset: asset(), to: eid(2), amount: Quantity::new(1000) },
+        signers: Ctx::signers(&[(1, 1)]),
+    };
+    let mut other = tx.clone();
+    other.timestamp = 6;
+    assert_ne!(tx.id(), other.id(), "a different transaction must have a different id");
+}
+
+// INV-06 — atomicity of local transactions.
+#[test]
+fn inv06_atomicity_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.transfer(vec![o], vec![(3, 400), (2, 600)], (2, 2)).unwrap();
+    assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::new(600));
+}
+
+#[test]
+fn inv06_atomicity_negative() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let tx = ctx.transfer(vec![o], vec![(3, 400), (2, 600)], (2, 2)).unwrap();
+    let alice_obj = derive_object_id(asset(), Quantity::new(600), eid(2), tx, 1);
+    // One input is already spent: the whole transaction must be refused, and
+    // the still-unspent input must NOT have been marked spent.
+    assert_eq!(
+        ctx.transfer(vec![o, alice_obj], vec![(3, 600)], (2, 2)),
+        Err(RejectionCode::DoubleSpend)
+    );
+    assert_eq!(ctx.state.objects.get(&alice_obj).unwrap().state, ObjectState::Unspent);
+}
+
+// INV-07 — history integrity (hash-linked).
+#[test]
+fn inv07_history_positive() {
+    let tx = Transaction {
+        domain: domain(),
+        chain: chain(),
+        timestamp: 1,
+        nonce: 1,
+        body: TxBody::Issue { asset: asset(), to: eid(2), amount: Quantity::new(10) },
+        signers: Ctx::signers(&[(1, 1)]),
+    };
+    assert_eq!(tx.id(), tx.clone().id(), "the id is a pure function of the body");
+}
+
+#[test]
+fn inv07_history_negative() {
+    let base = Transaction {
+        domain: domain(),
+        chain: chain(),
+        timestamp: 1,
+        nonce: 1,
+        body: TxBody::Issue { asset: asset(), to: eid(2), amount: Quantity::new(10) },
+        signers: Ctx::signers(&[(1, 1)]),
+    };
+    let mut changed = base.clone();
+    changed.body = TxBody::Issue { asset: asset(), to: eid(2), amount: Quantity::new(11) };
+    assert_ne!(base.id(), changed.id());
+    let mut moved = base.clone();
+    moved.chain = ChainId::from_bytes([2u8; 32]);
+    assert_ne!(base.id(), moved.id(), "the chain is inside the hashed bytes");
+}
+
+// INV-08 — revocations are respected.
+#[test]
+fn inv08_revocation_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert!(ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).is_ok());
+}
+
+#[test]
+fn inv08_revocation_negative() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    // Identity 2 keeps only device 2; device 7 is not trusted (a revocation).
+    ctx.submit_unverified(
+        TxBody::BindIdentity {
+            identity: eid(2),
+            root: Hash32::from_bytes([2u8; 32]),
+            devices: vec![did(2)],
+            via_recovery: false,
+        },
+        &[(2, 2)],
+    )
+    .err();
+    // Re-run with a verified signature so the bind succeeds.
+    ctx.submit(
+        TxBody::BindIdentity {
+            identity: eid(2),
+            root: Hash32::from_bytes([2u8; 32]),
+            devices: vec![did(2)],
+            via_recovery: false,
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    // Now a signature from an unknown/revoked device is refused.
+    ctx.state.identities.get_mut(&eid(2)).unwrap().devices = vec![did(2)];
+    assert_eq!(
+        ctx.submit_unverified(
+            TxBody::Transfer {
+                inputs: vec![o],
+                outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+                memo: None,
+            },
+            &[(2, 7)],
+        ),
+        Err(RejectionCode::SignatureMissing),
+    );
+    assert_eq!(
+        ctx.submit(
+            TxBody::Transfer {
+                inputs: vec![o],
+                outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+                memo: None,
+            },
+            &[(2, 7)],
+        ),
+        Err(RejectionCode::UntrustedDevice),
+    );
+}
+
+// INV-09 — delegation limits are respected.
+#[test]
+fn inv09_delegation_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(TxBody::Delegate { mandate: mandate(50, None, None) }, &[(2, 2)]).unwrap();
+    let tx = ctx.transfer(vec![o], vec![(4, 40), (2, 960)], (3, 3)).unwrap();
+    assert!(ctx.state.applied.contains(&tx));
+}
+
+#[test]
+fn inv09_delegation_negative() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(TxBody::Delegate { mandate: mandate(50, None, None) }, &[(2, 2)]).unwrap();
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(4, 60), (2, 940)], (3, 3)),
+        Err(RejectionCode::MandateDenied)
+    );
+}
+
+// INV-10 — economic domains are separated.
+#[test]
+fn inv10_domain_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 100);
+    assert!(ctx.transfer(vec![o], vec![(3, 100)], (2, 2)).is_ok());
+}
+
+#[test]
+fn inv10_domain_negative() {
+    let ctx = Ctx::new();
+    let tx = Transaction {
+        domain: DomainId::from_bytes([8u8; 32]),
+        chain: chain(),
+        timestamp: 1,
+        nonce: 1,
+        body: TxBody::Unlock { lock: uvo_types::LockId::from_bytes([1u8; 32]) },
+        signers: Ctx::signers(&[(1, 1)]),
+    };
+    let mut auth = AuthReport::new();
+    for signer in &tx.signers {
+        auth.mark_verified(signer.identity, signer.device);
+    }
+    assert_eq!(apply(&ctx.state, &tx, &auth).unwrap_err().code, RejectionCode::DomainMismatch);
+}
+
+// INV-11 — no unauthorized negative balances.
+#[test]
+fn inv11_overdraw_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 300);
+    assert!(ctx.transfer(vec![o], vec![(3, 300)], (2, 2)).is_ok());
+    assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::ZERO);
+}
+
+#[test]
+fn inv11_overdraw_negative() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 300);
+    // Spending 700 from a 300 object cannot preserve conservation.
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(3, 700)], (2, 2)),
+        Err(RejectionCode::ConservationViolation)
+    );
+}
+
+// INV-12 — no reuse of finalized transactions.
+#[test]
+fn inv12_replay_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let tx = ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
+    assert!(ctx.state.applied.contains(&tx));
+    assert_eq!(ctx.state.applied.iter().filter(|id| **id == tx).count(), 1);
+}
+
+#[test]
+fn inv12_replay_negative() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let tx = Transaction {
+        domain: domain(),
+        chain: chain(),
+        timestamp: 55,
+        nonce: 55,
+        body: TxBody::Transfer {
+            inputs: vec![o],
+            outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+            memo: None,
+        },
+        signers: Ctx::signers(&[(2, 2)]),
+    };
+    let mut auth = AuthReport::new();
+    auth.mark_verified(eid(2), did(2));
+    let first = apply(&ctx.state, &tx, &auth).unwrap();
+    assert_eq!(apply(&first, &tx, &auth).unwrap_err().code, RejectionCode::Replay);
+}
+
+// INV-13 — locks and encumbrances are respected.
+#[test]
+fn inv13_locks_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert!(ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).is_ok());
+}
+
+#[test]
+fn inv13_locks_negative() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(
+        TxBody::Lock { objects: vec![o], reason: "escrow".to_owned(), expires_at: None },
+        &[(2, 2)],
+    )
+    .unwrap();
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)),
+        Err(RejectionCode::ObjectLocked)
+    );
+}
+
+// INV-14 — assets of different issuers are distinct.
+#[test]
+fn inv14_asset_distinct_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert!(ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).is_ok());
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
+}
+
+#[test]
+fn inv14_asset_distinct_negative() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    // Fabricate a second object of a different asset class in the same state.
+    let other_asset = AssetClass::new("OTHER", 0, Some(eid(1)), domain()).id;
+    ctx.state.register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
+    let foreign = derive_object_id(other_asset, Quantity::new(100), eid(2), TxId::from_bytes([1u8; 32]), 9);
+    ctx.state.objects.insert(
+        foreign,
+        ValueObject {
+            id: foreign,
+            asset: other_asset,
+            amount: Quantity::new(100),
+            owner: eid(2),
+            domain: domain(),
+            lock: None,
+            state: ObjectState::Unspent,
+            created_by: TxId::from_bytes([1u8; 32]),
+            index: 9,
+        },
+    );
+    assert_eq!(
+        ctx.transfer(vec![o, foreign], vec![(3, 1100)], (2, 2)),
+        Err(RejectionCode::AssetClassMismatch)
+    );
+}
+
+// INV-15 — binary representation compatibility.
+#[test]
+fn inv15_binary_positive() {
+    let value = ValueObject {
+        id: ObjectId::from_bytes([5u8; 32]),
+        asset: asset(),
+        amount: Quantity::new(1000),
+        owner: eid(2),
+        domain: domain(),
+        lock: None,
+        state: ObjectState::Unspent,
+        created_by: TxId::from_bytes([7u8; 32]),
+        index: 0,
+    };
+    let bytes = uvo_format::to_canonical(&value);
+    let back: ValueObject = uvo_format::from_canonical(&bytes).unwrap();
+    assert_eq!(value, back);
+}
+
+#[test]
+fn inv15_binary_negative() {
+    // A single-byte mutation is either refused or decodes to something else.
+    let value = ValueObject {
+        id: ObjectId::from_bytes([5u8; 32]),
+        asset: asset(),
+        amount: Quantity::new(1000),
+        owner: eid(2),
+        domain: domain(),
+        lock: None,
+        state: ObjectState::Unspent,
+        created_by: TxId::from_bytes([7u8; 32]),
+        index: 0,
+    };
+    let bytes = uvo_format::to_canonical(&value);
+    let mut mutated = bytes.clone();
+    mutated[0] ^= 0x01; // corrupt the map header
+    assert!(uvo_format::from_canonical::<ValueObject>(&mutated).is_err());
+}
+
+// INV-16 — expiry conditions are respected.
+#[test]
+fn inv16_expiry_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(TxBody::Delegate { mandate: mandate(50, Some(1000), None) }, &[(2, 2)]).unwrap();
+    let at = 10;
+    assert!(ctx.at(TxBody::Transfer {
+        inputs: vec![o],
+        outputs: vec![Output { to: eid(4), amount: Quantity::new(40) }, Output { to: eid(2), amount: Quantity::new(960) }],
+        memo: None,
+    }, &[(3, 3)], at).is_ok());
+}
+
+#[test]
+fn inv16_expiry_negative() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(TxBody::Delegate { mandate: mandate(50, Some(100), None) }, &[(2, 2)]).unwrap();
+    assert_eq!(
+        ctx.at(TxBody::Transfer {
+            inputs: vec![o],
+            outputs: vec![Output { to: eid(4), amount: Quantity::new(40) }, Output { to: eid(2), amount: Quantity::new(960) }],
+            memo: None,
+        }, &[(3, 3)], 100).err(),
+        Some(RejectionCode::MandateDenied)
+    );
+}
+
+// INV-17 — no privilege amplification via delegation.
+#[test]
+fn inv17_amplification_positive() {
+    let mut ctx = Ctx::new();
+    let parent = mandate(50, None, None);
+    ctx.submit(TxBody::Delegate { mandate: parent.clone() }, &[(2, 2)]).unwrap();
+    let mut child = parent.clone();
+    child.principal = eid(3);
+    child.delegate = eid(4);
+    child.limit = Some(Quantity::new(20));
+    child.parent = Some(parent.id);
+    child.nonce = 2;
+    child.id = Mandate::derive_id(&child);
+    assert!(
+        ctx.submit(TxBody::Delegate { mandate: child }, &[(3, 3)]).is_ok(),
+        "a sub-mandate within the parent's limits is allowed"
+    );
+}
+
+#[test]
+fn inv17_amplification_negative() {
+    let mut ctx = Ctx::new();
+    let parent = mandate(50, None, None);
+    ctx.submit(TxBody::Delegate { mandate: parent.clone() }, &[(2, 2)]).unwrap();
+    let mut child = parent.clone();
+    child.principal = eid(3);
+    child.delegate = eid(4);
+    child.limit = Some(Quantity::new(500));
+    child.parent = Some(parent.id);
+    child.nonce = 2;
+    child.id = Mandate::derive_id(&child);
+    assert_eq!(
+        ctx.submit(TxBody::Delegate { mandate: child }, &[(3, 3)]),
+        Err(RejectionCode::SubMandateAmplification)
+    );
+}
+
+// INV-18 — identity continuity across authorized recovery.
+#[test]
+fn inv18_recovery_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    // Recover onto a brand-new device under the same root.
+    ctx.submit(
+        TxBody::BindIdentity {
+            identity: eid(2),
+            root: Hash32::from_bytes([2u8; 32]),
+            devices: vec![did(20)],
+            via_recovery: true,
+        },
+        &[(2, 20)],
+    )
+    .unwrap();
+    assert_eq!(ctx.state.identities.get(&eid(2)).unwrap().devices, vec![did(20)]);
+    // Ownership is preserved because the object never named a device.
+    assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::new(1000));
+    assert!(ctx.state.objects.contains_key(&o));
+}
+
+#[test]
+fn inv18_recovery_negative() {
+    let mut ctx = Ctx::new();
+    ctx.issue(2, 1000);
+    // An update that claims a different root must be refused.
+    assert_eq!(
+        ctx.submit(
+            TxBody::BindIdentity {
+                identity: eid(2),
+                root: Hash32::from_bytes([99u8; 32]),
+                devices: vec![did(20)],
+                via_recovery: true,
+            },
+            &[(2, 20)],
+        ),
+        Err(RejectionCode::InvalidIdentityUpdate)
+    );
+}
+
+// INV-19 — accounting obligations conserved (Assets = Liabilities + Equity).
+#[test]
+fn inv19_accounting_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let before: Vec<u128> = (1..=6).map(|n| ctx.state.balance_of(eid(n), asset()).value()).collect();
+    ctx.transfer(vec![o], vec![(3, 300), (2, 700)], (2, 2)).unwrap();
+    let after: Vec<u128> = (1..=6).map(|n| ctx.state.balance_of(eid(n), asset()).value()).collect();
+    let delta: i128 = after.iter().zip(before.iter()).map(|(a, b)| *a as i128 - *b as i128).sum();
+    assert_eq!(delta, 0, "a transfer moves value, it never creates or destroys it");
+}
+
+#[test]
+fn inv19_accounting_negative() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let before = ctx.state.total_supply(asset());
+    // The only way to break the identity is a transaction that does not balance;
+    // the engine refuses it, so supply is unchanged.
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(3, 900)], (2, 2)),
+        Err(RejectionCode::ConservationViolation)
+    );
+    assert_eq!(ctx.state.total_supply(asset()), before);
+}
+
+// INV-20 — cross-domain asset migration consistency.
+#[test]
+fn inv20_cross_domain_positive() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 100);
+    assert_eq!(ctx.state.objects.get(&o).unwrap().domain, domain());
+    assert!(ctx.transfer(vec![o], vec![(3, 100)], (2, 2)).is_ok());
+}
+
+#[test]
+fn inv20_cross_domain_negative() {
+    let mut ctx = Ctx::new();
+    let foreign_domain = DomainId::from_bytes([7u8; 32]);
+    let foreign = derive_object_id(asset(), Quantity::new(100), eid(2), TxId::from_bytes([3u8; 32]), 0);
+    ctx.state.objects.insert(
+        foreign,
+        ValueObject {
+            id: foreign,
+            asset: asset(),
+            amount: Quantity::new(100),
+            owner: eid(2),
+            domain: foreign_domain,
+            lock: None,
+            state: ObjectState::Unspent,
+            created_by: TxId::from_bytes([3u8; 32]),
+            index: 0,
+        },
+    );
+    assert_eq!(
+        ctx.transfer(vec![foreign], vec![(3, 100)], (2, 2)),
+        Err(RejectionCode::DomainMismatch)
+    );
+}

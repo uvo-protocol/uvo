@@ -1,0 +1,89 @@
+# Conformance
+
+The frozen vectors, the differential harness, and the independent
+implementation. This directory is what makes UVO a *standard* rather than one
+program: every implementation listed in
+`harness/implementations.json` must pass every vector, and the launch gate is
+that at least **two independent** implementations agree.
+
+## Run it
+
+```powershell
+node conformance/harness/run.mjs --require-complete
+```
+
+`--require-complete` fails if fewer than two implementations are registered or if
+a vector kind is missing. Set `UVO_CLI_BIN` to a prebuilt `uvo` binary to skip
+`cargo run` for the Rust reference.
+
+## Layout
+
+```
+vectors/encoding.json        acceptance: a typed value -> its canonical bytes
+vectors/rejections.json      rejection: bytes a canonical decoder MUST refuse
+scenarios/*.json             declarative economic runs with expected outcomes
+harness/run.mjs              the differential harness
+harness/implementations.json the implementations it drives
+implementations/independent-js/  a second implementation (no uvo-* crate)
+```
+
+## Vector kinds
+
+- **encoding** — each case is `{id, value, canonical_hex}`. The implementation
+  must produce exactly `canonical_hex` from `value` and read it back to the same
+  value.
+- **rejections** — each case is `{id, canonical_hex, reason}`. The decoder must
+  refuse the bytes.
+- **scenario** — a list of operations over symbolic identities, each with an
+  expected `{ok}` or `{ok:false, code}`, plus optional final-balance assertions.
+
+## The derivations an implementation must reproduce
+
+These are fixed by the specification, so a second implementation can be written
+from this section alone.
+
+```
+entity_of(name) = sha256(utf8("UVO/scenario/entity/" + name))
+device_of(name) = sha256(utf8("UVO/scenario/device/" + name))
+root_of(name)   = sha256(utf8("UVO/scenario/root/" + name))
+domain(id)      = sha256(utf8("UVO/scenario/domain/" + id))
+chain(id)       = sha256(utf8("UVO/scenario/chain/" + id))
+
+tagged_hash(domain, parts) =
+    sha256( u64_be(len(domain)) || domain
+            || for each part: u64_be(len(part)) || part )
+
+asset_class_id(symbol, decimals, issuer|null, domain) =
+    tagged_hash("UVO/1.0 asset-class",
+                [ utf8(symbol), [decimals], issuer || 32 zero bytes, domain ])
+
+object_id(asset, amount, owner, created_by_tx, output_index) =
+    tagged_hash("UVO/1.0 object",
+                [ asset, amount_as_16_byte_be, owner, created_by_tx,
+                  output_index_as_4_byte_be ])
+
+lock_id(objects, holder, reason, nonce) =
+    tagged_hash("UVO/1.0 lock",
+                [ *objects, holder, utf8(reason), u64_be(nonce) ])
+
+tx_id(transaction) = sha256(canonical(transaction))
+mandate_id(mandate) = sha256(canonical(mandate_body))
+```
+
+In a scenario, every declared signer is treated as cryptographically verified
+unless its device name appears in that operation's `signature_invalid` list. This
+is deliberate: the conformance surface is the **deterministic core** (encoding
+and economic rules), which an independent implementation can reproduce exactly,
+while signature validity is HIDE's job and needs no re-implementation.
+
+## Adding a vector
+
+A vector change is a specification change. Add the case, make **both**
+implementations pass it (fix the implementation, not the vector, unless the vector
+was wrong), and note it in the changelog. A vector that only one implementation
+can pass is a defect, not a conformance rule.
+
+## What the vectors do NOT cover
+
+Cryptography (HIDE), network behaviour, consensus, and cross-domain finality.
+See `docs/limitations.md`.

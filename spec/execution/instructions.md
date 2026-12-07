@@ -1,0 +1,381 @@
+# UVO-0005 — The Economic Instruction Set (one registry)
+
+**Status:** implemented (the seven instructions marked *implemented* below exist in
+`crates/uvo-transaction` and are enforced by `crates/uvo-execution`).
+**Depends on:** UVO-0001b (state and invariants), UVO-0002 (`value/binary.md`,
+the canonical encoding), UVO-0006 (objects and encumbrance), UVO-0009 (mandates),
+UVO-0005b (`execution/determinism.md`).
+**Normative references:** `docs/00-master-plan.md` §6 (the two seed lists),
+`docs/invariants-status.md` (INV-01…INV-20).
+**Implementation of record:** `crates/uvo-transaction/src/lib.rs`
+(`enum Instruction`, `enum TxBody`, `struct Output`, `struct Transaction`) and
+`crates/uvo-execution/src/lib.rs` (`fn apply` and the per-instruction appliers).
+
+The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be
+interpreted as described in RFC 2119.
+
+---
+
+## 1. Purpose and reconciliation
+
+The concept carries **two** partial lists of operation names. This document
+reconciles them into **one registry** — the single normative set of economic
+instructions — before any code depends on a name.
+
+| Seed list | Source | Names |
+|---|---|---|
+| **A — declarative economic instruction set** | `docs/00-master-plan.md` §6 | `CREATE, ISSUE, MOVE, SPLIT, MERGE, SWAP, RESERVE, LEASE, LEND, PLEDGE, DELEGATE, REVOKE, PROVE, CONSUME, SETTLE, BURN` |
+| **B — non-normative op names from the concept** | `docs/00-master-plan.md` §6 | `ISSUE, TRANSFER, SPLIT, MERGE, LOCK, UNLOCK, EXCHANGE, DELEGATE, REVOKE, CONSUME, REDEEM, BURN, ATTEST, ENCUMBER, SETTLE` |
+
+The two lists overlap (`ISSUE`, `SPLIT`, `MERGE`, `DELEGATE`, `REVOKE`,
+`CONSUME`, `SETTLE`, `BURN`) and otherwise differ in vocabulary: list A says
+`MOVE`, list B says `TRANSFER`; list A says `SWAP`, list B says `EXCHANGE`; list
+A says `RESERVE`/`PLEDGE`, list B says `LOCK`/`ENCUMBER`. They are the same
+protocol described twice, not two protocols.
+
+**Rule of reconciliation.** A registry entry is one *distinct economic
+transition with its own authorization rule and its own body shape*. Names that
+describe the **same** transition are aliases, not new entries; names that describe
+a **pattern** of a general instruction are that instruction, not new entries.
+Applying this rule to the union of A and B yields **seven** instructions, of
+which **seven** are implemented (see §4).
+
+### 1.1 How the seed names collapse
+
+- **Aliases of the same transition.** `MOVE` = `TRANSFER`. `SWAP` = `EXCHANGE`
+  (both denote an atomic exchange; not yet built — §4). `RESERVE` and
+  `ENCUMBER` map onto **`LOCK`**: a reserved or encumbered object is an object
+  whose `lock` field is set (`UVO-0006`).
+- **Patterns of a general instruction.** `SPLIT` and `MERGE` are **not**
+  separate instructions: they are multi-input / multi-output **`TRANSFER`**
+  (§3). `CREATE` is **not** a value transition: identity creation is
+  **`BIND_IDENTITY`**; asset-class definition is a domain-registry act
+  (§3.2), not a transaction instruction.
+- **Distinct transitions that are named but not built.** `LEASE`, `LEND`,
+  `PLEDGE`, `CONSUME`, `REDEEM`, `BURN`, `PROVE`, `ATTEST`, `SETTLE`, `EXCHANGE`
+  (= `SWAP`) are recognised names reserved for later specifications
+  (`UVO-0012` settlement, `UVO-0009` mandates). They are **specified-not-built**:
+  no `TxBody` variant and no applier exists for them, and a registry entry here
+  is a reservation, not a capability.
+- **One instruction is new (in neither seed list).** `BIND_IDENTITY` — the
+  operational form of identity continuity (`INV-18`). `HIDE` fixes identity; UVO
+  records *which device set of an identity is trusted now*. `CREATE`, read as
+  "create an identity", is exactly `BIND_IDENTITY` on an unknown identity.
+
+---
+
+## 2. The registry
+
+The registry has exactly seven entries. Each is a distinct transition with a
+distinct authorization rule.
+
+| # | Instruction | Meaning | Implemented | Authorization required |
+|---|-------------|---------|-------------|------------------------|
+| 0 | **ISSUE** | Create new value of an existing asset class and deliver it to an owner. Increases total supply (`Q_out = Q_in + I`). | **yes** | A signer that is (or holds a mandate from) the **issuer** of the asset class; the recipient must be a known identity; amount `> 0`. |
+| 1 | **TRANSFER** | Consume existing value objects and create new ones whose amounts sum to the inputs (single-input single-output = a move; many-input = merge; many-output = split). | **yes** | For **every** input: the owner is a signer with a trusted device, *or* a non-revoked delegate holding a `Transfer` mandate from the owner whose device is trusted. |
+| 2 | **DELEGATE** | Grant a scoped authority (a `Mandate`) to a delegate, optionally derived from a parent mandate. | **yes** | A signer that **is the mandate's `principal`** (owner of the authority). A sub-mandate additionally needs a live, `delegatable` parent whose delegate is the child's principal, and must not amplify (§4.3). |
+| 3 | **REVOKE_MANDATE** | Withdraw a previously granted mandate. | **yes** | A signer that **is the mandate's `principal`**. |
+| 4 | **BIND_IDENTITY** | Register a new identity's device set, or replace/update an existing identity's trusted device set (ordinary update or recovery). | **yes** | A founding bind (unknown identity) MUST declare a device that both appears in `devices` and signed. An update MUST be signed by a currently-trusted device, **or**, on the recovery path (`via_recovery = true`), by a device in the new `devices` set; `root` MUST NOT change; `devices` MUST be non-empty. Exempt from the untrusted-device gate (§4.1). |
+| 5 | **LOCK** | Suspend the transfer right over one or more objects owned by a single holder (encumbrance). | **yes** | A signer that **is the common owner** of the covered objects; every object MUST exist and share one owner. |
+| 6 | **UNLOCK** | Remove a lock, restoring the transfer right. | **yes** | A signer that **is the lock's `holder`**. |
+| — | `SPLIT` | *(alias — not an instruction)*: a `TRANSFER` with ≥ 1 input and ≥ 2 outputs. | via TRANSFER | as TRANSFER |
+| — | `MERGE` | *(alias — not an instruction)*: a `TRANSFER` with ≥ 2 inputs and ≥ 1 output. | via TRANSFER | as TRANSFER |
+| — | `CREATE` | *(reclassified)*: identity creation → `BIND_IDENTITY`; asset-class definition → domain-registry act (§3.2). | via BIND_IDENTITY | as BIND_IDENTITY |
+| — | `MOVE` | *(alias)* = `TRANSFER`. | via TRANSFER | as TRANSFER |
+| — | `RESERVE`, `ENCUMBER` | *(alias)* = `LOCK`. | via LOCK | as LOCK |
+| — | `SWAP`, `EXCHANGE` | Atomic exchange of value between two parties/asset classes. | **no** (specified-not-built) | reserved for `UVO-0012` settlement |
+| — | `LEASE`, `LEND`, `PLEDGE` | Time-scoped transfer of use / loan / collateral. | **no** (specified-not-built) | reserved (would build on `LOCK` + mandates) |
+| — | `CONSUME`, `REDEEM` | Extinguish value against a right or a service. | **no** (specified-not-built) | reserved |
+| — | `BURN` | Destroy value (reduce total supply). | **no** (specified-not-built) | reserved |
+| — | `PROVE`, `ATTEST` | Present or issue a cryptographic attestation about value/identity. | **no** (specified-not-built) | reserved (`HIDE` transparency + `UVO-0009`) |
+| — | `SETTLE` | Reach economic finality across parties/domains. | **no** (specified-not-built) | reserved for `UVO-0012` / `UVO-0015` |
+
+A name in the "*alias*" rows MUST NOT be given its own `TxBody` variant: doing so
+would create a second authorization path for one transition and break the
+single-registry rule. A name in the "specified-not-built" rows MUST NOT be
+accepted by the engine until its own body variant, applier and conformance
+vectors exist.
+
+---
+
+## 3. Split, merge, and creation are not instructions
+
+### 3.1 SPLIT and MERGE are `TRANSFER`
+
+The `Transfer` body consumes a **vector** of input objects and produces a
+**vector** of outputs (`inputs: Vec<ObjectId>`, `outputs: Vec<Output>`). Because
+the vectors are independent, one instruction expresses every shape:
+
+| Shape | `|inputs|` | `|outputs|` | Conventional name |
+|---|---|---|
+| move | 1 | 1 | transfer / move |
+| **split** | 1 | ≥ 2 | split / fan-out |
+| **merge** | ≥ 2 | 1 | merge / fan-in |
+| bulk re-balance | ≥ 1 | ≥ 1 | (any of the above) |
+
+Conservation (`INV-01`) is enforced *across the whole vector*: `sum(inputs) ==
+sum(outputs)` (`apply_transfer` in `crates/uvo-execution/src/lib.rs`). A `SPLIT`
+is therefore not "a transfer that creates objects" and a `MERGE` is not "a
+transfer that deletes objects": both are the arithmetic of one conservation law
+over vectors. Giving them separate instructions would duplicate that law and the
+per-input authorization loop, which is exactly what the concept warned against
+("declarative, restricted — not arbitrary code").
+
+A `SPLIT`/`MERGE` that also moves value to a **new owner** is still one
+`TRANSFER`; changing the owner is a property of each `Output.to`, not a different
+transition.
+
+### 3.2 CREATE is not a value transition
+
+- **Identity creation** — the concept's `CREATE` — is `BIND_IDENTITY` on an
+  unknown identity (§4.4). Continuity starts at the founding bind.
+- **Asset-class definition** — declaring that asset class `A` exists, and who its
+  issuer is — is a **domain-registry act**, not a per-transaction instruction. In
+  the Genesis experiment the asset classes are part of the domain's genesis
+  state; `ISSUE` then requires the class to be known (`UnknownAsset` otherwise,
+  `apply_issue`). A future specification MAY model class definition as a
+  governance transaction; until then it is out of the transaction instruction
+  set.
+
+---
+
+## 4. Authorization model
+
+Authorization is decided **before** the body is applied, by two layers: a set of
+gates common to every instruction, then a per-instruction rule.
+
+### 4.1 Common gates (evaluated in this order, `fn apply`)
+
+1. `tx.domain` MUST equal `state.domain` — else `DomainMismatch` (`INV-10`).
+2. `tx.id()` MUST NOT already be in `state.applied` — else `Replay` (`INV-12`).
+3. `tx.signers` MUST be non-empty — else `NoSigner` (`INV-03`).
+4. **Every** declared signer MUST be recorded as cryptographically verified in
+   the caller-supplied `AuthReport` — else `SignatureMissing` (`INV-03`). The
+   engine never verifies signatures itself (see UVO-0004); it decides the
+   *economic* question on top of HIDE's verdict.
+5. Except for `BIND_IDENTITY`, a declared signer whose identity is **known** MUST
+   be trusted for its device by that identity — else `UntrustedDevice`
+   (`INV-08`). `BIND_IDENTITY` is exempt because it is the operation that
+   *changes* the device set (§4.4).
+
+Only after all gates pass does the instruction-specific applier run. If it
+returns a `Rejection`, the input state is untouched (UVO-0005b §1.2).
+
+### 4.2 ISSUE
+
+`apply_issue` requires, in order:
+
+1. the asset class is known in the domain — else `UnknownAsset`;
+2. the class declares an issuer — else `UnauthorizedIssuance`;
+3. a signer **is** the issuer (a `SignerRef` whose identity is the issuer and
+   whose device the issuer trusts): `identity_authorised(state, issuer, signers)`
+   — else `UnauthorizedIssuance` (`INV-04`);
+4. the recipient is a known identity — else `UnknownIdentity`;
+5. `amount > 0` — else `ZeroAmount`.
+
+A new `ValueObject` is derived with id `derive_object_id(asset, amount, to,
+tx.id(), 0)` and state `Unspent`.
+
+### 4.3 DELEGATE and REVOKE_MANDATE
+
+`apply_delegate` requires a signer that is the mandate's `principal` — else
+`NoAuthority`. When the mandate names a `parent`:
+
+- the parent MUST exist — else `MandateMissing`;
+- the parent MUST NOT be revoked — else `MandateRevoked`;
+- the parent's `delegate` MUST equal this mandate's `principal` — else
+  `NoAuthority`;
+- the parent MUST be `delegatable` — else `NoAuthority`;
+- `check_no_amplification(parent, child)` MUST pass — else
+  `SubMandateAmplification` (`INV-17`). A child may not grant a permission, a
+  spending limit, or an expiry the parent does not already grant.
+
+`apply_revoke_mandate` requires the mandate to exist (`MandateMissing`) and a
+signer that is its `principal` — else `NoAuthority`; it inserts the id into
+`state.revoked_mandates` (`INV-09`).
+
+**Delegation in TRANSFER.** When an input's owner is not itself a signer, the
+transfer MAY proceed under a mandate: a mandate in `state.mandates` whose
+`principal` is the owner, whose `delegate` is among the tx signers, which is not
+revoked, and which grants `Permission::Transfer`. The delegate's device MUST be
+trusted (`UntrustedDevice` otherwise). Only outputs whose `to` is **not** the
+owner count against the mandate's limit; change returned to the owner does not.
+
+### 4.4 BIND_IDENTITY
+
+Exempt from the untrusted-device gate. `apply_bind_identity` requires
+`devices` non-empty (`InvalidIdentityUpdate` otherwise) and then:
+
+- **Unknown identity (founding bind).** Some signer MUST satisfy `signer.identity
+  == identity` **and** `devices.contains(&signer.device)` — self-authored — else
+  `InvalidIdentityUpdate`. The identity is inserted with `epoch = 0`.
+- **Known identity (update).**
+  - `root` MUST equal the existing `root` — else `InvalidIdentityUpdate`
+    (recovery preserves the root; `INV-18`).
+  - If `via_recovery`: some signer MUST be the identity with a device in the new
+    `devices` set (the recovery key authorised this at the identity layer).
+  - Otherwise: some signer MUST be the identity with a device **currently
+    trusted** by the existing snapshot.
+  - Else `InvalidIdentityUpdate`. The identity's snapshot is replaced with the
+    new device set and `epoch = existing.epoch + 1`.
+
+### 4.5 LOCK and UNLOCK
+
+`apply_lock` requires `objects` non-empty (`ObjectNotFound` if empty), every
+object to exist (`ObjectNotFound`), all covered objects to share **one** owner
+(`NoAuthority` otherwise; the doc-comment restricts locks to one owner), and a
+signer that is that owner (`NoAuthority`; `INV-13`). The lock id is
+`Lock::derive_id(objects, holder, reason, tx.nonce)`; the lock is inserted and
+each covered object's `lock` field is set to it. An OBJECT MAY carry at most the
+lock currently assigned by the last covering `LOCK`.
+
+`apply_unlock` requires the lock to exist (`LockNotFound`) and a signer that is
+the lock's `holder` (`NotLockOwner` otherwise; `INV-13`). The lock is removed and
+the `lock` field of every covered object equal to that id is cleared.
+
+A **locked input** MAY NOT be consumed: `apply_transfer` refuses an input whose
+`lock` resolves to an **active** lock (`ObjectLocked`, `INV-13`). A lock is
+active unless it has an `expires_at` and `tx.timestamp >= expires_at`
+(`Lock::is_active(tx.timestamp)`; `INV-16`).
+
+---
+
+## 5. `TxBody` field layout per variant
+
+Every `TxBody` encodes as a canonical CBOR **map**. Key `1` is the instruction
+*kind* (the numeric discriminant below); the remaining keys are the variant's
+fields, in ascending order `2, 3, …`. The map length is `1 + field_count`. All
+integers are unsigned; `bool` is a CBOR boolean; `text` is a UTF-8 string; `Opt`
+is a CBOR `null` when absent.
+
+The discriminant of `Instruction` (the value at key `1`) is:
+
+| Value | Instruction |
+|---|---|
+| 0 | `Issue` |
+| 1 | `Transfer` |
+| 2 | `Delegate` |
+| 3 | `RevokeMandate` |
+| 4 | `BindIdentity` |
+| 5 | `Lock` |
+| 6 | `Unlock` |
+
+Any other value at key `1` is `Malformed("unknown TxBody kind")`.
+
+### 5.1 `Issue` — kind 0, map length 4
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `0` |
+| 2 | `asset` | `AssetClassId` |
+| 3 | `to` | `EntityId` |
+| 4 | `amount` | `Quantity` (u128) |
+
+### 5.2 `Transfer` — kind 1, map length 4
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `1` |
+| 2 | `inputs` | array of `ObjectId` |
+| 3 | `outputs` | array of `Output` |
+| 4 | `memo` | `Opt<String>` (`null` when absent) |
+
+`Output` is itself a 2-entry map: key `1` = `to: EntityId`, key `2` =
+`amount: Quantity`.
+
+### 5.3 `Delegate` — kind 2, map length 2
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `2` |
+| 2 | `mandate` | `Mandate` |
+
+### 5.4 `RevokeMandate` — kind 3, map length 3
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `3` |
+| 2 | `mandate` | `MandateId` |
+| 3 | `reason` | `Opt<String>` |
+
+### 5.5 `BindIdentity` — kind 4, map length 5
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `4` |
+| 2 | `identity` | `EntityId` |
+| 3 | `root` | `Hash32` (HIDE log root, stable across recovery) |
+| 4 | `devices` | array of `DeviceId` |
+| 5 | `via_recovery` | `bool` |
+
+### 5.6 `Lock` — kind 5, map length 4
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `5` |
+| 2 | `objects` | array of `ObjectId` |
+| 3 | `reason` | `text` (UTF-8 string, **not** optional) |
+| 4 | `expires_at` | `Opt<u64>` |
+
+### 5.7 `Unlock` — kind 6, map length 2
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `6` |
+| 2 | `lock` | `LockId` |
+
+### 5.8 The enclosing `Transaction`
+
+A `Transaction` is a 6-entry canonical map; its SHA-256 is the transaction id
+(UVO-0005b §3).
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | `domain` | `DomainId` |
+| 2 | `chain` | `ChainId` |
+| 3 | `timestamp` | uint (logical time) |
+| 4 | `nonce` | uint |
+| 5 | `body` | `TxBody` |
+| 6 | `signers` | array of `SignerRef` |
+
+`SignerRef` is a 2-element **array** `[identity, device]`. `TxSignature` and
+`SignedTransaction` (map key `1` = `tx`, key `2` = `signatures`) are **outside**
+the hashed body: the identifier never depends on the crypto layer.
+
+---
+
+## 6. Derived `Instruction` mapping
+
+The instruction of a transaction is **derived**, never declared separately:
+
+```text
+Transaction::instruction()  ==  TxBody::instruction()  ==  match body {
+    Issue{..}         => Instruction::Issue
+    Transfer{..}      => Instruction::Transfer
+    Delegate{..}      => Instruction::Delegate
+    RevokeMandate{..} => Instruction::RevokeMandate
+    BindIdentity{..}  => Instruction::BindIdentity
+    Lock{..}          => Instruction::Lock
+    Unlock{..}        => Instruction::Unlock
+}
+```
+
+Because the kind in the encoding is `TxBody::instruction() as u64`, the wire
+discriminant and the derived `Instruction` are **always consistent**; there is no
+second source of the instruction and no way to encode a body whose field layout
+disagrees with its kind. An independent implementation MUST derive the
+instruction the same way and MUST reject a body whose map length does not match
+its kind's `field_count`.
+
+---
+
+## 7. Status legend
+
+| Term | Meaning |
+|---|---|
+| **implemented** | A `TxBody` variant and an applier exist; a conformance vector and an invariant test cover it. |
+| **specified-not-built** | The name is reserved by this registry; no variant and no applier exist. The engine MUST reject any attempt to use it. |
+
+`docs/invariants-status.md` is the authority on which invariant each instruction
+enforces. A claim in this document that contradicts it is wrong; the invariants
+decide.

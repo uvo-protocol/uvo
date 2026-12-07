@@ -1,0 +1,21 @@
+{
+  "$schema": "https://codwen.com/schemas/ledger.schema.json",
+  "version": 1,
+  "ledgers": [
+    {
+      "id": "uvo",
+      "kind": "tracker",
+      "path": "docs/UVO.ledger.jsonl",
+      "views": [
+        {
+          "format": "csv",
+          "path": "docs/UVO.csv"
+        },
+        {
+          "format": "md",
+          "path": "docs/UVO.md"
+        }
+      ]
+    }
+  ]
+}

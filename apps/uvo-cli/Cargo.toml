@@ -1,0 +1,31 @@
+[package]
+name = "uvo-cli"
+description = "The UVO reference command-line tool: the Genesis scenario and the conformance runner."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "uvo"
+path = "src/main.rs"
+
+[dependencies]
+uvo-types.workspace = true
+uvo-format.workspace = true
+uvo-crypto.workspace = true
+uvo-hide.workspace = true
+uvo-value.workspace = true
+uvo-ownership.workspace = true
+uvo-authority.workspace = true
+uvo-transaction.workspace = true
+uvo-execution.workspace = true
+uvo-state.workspace = true
+uvo-storage.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+
+[lints]
+workspace = true

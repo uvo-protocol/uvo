@@ -1,0 +1,28 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "scenario",
+  "id": "invariants",
+  "note": "Rejection-focused scenario: authorisation, conservation, mandate limits and locks, each exercised as a transaction that must be refused.",
+  "assets": [
+    { "name": "test", "symbol": "TEST", "decimals": 0, "issuer": "emitter" }
+  ],
+  "ops": [
+    { "id": "bind_emitter", "op": "identity", "name": "emitter", "devices": ["emitter_p"], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "bind_alice", "op": "identity", "name": "alice", "devices": ["alice_p"], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "bind_bob", "op": "identity", "name": "bob", "devices": ["bob_p"], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "bind_agent", "op": "identity", "name": "agent", "devices": ["agent_p"], "signers": [{ "identity": "agent", "device": "agent_p" }], "expect": { "ok": true } },
+    { "id": "bind_provider", "op": "identity", "name": "provider", "devices": ["provider_p"], "signers": [{ "identity": "provider", "device": "provider_p" }], "expect": { "ok": true } },
+    { "id": "issue1", "op": "issue", "asset": "test", "to": "alice", "amount": "1000", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "unauthorised_issue", "op": "issue", "asset": "test", "to": "bob", "amount": "500", "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "UnauthorizedIssuance" } },
+    { "id": "bad_conservation", "op": "transfer", "inputs": [{ "op": "issue1", "index": 0 }], "outputs": [{ "to": "bob", "amount": "300" }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "ConservationViolation" } },
+    { "id": "transfer1", "op": "transfer", "inputs": [{ "op": "issue1", "index": 0 }], "outputs": [{ "to": "bob", "amount": "300" }, { "to": "alice", "amount": "700" }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "delegate1", "op": "delegate", "principal": "alice", "delegate": "agent", "permissions": ["Transfer"], "limit": "50", "asset": "test", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "over_limit", "op": "transfer", "inputs": [{ "op": "transfer1", "index": 1 }], "outputs": [{ "to": "provider", "amount": "60" }, { "to": "alice", "amount": "640" }], "signers": [{ "identity": "agent", "device": "agent_p" }], "expect": { "ok": false, "code": "MandateDenied" } },
+    { "id": "lock1", "op": "lock", "objects": [{ "op": "transfer1", "index": 1 }], "reason": "escrow", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "locked_spend", "op": "transfer", "inputs": [{ "op": "transfer1", "index": 1 }], "outputs": [{ "to": "bob", "amount": "700" }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "ObjectLocked" } }
+  ],
+  "expect": {
+    "final": { "alice": "700", "bob": "300" },
+    "total": "1000"
+  }
+}

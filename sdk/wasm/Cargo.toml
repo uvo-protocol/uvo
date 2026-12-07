@@ -1,0 +1,31 @@
+[package]
+name = "uvo-wasm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/uvo-protocol/uvo"
+homepage = "https://github.com/uvo-protocol/uvo"
+authors = ["The UVO Protocol contributors"]
+description = "WebAssembly bindings for the UVO protocol's deterministic core (format, transaction, execution, state)."
+publish = false
+
+# Standalone crate. The root workspace already excludes `sdk/wasm`, and this
+# empty [workspace] table makes the crate its own workspace root, so it builds
+# on wasm32 without joining (or being validated against) the root workspace.
+[workspace]
+
+[lib]
+name = "uvo_wasm"
+crate-type = ["cdylib", "rlib"]
+
+# Only the deterministic core crates and the wasm-bindgen glue. No crate here
+# performs, exposes or re-implements any cryptographic primitive: signature
+# handling stays in HIDE and is the caller's responsibility.
+[dependencies]
+uvo-types = { version = "0.1.0", path = "../../crates/uvo-types" }
+uvo-format = { version = "0.1.0", path = "../../crates/uvo-format" }
+uvo-transaction = { version = "0.1.0", path = "../../crates/uvo-transaction" }
+uvo-execution = { version = "0.1.0", path = "../../crates/uvo-execution" }
+uvo-state = { version = "0.1.0", path = "../../crates/uvo-state" }
+wasm-bindgen = "0.2"

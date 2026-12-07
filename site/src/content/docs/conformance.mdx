@@ -1,0 +1,91 @@
+---
+title: Conformance
+description: How to run the UVO differential harness and why two independent implementations are required.
+---
+
+UVO is a standard only if it can be implemented independently and the
+implementations agree. Conformance is therefore a **differential** check: the same
+frozen vectors are run against *every* registered implementation, and they must
+all pass every vector.
+
+## The two-implementation rule
+
+A single implementation passing its own tests proves nothing about a standard — it
+proves only that one program agrees with itself. UVO therefore requires **at least
+two independent implementations** that agree on the same valid/invalid vectors
+before conformance can be claimed.
+
+The harness enforces this: with `--require-complete` it refuses to report success
+unless **at least two implementations are registered** *and* at least one vector
+of each kind (`encoding`, `rejections`, `scenario`) is present. Without that flag
+it still runs every vector against every implementation, but it will not fail a
+single-implementation run for being incomplete.
+
+The independent implementation deliberately **does not re-implement
+cryptography**. It covers the deterministic economic core and the canonical codec
+— every economic and encoding vector — and models signature validity (a signer is
+treated as "verified" unless marked otherwise), because re-implementing ML-DSA-65
+is out of scope for a conformance reference. See [Limitations](/limitations/) for
+the exact scope.
+
+## What is checked
+
+| Kind | Files | What it pins |
+|---|---|---|
+| `encoding` | `conformance/vectors/encoding.json` | The canonical CBOR encoding produces one byte-exact form |
+| `rejections` | `conformance/vectors/rejections.json` | Non-canonical or malformed input is refused |
+| `scenario` | `conformance/scenarios/genesis.json`, `conformance/scenarios/invariants.json` | End-to-end runs: the Genesis scenario and the invariant scenarios |
+
+The frozen scenario and vector files also carry the exact id derivations an
+independent implementation must reproduce, so two implementations can be built
+without sharing code.
+
+## The registered implementations
+
+`conformance/harness/implementations.json` declares the implementations the harness
+runs against every vector:
+
+| id | Language | Invocation |
+|---|---|---|
+| `rust-reference` | Rust | `cargo run --quiet -p uvo-cli -- conformance run --file <vector>` |
+| `independent-js` | JavaScript | `node conformance/implementations/independent-js/run.mjs <vector>` |
+
+## How to run
+
+From the repository root:
+
+```
+node conformance/harness/run.mjs                       # every vector against every implementation
+node conformance/harness/run.mjs --require-complete    # also requires ≥2 implementations and one vector of each kind
+node conformance/harness/run.mjs --json                # machine-readable verdict
+```
+
+- The Rust reference is run through `cargo run` by default. Set the **`UVO_CLI_BIN`**
+  environment variable to a prebuilt `uvo` binary to skip the compile:
+
+  ```
+  $env:UVO_CLI_BIN = "./target/release/uvo"; node conformance/harness/run.mjs --require-complete
+  ```
+
+- The harness exits `0` and prints `CONFORMANCE OK` when everything passes, and
+  exits `1` with `CONFORMANCE FAILED` and a per-file failure list otherwise. Each
+  failing entry names the implementation, the vector file and the concrete reason
+  (`<id>: <detail>`, or the captured stderr when an implementation returned no
+  JSON verdict).
+
+`docs/limitations.md` records the same run as the demonstrated result:
+
+```
+node conformance/harness/run.mjs --require-complete
+```
+
+## The Genesis run
+
+The Genesis scenario (`conformance/scenarios/genesis.json`) is a declarative run
+in which one asset class is issued and then moved across identities, a delegate and
+a revoked device. It asserts both the accepted and the refused operations, and its
+expected final balances sum to the issued total:
+
+```
+660 (alice) + 300 (bob) + 40 (provider) = 1000
+```

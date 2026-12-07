@@ -1,0 +1,29 @@
+# Normalise to LF in the repository; check out as LF everywhere.
+* text=auto eol=lf
+
+# The append-only ledger is written by several agents at once; a union merge
+# keeps every line instead of conflicting. This attribute is required by the
+# Codwen Standard ledger model.
+*.ledger.jsonl merge=union
+
+# Windows-only scripts stay CRLF so they run under PowerShell/CMD verbatim.
+*.ps1 text eol=crlf
+*.psm1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Frozen conformance vectors and formal/fuzz corpora must never be touched by
+# end-of-line or text normalisation: their SHA-256 is part of the contract.
+conformance/vectors/** -text
+conformance/rejections/** -text
+fuzz/corpus/** -text
+formal/**/*.tla -text
+
+# Binary artifacts.
+*.png binary
+*.jpg binary
+*.ico binary
+*.wasm binary
+*.so binary
+*.dll binary
+*.dylib binary

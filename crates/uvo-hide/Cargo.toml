@@ -1,0 +1,17 @@
+[package]
+name = "uvo-hide"
+description = "UVO's adapter over HIDE (identity log + hybrid Ed25519+ML-DSA-65 signatures), pinned to 0.10.0."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+uvo-types.workspace = true
+uvo-crypto.workspace = true
+hide-identity.workspace = true
+hide-sign.workspace = true
+
+[lints]
+workspace = true

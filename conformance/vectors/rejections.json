@@ -1,0 +1,20 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "rejections",
+  "note": "Each case is a byte string a canonical decoder MUST refuse. Refusing non-canonical input is what makes a signature over the bytes meaningful: if two encodings were accepted for one value, a signature could be moved between them.",
+  "cases": [
+    { "id": "non-shortest-uint-24", "canonical_hex": "1800", "reason": "24 written with a one-byte argument instead of the single byte 0x18" },
+    { "id": "non-shortest-uint-255", "canonical_hex": "1900ff", "reason": "255 written with a two-byte argument" },
+    { "id": "indefinite-array", "canonical_hex": "9fff", "reason": "indefinite-length arrays are forbidden" },
+    { "id": "indefinite-bytes", "canonical_hex": "5f40ff", "reason": "indefinite-length byte strings are forbidden" },
+    { "id": "indefinite-map", "canonical_hex": "bf", "reason": "indefinite-length maps are forbidden" },
+    { "id": "trailing-byte", "canonical_hex": "0000", "reason": "a byte after the top-level value is not allowed" },
+    { "id": "bignum-for-small", "canonical_hex": "c24101", "reason": "a tag-2 bignum must not encode a value that fits in an unsigned integer" },
+    { "id": "bignum-leading-zero", "canonical_hex": "c24900ffffffffffffffff", "reason": "a bignum must use the minimal number of bytes" },
+    { "id": "duplicate-map-key", "canonical_hex": "a201000100", "reason": "map keys must be strictly ascending and unique" },
+    { "id": "descending-map-keys", "canonical_hex": "a202000100", "reason": "map keys must be ascending" },
+    { "id": "undefined-simple", "canonical_hex": "f7", "reason": "only false, true and null are supported simple values" },
+    { "id": "float16", "canonical_hex": "f93c00", "reason": "floats are not allowed in an economic payload" },
+    { "id": "reserved-additional-info", "canonical_hex": "9c", "reason": "additional information 28 is reserved" }
+  ]
+}

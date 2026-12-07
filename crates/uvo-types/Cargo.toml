@@ -1,0 +1,15 @@
+[package]
+name = "uvo-types"
+description = "UVO core identifiers, exact quantities and shared errors."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+hex.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

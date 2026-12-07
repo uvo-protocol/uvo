@@ -1,0 +1,50 @@
+# Invariant status
+
+The twenty invariants are the real specification. Each is enforced in code, and
+each has a **positive** test (the rule holds) and a **negative** test (breaking
+the rule is refused). The status column is deliberately conservative.
+
+Where a test lives:
+- `crates/uvo-execution/tests/invariants.rs` — the economic ones,
+- `crates/uvo-format/tests/properties.rs` — the encoding ones,
+- `conformance/` — the same rules reproduced by a second implementation.
+
+| ID | Property | Enforced in | Positive test | Negative test | Status |
+|---|---|---|---|---|---|
+| INV-01 | Quantity conservation per asset class | `uvo-execution::apply_transfer` | `inv01_conservation_positive` | `inv01_conservation_negative` | tested |
+| INV-02 | No double-spend of finalized objects | `uvo-execution::apply_transfer` (spent tombstone) | `inv02_double_spend_positive` | `inv02_double_spend_negative` | tested |
+| INV-03 | Every operation is authorized | `uvo-execution::apply` + `identity_authorised` | `inv03_authorization_positive` | `inv03_authorization_negative` | tested |
+| INV-04 | No unauthorized issuance | `uvo-execution::apply_issue` (issuer check) | `inv04_issuance_positive` | `inv04_issuance_negative` | tested |
+| INV-05 | Deterministic execution `F(S,T)=S'` | pure `apply` (no clock, no I/O) | `inv05_determinism_positive` | `inv05_determinism_negative` | tested |
+| INV-06 | Atomicity of local transactions | `apply` builds `S'` before committing | `inv06_atomicity_positive` | `inv06_atomicity_negative` | tested |
+| INV-07 | History integrity (hash-linked) | `Transaction::id` covers domain/chain/body | `inv07_history_positive` | `inv07_history_negative` | tested |
+| INV-08 | Revocations are respected | `apply` untrusted-device gate | `inv08_revocation_positive` | `inv08_revocation_negative` | tested |
+| INV-09 | Delegation limits are respected | `uvo-authority::evaluate` + `apply_transfer` | `inv09_delegation_positive` | `inv09_delegation_negative` | tested |
+| INV-10 | Economic domains are separated | `apply` domain gate | `inv10_domain_positive` | `inv10_domain_negative` | tested |
+| INV-11 | No unauthorized negative balances | unsigned `Quantity` + conservation | `inv11_overdraw_positive` | `inv11_overdraw_negative` | tested |
+| INV-12 | No reuse of finalized transactions | `State::applied` set | `inv12_replay_positive` | `inv12_replay_negative` | tested |
+| INV-13 | Locks/encumbrances respected | `apply_transfer` lock gate, `apply_lock` | `inv13_locks_positive` | `inv13_locks_negative` | tested |
+| INV-14 | Assets of different issuers are distinct | asset-class equality in `apply_transfer` | `inv14_asset_distinct_positive` | `inv14_asset_distinct_negative` | tested |
+| INV-15 | Binary representation compatibility | canonical CBOR codec | `inv15_binary_positive` | `inv15_binary_negative` | tested |
+| INV-16 | Expiry conditions respected | `uvo-authority::evaluate` (`valid_from`/`expires_at`) | `inv16_expiry_positive` | `inv16_expiry_negative` | tested |
+| INV-17 | No privilege amplification via delegation | `uvo-authority::check_no_amplification` | `inv17_amplification_positive` | `inv17_amplification_negative` | tested |
+| INV-18 | Identity continuity across recovery | `apply_bind_identity` (root fixed) | `inv18_recovery_positive` | `inv18_recovery_negative` | tested |
+| INV-19 | Accounting obligations conserved | conservation ⇒ Σ deltas = 0 | `inv19_accounting_positive` | `inv19_accounting_negative` | tested |
+| INV-20 | Cross-domain asset migration consistency | object-domain gate in `apply_transfer` | `inv20_cross_domain_positive` | `inv20_cross_domain_negative` | tested |
+
+## What "tested" means, and what it does not
+
+- **tested** — a named test exercises the rule, and a single-byte mutation or a
+  code change that breaks the rule makes that test fail. The relationship
+  between a rule and its failure state is checked by the negative test and by
+  the mutation suite (see `docs/limitations.md` for the exact coverage).
+- **proven** — nobody has produced a machine-checked proof (`formal/tla/` holds
+  the model of the transition function, not a proof of its refinement). No
+  invariant is marked *proven*.
+- **not demonstrated** — see `docs/limitations.md`. Several restrictions that a
+  reader might assume are present (cross-domain finality proofs, a transparency
+  service, a networked consensus) are genuinely absent and are listed there.
+
+Changing an invariant, its enforcement or either of its tests **requires**
+updating this file in the same commit. A status that moves backwards is a
+finding, not an edit.

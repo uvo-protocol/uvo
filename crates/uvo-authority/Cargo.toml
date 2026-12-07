@@ -1,0 +1,16 @@
+[package]
+name = "uvo-authority"
+description = "UVO economic mandates: scoped, bounded, revocable authority for humans and AI agents; pure deny-by-default evaluation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+uvo-types.workspace = true
+uvo-format.workspace = true
+uvo-crypto.workspace = true
+
+[lints]
+workspace = true

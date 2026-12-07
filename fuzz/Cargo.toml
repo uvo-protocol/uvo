@@ -1,0 +1,49 @@
+[package]
+name = "uvo-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Deliberately outside the workspace: libFuzzer needs nightly and a sanitizer
+# build, neither of which belongs in `cargo test --workspace`. The root manifest
+# already excludes this directory (`exclude = ["fuzz", ...]`) for the same
+# reason, so this is its own workspace with its own lockfile.
+[workspace]
+
+[dependencies]
+# Pinned exactly: the fuzzed dependency set has to be the committed one, or a
+# finding (or its absence) may belong to a transitive version nobody ships.
+libfuzzer-sys = "=0.4.13"
+uvo-format = { path = "../crates/uvo-format" }
+uvo-types = { path = "../crates/uvo-types" }
+uvo-value = { path = "../crates/uvo-value" }
+uvo-transaction = { path = "../crates/uvo-transaction" }
+uvo-execution = { path = "../crates/uvo-execution" }
+uvo-state = { path = "../crates/uvo-state" }
+
+[[bin]]
+name = "canonical_decode"
+path = "fuzz_targets/canonical_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transaction_decode"
+path = "fuzz_targets/transaction_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scenario_apply"
+path = "fuzz_targets/scenario_apply.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1

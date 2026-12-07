@@ -1,0 +1,64 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "apps/uvo-cli"]
+# fuzz/ needs nightly + libFuzzer and is its own workspace, exactly as HIDE does.
+# sdk/wasm targets wasm32 and is built separately.
+exclude = ["fuzz", "sdk/wasm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/uvo-protocol/uvo"
+homepage = "https://github.com/uvo-protocol/uvo"
+authors = ["The UVO Protocol contributors"]
+keywords = ["value", "protocol", "settlement", "post-quantum", "identity"]
+categories = ["cryptography", "finance"]
+
+[workspace.dependencies]
+# Internal crates (published together, one version).
+uvo-types = { version = "0.1.0", path = "crates/uvo-types" }
+uvo-format = { version = "0.1.0", path = "crates/uvo-format" }
+uvo-crypto = { version = "0.1.0", path = "crates/uvo-crypto" }
+uvo-hide = { version = "0.1.0", path = "crates/uvo-hide" }
+uvo-value = { version = "0.1.0", path = "crates/uvo-value" }
+uvo-ownership = { version = "0.1.0", path = "crates/uvo-ownership" }
+uvo-authority = { version = "0.1.0", path = "crates/uvo-authority" }
+uvo-transaction = { version = "0.1.0", path = "crates/uvo-transaction" }
+uvo-execution = { version = "0.1.0", path = "crates/uvo-execution" }
+uvo-state = { version = "0.1.0", path = "crates/uvo-state" }
+uvo-storage = { version = "0.1.0", path = "crates/uvo-storage" }
+
+# HIDE — the identity/crypto layer UVO consumes and never reimplements.
+# Pinned exactly; UVO adds no cryptographic primitive of its own.
+hide-identity = "=0.10.0"
+hide-sign = "=0.10.0"
+hide-format = "=0.10.0"
+
+# Small, audited building blocks.
+thiserror = "=2.0.21"
+sha2 = { version = "=0.11.1", features = ["zeroize"] }
+hex = "=0.4.3"
+clap = { version = "=4.6.7", features = ["derive"] }
+tempfile = "=3.27.0"
+serde_json = "1.0"
+
+# Test-only.
+proptest = "=1.11.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
+
+[workspace.lints.clippy]
+all = "warn"
+
+[profile.release]
+lto = "thin"
+overflow-checks = true
+codegen-units = 1
+
+[profile.test]
+opt-level = 1

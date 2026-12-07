@@ -1,0 +1,3 @@
+# generated ledger views - do not let a formatter rewrite a fold
+docs/UVO.csv
+docs/UVO.md

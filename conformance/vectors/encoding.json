@@ -1,0 +1,36 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "encoding",
+  "note": "Each case names a typed value and the exact canonical CBOR bytes it must produce (RFC 8949 §4.2.1). An implementation passes by producing those bytes and reading them back to the same value.",
+  "cases": [
+    { "id": "uint-0", "value": { "t": "uint", "v": 0 }, "canonical_hex": "00" },
+    { "id": "uint-23", "value": { "t": "uint", "v": 23 }, "canonical_hex": "17" },
+    { "id": "uint-24", "value": { "t": "uint", "v": 24 }, "canonical_hex": "1818" },
+    { "id": "uint-255", "value": { "t": "uint", "v": 255 }, "canonical_hex": "18ff" },
+    { "id": "uint-256", "value": { "t": "uint", "v": 256 }, "canonical_hex": "190100" },
+    { "id": "uint-65535", "value": { "t": "uint", "v": 65535 }, "canonical_hex": "19ffff" },
+    { "id": "uint-65536", "value": { "t": "uint", "v": 65536 }, "canonical_hex": "1a00010000" },
+    { "id": "uint-4294967295", "value": { "t": "uint", "v": 4294967295 }, "canonical_hex": "1affffffff" },
+    { "id": "uint-4294967296", "value": { "t": "uint", "v": 4294967296 }, "canonical_hex": "1b0000000100000000" },
+    { "id": "quantity-u64-max", "value": { "t": "quantity", "v": "18446744073709551615" }, "canonical_hex": "1bffffffffffffffff" },
+    { "id": "quantity-1000", "value": { "t": "quantity", "v": "1000" }, "canonical_hex": "1903e8" },
+    { "id": "quantity-2pow64", "value": { "t": "quantity", "v": "18446744073709551616" }, "canonical_hex": "c249010000000000000000" },
+    { "id": "quantity-max", "value": { "t": "quantity", "v": "340282366920938463463374607431768211455" }, "canonical_hex": "c250ffffffffffffffffffffffffffffffff" },
+    { "id": "bool-true", "value": { "t": "bool", "v": true }, "canonical_hex": "f5" },
+    { "id": "bool-false", "value": { "t": "bool", "v": false }, "canonical_hex": "f4" },
+    { "id": "null", "value": { "t": "null" }, "canonical_hex": "f6" },
+    { "id": "text-abc", "value": { "t": "text", "v": "abc" }, "canonical_hex": "63616263" },
+    { "id": "bytes-deadbeef", "value": { "t": "bytes", "v": "deadbeef" }, "canonical_hex": "44deadbeef" },
+    { "id": "hash32-zeros", "value": { "t": "hash32", "v": "0000000000000000000000000000000000000000000000000000000000000000" }, "canonical_hex": "58200000000000000000000000000000000000000000000000000000000000000000" },
+    {
+      "id": "array-1-2-3",
+      "value": { "t": "array", "v": [{ "t": "uint", "v": 1 }, { "t": "uint", "v": 2 }, { "t": "uint", "v": 3 }] },
+      "canonical_hex": "83010203"
+    },
+    {
+      "id": "map-ascending",
+      "value": { "t": "map", "v": [[{ "t": "uint", "v": 1 }, { "t": "uint", "v": 0 }], [{ "t": "uint", "v": 2 }, { "t": "bool", "v": true }]] },
+      "canonical_hex": "a2010002f5"
+    }
+  ]
+}

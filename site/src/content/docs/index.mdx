@@ -1,0 +1,65 @@
+---
+title: UVO Protocol
+description: An open, implementation-neutral standard for representing, owning, authorizing, transferring, exchanging and settling value.
+---
+
+**Any value. Any entity. Any economy.**
+
+UVO (*Universal Value Object*) is an open, implementation-neutral standard for
+representing, owning, authorizing, transferring, exchanging and settling value
+across independent economic domains. It is a foundation on which any entity —
+people, organisations, AI agents, machines — can operate, and it is designed to
+stay useful and independently implementable **even if its original creators
+disappear**.
+
+> **Status — Concept v0.1 → Genesis (research + engineering phase).** Nothing here
+> is validated, audited, or production-ready. This repository is **not** a token, a
+> chain, or a money service.
+
+## UVO in one screen
+
+- **Monetary-neutral.** No mandatory native currency, no mandatory blockchain, and
+  no mandatory dependency on any vendor or product.
+- **Deterministic.** Every economic state transition is a pure function
+  `F(S,T)=S'`: no clock, no I/O, no floating point. The same state and the same
+  transaction yield the same next state on every implementation.
+- **Conserving.** No unauthorized creation, destruction or duplication of value.
+  Quantity is conserved per asset class, and the accounting identity
+  `Σ deltas = 0` holds.
+- **Safety-first.** AI never holds implicit economic authority: every delegated
+  authority is explicitly scoped, bounded, revocable and verifiable.
+- **Agile and continuous.** Identity and signatures build on the HIDE protocol,
+  with a signature-suite registry designed for long-term migration.
+- **Two implementations, or it is not a standard.** Normative specifications are
+  public, and at least two independent implementations must agree on the same
+  valid/invalid vectors before 1.0.
+
+## Independence
+
+UVO is deliberately independent of Codwen/DEZUX: **Codwen is planned to be the
+first ecosystem to adopt it, not its owner.** The specification is public and
+implementable without any Codwen service or code. The identity and security layer
+is not reinvented — UVO builds on the existing HIDE protocol.
+
+## The Genesis conservation proof
+
+The Genesis scenario is a declarative run (`conformance/scenarios/genesis.json`)
+exercised end to end with real hybrid signatures. One asset class is issued and
+then moved across identities, a delegate and a revoked device. Conservation is
+asserted by the runner itself: the final balances must sum to the issued total.
+
+```
+660 (alice) + 300 (bob) + 40 (provider) = 1000
+```
+
+The same run also asserts that refused operations are refused: a double-spend, a
+transfer signed by a revoked device, and a transfer with an invalid signature each
+return their expected error. See [Conformance](/conformance/) for how to run it,
+and [Limitations](/limitations/) for what is *not* demonstrated.
+
+## Where to go next
+
+- [Specifications](/specifications/) — the normative documents and their state.
+- [Invariants](/invariants/) — the twenty invariants, where each is enforced.
+- [Conformance](/conformance/) — the differential harness and the two-implementation rule.
+- [Limitations](/limitations/) — what is asserted but not demonstrated.

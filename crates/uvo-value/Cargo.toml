@@ -1,0 +1,16 @@
+[package]
+name = "uvo-value"
+description = "UVO asset classes and the value object — the thing that is owned and transferred."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+uvo-types.workspace = true
+uvo-format.workspace = true
+uvo-crypto.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,836 @@
+//! The UVO engine: `F(S, T) = S'`.
+//!
+//! Given a state and a transaction — and an [`AuthReport`] that says which
+//! signer devices were cryptographically verified — this crate either returns
+//! the next state or a typed [`Rejection`]. It reads no clock, performs no I/O
+//! and uses no floating point: the same inputs always produce the same output
+//! (INV-05).
+//!
+//! ## The authority split
+//!
+//! Signature *validity* is HIDE's job: the caller verifies every declared
+//! signer's hybrid signature and records the result in the [`AuthReport`]. What
+//! this engine decides is the **economic** question — is this signer *allowed*
+//! to do this here, now, for this amount — which is deterministic and needs no
+//! cryptography. That split is what lets an independent implementation
+//! reproduce every acceptance and rejection vector without reimplementing
+//! post-quantum signatures (see `conformance/`).
+
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeSet;
+use uvo_authority::{
+    evaluate, check_no_amplification, AuthorityRequest, DenyReason, Mandate, Permission,
+};
+use uvo_ownership::Lock;
+use uvo_state::{IdentitySnapshot, State};
+use uvo_transaction::{Output, Transaction, TxBody};
+use uvo_types::{
+    AssetClassId, DeviceId, EntityId, Hash32, ObjectId, Quantity, TxId, UvoError,
+};
+use uvo_value::{derive_object_id, ObjectState, ValueObject};
+
+/// Which declared signers had a cryptographically valid signature.
+///
+/// The caller builds this by verifying each [`uvo_transaction::TxSignature`]
+/// against the signer device's public key (in HIDE, the hybrid Ed25519 +
+/// ML-DSA-65 verification). The engine trusts this report and decides the
+/// economic question on top of it.
+#[derive(Clone, Default, Debug)]
+pub struct AuthReport {
+    verified: BTreeSet<(EntityId, DeviceId)>,
+}
+
+impl AuthReport {
+    /// An empty report (nothing verified).
+    pub fn new() -> Self {
+        AuthReport::default()
+    }
+
+    /// Record that `device` of `identity` had a valid signature.
+    pub fn mark_verified(&mut self, identity: EntityId, device: DeviceId) {
+        self.verified.insert((identity, device));
+    }
+
+    /// True when the pair was verified.
+    pub fn is_verified(&self, identity: EntityId, device: DeviceId) -> bool {
+        self.verified.contains(&(identity, device))
+    }
+}
+
+/// A machine-readable rejection code. Each maps to an invariant in
+/// `docs/invariants-status.md`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RejectionCode {
+    /// The transaction is for a different domain (INV-10).
+    DomainMismatch,
+    /// The transaction declares no signer (INV-03).
+    NoSigner,
+    /// A declared signer had no verified signature (INV-03).
+    SignatureMissing,
+    /// A signer's device is not trusted by its identity (INV-08).
+    UntrustedDevice,
+    /// An identity the transaction refers to is unknown (INV-03).
+    UnknownIdentity,
+    /// The transaction was already applied (INV-12).
+    Replay,
+    /// A referenced object does not exist.
+    ObjectNotFound,
+    /// An input object was already spent (INV-02).
+    DoubleSpend,
+    /// An input object is locked (INV-13).
+    ObjectLocked,
+    /// The inputs mix asset classes (INV-14).
+    AssetClassMismatch,
+    /// Outputs do not equal inputs (INV-01).
+    ConservationViolation,
+    /// An issue is not authorised by the asset's issuer (INV-04).
+    UnauthorizedIssuance,
+    /// The asset class is unknown in this domain.
+    UnknownAsset,
+    /// The operation needs an authority that no signer holds (INV-03).
+    NoAuthority,
+    /// A referenced mandate does not exist (INV-09).
+    MandateMissing,
+    /// The mandate was revoked (INV-09).
+    MandateRevoked,
+    /// The mandate denied the request (INV-09).
+    MandateDenied,
+    /// A sub-mandate would grant more than its parent (INV-17).
+    SubMandateAmplification,
+    /// The proposed identity update is not authorised (INV-18).
+    InvalidIdentityUpdate,
+    /// A transfer had no inputs.
+    EmptyTransfer,
+    /// A referenced lock does not exist.
+    LockNotFound,
+    /// The signer is not the lock holder (INV-13).
+    NotLockOwner,
+    /// A quantity was zero where a positive amount is required.
+    ZeroAmount,
+}
+
+impl core::fmt::Display for RejectionCode {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+/// A rejected transaction: a code plus a human-readable detail.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Rejection {
+    /// The machine-readable code.
+    pub code: RejectionCode,
+    /// What went wrong, in words.
+    pub detail: String,
+}
+
+impl Rejection {
+    fn new(code: RejectionCode, detail: impl Into<String>) -> Rejection {
+        Rejection {
+            code,
+            detail: detail.into(),
+        }
+    }
+}
+
+impl core::fmt::Display for Rejection {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}
+
+impl std::error::Error for Rejection {}
+
+impl From<UvoError> for Rejection {
+    fn from(error: UvoError) -> Self {
+        Rejection::new(RejectionCode::ConservationViolation, error.to_string())
+    }
+}
+
+fn trusted(state: &State, identity: EntityId, device: DeviceId) -> bool {
+    state
+        .identities
+        .get(&identity)
+        .is_some_and(|snapshot| snapshot.trusts(&device))
+}
+
+/// True when some signer is `identity` with a trusted device.
+fn identity_authorised(state: &State, identity: EntityId, signers: &[uvo_transaction::SignerRef]) -> bool {
+    signers
+        .iter()
+        .any(|signer| signer.identity == identity && trusted(state, identity, signer.device))
+}
+
+fn signer_identities(signers: &[uvo_transaction::SignerRef]) -> BTreeSet<EntityId> {
+    signers.iter().map(|signer| signer.identity).collect()
+}
+
+/// Apply a transaction to a state, returning the next state or a rejection.
+pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State, Rejection> {
+    if tx.domain != state.domain {
+        return Err(Rejection::new(
+            RejectionCode::DomainMismatch,
+            "transaction domain does not match the state domain",
+        ));
+    }
+    let tx_id = tx.id();
+    if state.applied.contains(&tx_id) {
+        return Err(Rejection::new(
+            RejectionCode::Replay,
+            "transaction already applied",
+        ));
+    }
+    if tx.signers.is_empty() {
+        return Err(Rejection::new(
+            RejectionCode::NoSigner,
+            "a transaction must declare at least one signer",
+        ));
+    }
+    for signer in &tx.signers {
+        if !auth.is_verified(signer.identity, signer.device) {
+            return Err(Rejection::new(
+                RejectionCode::SignatureMissing,
+                format!("no verified signature for {}::{}", signer.identity, signer.device),
+            ));
+        }
+    }
+    // A signer whose device is no longer trusted is refused outright (INV-08).
+    // `BindIdentity` is exempt: it is the operation that *changes* the device
+    // set, so a founding bind (unknown identity) and a recovery bind (a device
+    // not yet in the set) are authorised by their own rules below.
+    if !matches!(tx.body, TxBody::BindIdentity { .. }) {
+        for signer in &tx.signers {
+            if state.identities.contains_key(&signer.identity)
+                && !trusted(state, signer.identity, signer.device)
+            {
+                return Err(Rejection::new(
+                    RejectionCode::UntrustedDevice,
+                    format!("device {} is not trusted by {}", signer.device, signer.identity),
+                ));
+            }
+        }
+    }
+
+    let mut next = state.clone();
+    match &tx.body {
+        TxBody::Issue { asset, to, amount } => {
+            apply_issue(state, &mut next, tx, auth, *asset, *to, *amount)?
+        }
+        TxBody::Transfer {
+            inputs, outputs, ..
+        } => apply_transfer(state, &mut next, tx, auth, inputs, outputs)?,
+        TxBody::Delegate { mandate } => apply_delegate(state, &mut next, tx, auth, mandate)?,
+        TxBody::RevokeMandate { mandate, .. } => {
+            apply_revoke_mandate(state, &mut next, tx, auth, *mandate)?
+        }
+        TxBody::BindIdentity {
+            identity,
+            root,
+            devices,
+            via_recovery,
+        } => apply_bind_identity(state, &mut next, tx, *identity, *root, devices, *via_recovery)?,
+        TxBody::Lock {
+            objects,
+            reason,
+            expires_at,
+        } => apply_lock(state, &mut next, tx, auth, objects, reason, *expires_at)?,
+        TxBody::Unlock { lock } => apply_unlock(state, &mut next, tx, auth, *lock)?,
+    }
+
+    next.applied.insert(tx_id);
+    next.seq += 1;
+    Ok(next)
+}
+
+/// Validate without returning the next state.
+pub fn validate(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<(), Rejection> {
+    apply(state, tx, auth).map(|_| ())
+}
+
+fn require_known(state: &State, identity: EntityId) -> Result<(), Rejection> {
+    if state.identities.contains_key(&identity) {
+        Ok(())
+    } else {
+        Err(Rejection::new(
+            RejectionCode::UnknownIdentity,
+            format!("identity {identity} is not registered"),
+        ))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_issue(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    _auth: &AuthReport,
+    asset: AssetClassId,
+    to: EntityId,
+    amount: Quantity,
+) -> Result<(), Rejection> {
+    let class = state.assets.get(&asset).ok_or_else(|| {
+        Rejection::new(RejectionCode::UnknownAsset, format!("asset class {asset} is not known"))
+    })?;
+    let issuer = class.issuer.ok_or_else(|| {
+        Rejection::new(
+            RejectionCode::UnauthorizedIssuance,
+            "asset class declares no issuer, so nothing may be issued",
+        )
+    })?;
+    if !identity_authorised(state, issuer, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::UnauthorizedIssuance,
+            format!("only the issuer {issuer} may issue this asset"),
+        ));
+    }
+    require_known(state, to)?;
+    if amount.is_zero() {
+        return Err(Rejection::new(
+            RejectionCode::ZeroAmount,
+            "an issue must create a positive amount",
+        ));
+    }
+    let object_id = derive_object_id(asset, amount, to, tx.id(), 0);
+    next.objects.insert(
+        object_id,
+        ValueObject {
+            id: object_id,
+            asset,
+            amount,
+            owner: to,
+            domain: state.domain,
+            lock: None,
+            state: ObjectState::Unspent,
+            created_by: tx.id(),
+            index: 0,
+        },
+    );
+    Ok(())
+}
+
+fn apply_transfer(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    _auth: &AuthReport,
+    inputs: &[ObjectId],
+    outputs: &[Output],
+) -> Result<(), Rejection> {
+    if inputs.is_empty() {
+        return Err(Rejection::new(
+            RejectionCode::EmptyTransfer,
+            "a transfer must consume at least one object",
+        ));
+    }
+    // Resolve and validate every input.
+    let mut total_in = Quantity::ZERO;
+    let mut asset: Option<AssetClassId> = None;
+    for input in inputs {
+        let object = state.objects.get(input).ok_or_else(|| {
+            Rejection::new(RejectionCode::ObjectNotFound, format!("object {input} does not exist"))
+        })?;
+        if object.domain != state.domain {
+            return Err(Rejection::new(
+                RejectionCode::DomainMismatch,
+                format!("object {input} belongs to another domain"),
+            ));
+        }
+        if object.state != ObjectState::Unspent {
+            return Err(Rejection::new(
+                RejectionCode::DoubleSpend,
+                format!("object {input} is already spent"),
+            ));
+        }
+        if let Some(lock_id) = object.lock {
+            let active = state
+                .locks
+                .get(&lock_id)
+                .map_or(true, |lock| lock.is_active(tx.timestamp));
+            if active {
+                return Err(Rejection::new(
+                    RejectionCode::ObjectLocked,
+                    format!("object {input} is locked"),
+                ));
+            }
+        }
+        match asset {
+            None => asset = Some(object.asset),
+            Some(a) if a != object.asset => {
+                return Err(Rejection::new(
+                    RejectionCode::AssetClassMismatch,
+                    "inputs belong to different asset classes",
+                ))
+            }
+            _ => {}
+        }
+        total_in = total_in
+            .checked_add(object.amount)
+            .map_err(|_| Rejection::new(RejectionCode::ConservationViolation, "input overflow"))?;
+    }
+    let asset = asset.expect("inputs is non-empty");
+
+    // Conservation: outputs must reconstruct exactly the inputs (INV-01).
+    let mut total_out = Quantity::ZERO;
+    for output in outputs {
+        require_known(state, output.to)?;
+        if output.amount.is_zero() {
+            return Err(Rejection::new(
+                RejectionCode::ZeroAmount,
+                "an output must be a positive amount",
+            ));
+        }
+        total_out = total_out
+            .checked_add(output.amount)
+            .map_err(|_| Rejection::new(RejectionCode::ConservationViolation, "output overflow"))?;
+    }
+    if total_in != total_out {
+        return Err(Rejection::new(
+            RejectionCode::ConservationViolation,
+            format!("inputs sum to {total_in} but outputs sum to {total_out}"),
+        ));
+    }
+
+    // Authorization per input: the owner directly, or a mandate to a delegate.
+    let mut new_spent = state.mandate_spent.clone();
+    for input in inputs {
+        let object = state
+            .objects
+            .get(input)
+            .expect("validated above; the state does not change during a transfer");
+        let owner = object.owner;
+        if identity_authorised(state, owner, &tx.signers) {
+            continue;
+        }
+        // Mandate path: a delegate pays third parties on the owner's behalf.
+        let delegates = signer_identities(&tx.signers);
+        let mandate = state.mandates.values().find(|m| {
+            m.principal == owner
+                && delegates.contains(&m.delegate)
+                && !state.revoked_mandates.contains(&m.id)
+                && m.permissions.contains(&Permission::Transfer)
+        });
+        let mandate = mandate.ok_or_else(|| {
+            Rejection::new(
+                RejectionCode::NoAuthority,
+                format!("no signer is the owner {owner} or an authorised delegate"),
+            )
+        })?;
+        if !identity_authorised(state, mandate.delegate, &tx.signers) {
+            return Err(Rejection::new(
+                RejectionCode::UntrustedDevice,
+                "the delegate's device is not trusted",
+            ));
+        }
+        // Only payments that leave the owner count against the limit; change
+        // back to the owner does not.
+        let mut spent = new_spent.get(&mandate.id).copied().unwrap_or(Quantity::ZERO);
+        for output in outputs.iter().filter(|output| output.to != owner) {
+            let request = AuthorityRequest {
+                permission: Permission::Transfer,
+                principal: owner,
+                delegate: mandate.delegate,
+                asset: Some(asset),
+                amount: output.amount,
+                recipient: output.to,
+                domain: tx.domain,
+                now: tx.timestamp,
+            };
+            match evaluate(mandate, &request, spent) {
+                uvo_authority::Decision::Allow => {}
+                uvo_authority::Decision::Deny(DenyReason::LimitExceeded) => {
+                    return Err(Rejection::new(
+                        RejectionCode::MandateDenied,
+                        "the mandate's spending limit would be exceeded",
+                    ))
+                }
+                uvo_authority::Decision::Deny(_) => {
+                    return Err(Rejection::new(
+                        RejectionCode::MandateDenied,
+                        "the mandate does not authorise this payment",
+                    ))
+                }
+            }
+            spent = spent
+                .checked_add(output.amount)
+                .map_err(|_| Rejection::new(RejectionCode::MandateDenied, "limit overflow"))?;
+        }
+        new_spent.insert(mandate.id, spent);
+    }
+
+    // Apply: spend inputs, create outputs.
+    for input in inputs {
+        if let Some(object) = next.objects.get_mut(input) {
+            object.state = ObjectState::Spent;
+        }
+    }
+    for (index, output) in outputs.iter().enumerate() {
+        let index = index as u32;
+        let object_id = derive_object_id(asset, output.amount, output.to, tx.id(), index);
+        next.objects.insert(
+            object_id,
+            ValueObject {
+                id: object_id,
+                asset,
+                amount: output.amount,
+                owner: output.to,
+                domain: state.domain,
+                lock: None,
+                state: ObjectState::Unspent,
+                created_by: tx.id(),
+                index,
+            },
+        );
+    }
+    next.mandate_spent = new_spent;
+    Ok(())
+}
+
+fn apply_delegate(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    _auth: &AuthReport,
+    mandate: &Mandate,
+) -> Result<(), Rejection> {
+    if !identity_authorised(state, mandate.principal, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::NoAuthority,
+            "only the principal may grant a mandate",
+        ));
+    }
+    if let Some(parent_id) = mandate.parent {
+        let parent = state.mandates.get(&parent_id).ok_or_else(|| {
+            Rejection::new(RejectionCode::MandateMissing, "parent mandate does not exist")
+        })?;
+        if state.revoked_mandates.contains(&parent_id) {
+            return Err(Rejection::new(
+                RejectionCode::MandateRevoked,
+                "parent mandate was revoked",
+            ));
+        }
+        if parent.delegate != mandate.principal {
+            return Err(Rejection::new(
+                RejectionCode::NoAuthority,
+                "a sub-mandate's principal must be the parent mandate's delegate",
+            ));
+        }
+        if !parent.delegatable {
+            return Err(Rejection::new(
+                RejectionCode::NoAuthority,
+                "the parent mandate is not delegatable",
+            ));
+        }
+        check_no_amplification(parent, mandate).map_err(|_| {
+            Rejection::new(
+                RejectionCode::SubMandateAmplification,
+                "a sub-mandate may not grant more than its parent",
+            )
+        })?;
+    }
+    next.mandates.insert(mandate.id, mandate.clone());
+    next.mandate_spent.entry(mandate.id).or_insert(Quantity::ZERO);
+    Ok(())
+}
+
+fn apply_revoke_mandate(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    _auth: &AuthReport,
+    mandate_id: uvo_types::MandateId,
+) -> Result<(), Rejection> {
+    let mandate = state.mandates.get(&mandate_id).ok_or_else(|| {
+        Rejection::new(RejectionCode::MandateMissing, "mandate does not exist")
+    })?;
+    if !identity_authorised(state, mandate.principal, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::NoAuthority,
+            "only the principal may revoke a mandate",
+        ));
+    }
+    next.revoked_mandates.insert(mandate_id);
+    Ok(())
+}
+
+fn apply_bind_identity(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    identity: EntityId,
+    root: Hash32,
+    devices: &[DeviceId],
+    via_recovery: bool,
+) -> Result<(), Rejection> {
+    if devices.is_empty() {
+        return Err(Rejection::new(
+            RejectionCode::InvalidIdentityUpdate,
+            "an identity must keep at least one device",
+        ));
+    }
+    match state.identities.get(&identity) {
+        None => {
+            // Creation: the founder device must be one of the declared devices
+            // and must have signed (continuity starts here, as in HIDE Create).
+            let self_authored = tx.signers.iter().any(|signer| {
+                signer.identity == identity && devices.contains(&signer.device)
+            });
+            if !self_authored {
+                return Err(Rejection::new(
+                    RejectionCode::InvalidIdentityUpdate,
+                    "a founding bind must be signed by one of its own devices",
+                ));
+            }
+            next.identities.insert(
+                identity,
+                IdentitySnapshot {
+                    root,
+                    devices: devices.to_vec(),
+                    epoch: 0,
+                },
+            );
+            Ok(())
+        }
+        Some(existing) => {
+            if existing.root != root {
+                return Err(Rejection::new(
+                    RejectionCode::InvalidIdentityUpdate,
+                    "the identity root may not change (recovery preserves it)",
+                ));
+            }
+            let authorised = if via_recovery {
+                // The recovery key authorised this at the identity layer; the
+                // economic engine records that the new device set self-attests.
+                tx.signers
+                    .iter()
+                    .any(|signer| signer.identity == identity && devices.contains(&signer.device))
+            } else {
+                // Ordinary update: a currently-trusted device must have signed.
+                tx.signers.iter().any(|signer| {
+                    signer.identity == identity && existing.trusts(&signer.device)
+                })
+            };
+            if !authorised {
+                return Err(Rejection::new(
+                    RejectionCode::InvalidIdentityUpdate,
+                    "the identity update is not authorised by a trusted device",
+                ));
+            }
+            next.identities.insert(
+                identity,
+                IdentitySnapshot {
+                    root,
+                    devices: devices.to_vec(),
+                    epoch: existing.epoch + 1,
+                },
+            );
+            Ok(())
+        }
+    }
+}
+
+fn apply_lock(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    _auth: &AuthReport,
+    objects: &[ObjectId],
+    reason: &str,
+    expires_at: Option<u64>,
+) -> Result<(), Rejection> {
+    if objects.is_empty() {
+        return Err(Rejection::new(
+            RejectionCode::ObjectNotFound,
+            "a lock must cover at least one object",
+        ));
+    }
+    // All covered objects must exist and share one owner, who must have signed.
+    let mut holder: Option<EntityId> = None;
+    for id in objects {
+        let object = state.objects.get(id).ok_or_else(|| {
+            Rejection::new(RejectionCode::ObjectNotFound, format!("object {id} does not exist"))
+        })?;
+        match holder {
+            None => holder = Some(object.owner),
+            Some(existing) if existing != object.owner => {
+                return Err(Rejection::new(
+                    RejectionCode::NoAuthority,
+                    "a lock may only cover objects with one owner",
+                ))
+            }
+            _ => {}
+        }
+    }
+    let holder = holder.expect("checked non-empty");
+    if !identity_authorised(state, holder, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::NoAuthority,
+            "only the owner may lock its objects",
+        ));
+    }
+    let lock_id = Lock::derive_id(objects, holder, reason, tx.nonce);
+    next.locks.insert(
+        lock_id,
+        Lock {
+            id: lock_id,
+            objects: objects.to_vec(),
+            holder,
+            reason: reason.to_owned(),
+            expires_at,
+        },
+    );
+    for id in objects {
+        if let Some(object) = next.objects.get_mut(id) {
+            object.lock = Some(lock_id);
+        }
+    }
+    Ok(())
+}
+
+fn apply_unlock(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    _auth: &AuthReport,
+    lock_id: uvo_types::LockId,
+) -> Result<(), Rejection> {
+    let lock = state.locks.get(&lock_id).ok_or_else(|| {
+        Rejection::new(RejectionCode::LockNotFound, "lock does not exist")
+    })?;
+    if !identity_authorised(state, lock.holder, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::NotLockOwner,
+            "only the lock holder may unlock",
+        ));
+    }
+    let covered = lock.objects.clone();
+    next.locks.remove(&lock_id);
+    for id in covered {
+        if let Some(object) = next.objects.get_mut(&id) {
+            if object.lock == Some(lock_id) {
+                object.lock = None;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The change in one identity's balance for one asset across a state pair.
+pub fn delta(before: &State, after: &State, owner: EntityId, asset: AssetClassId) -> i128 {
+    let a = before.balance_of(owner, asset).value() as i128;
+    let b = after.balance_of(owner, asset).value() as i128;
+    b - a
+}
+
+/// Total unspent supply across every asset class (audit helper).
+pub fn total_supply_all(state: &State) -> Quantity {
+    let mut total = Quantity::ZERO;
+    for asset in state.assets.keys() {
+        total = total
+            .checked_add(state.total_supply(*asset))
+            .expect("within bounds");
+    }
+    total
+}
+
+/// Convenience alias for the transaction id type used in tests.
+pub type TransactionId = TxId;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uvo_transaction::{SignerRef, TxBody};
+    use uvo_types::{ChainId, DomainId};
+
+    fn auth_for(signers: &[SignerRef]) -> AuthReport {
+        let mut report = AuthReport::new();
+        for signer in signers {
+            report.mark_verified(signer.identity, signer.device);
+        }
+        report
+    }
+
+    fn signer(identity: u8, device: u8) -> SignerRef {
+        SignerRef {
+            identity: EntityId::from_bytes([identity; 32]),
+            device: DeviceId::from_bytes([device; 32]),
+        }
+    }
+
+    fn tx(domain: DomainId, body: TxBody, signers: Vec<SignerRef>) -> Transaction {
+        Transaction {
+            domain,
+            chain: ChainId::from_bytes([1u8; 32]),
+            timestamp: 0,
+            nonce: 1,
+            body,
+            signers,
+        }
+    }
+
+    #[test]
+    fn replay_is_rejected() {
+        let domain = DomainId::from_bytes([9u8; 32]);
+        let mut state = State::new(domain);
+        state.identities.insert(
+            EntityId::from_bytes([1u8; 32]),
+            IdentitySnapshot {
+                root: Hash32::ZERO,
+                devices: vec![DeviceId::from_bytes([2u8; 32])],
+                epoch: 0,
+            },
+        );
+        let t = tx(
+            domain,
+            TxBody::Unlock {
+                lock: uvo_types::LockId::from_bytes([1u8; 32]),
+            },
+            vec![signer(1, 2)],
+        );
+        let report = auth_for(&t.signers);
+        // First attempt fails for a different reason (no such lock), but the id
+        // is only recorded on success — so drive a success path instead.
+        let _ = apply(&state, &t, &report);
+        // A transaction already in `applied` is a replay.
+        state.applied.insert(t.id());
+        assert_eq!(
+            apply(&state, &t, &report).unwrap_err().code,
+            RejectionCode::Replay
+        );
+    }
+
+    #[test]
+    fn missing_signature_is_rejected() {
+        let domain = DomainId::from_bytes([9u8; 32]);
+        let state = State::new(domain);
+        let t = tx(
+            domain,
+            TxBody::Unlock {
+                lock: uvo_types::LockId::from_bytes([1u8; 32]),
+            },
+            vec![signer(1, 2)],
+        );
+        let report = AuthReport::new();
+        assert_eq!(
+            apply(&state, &t, &report).unwrap_err().code,
+            RejectionCode::SignatureMissing
+        );
+    }
+
+    #[test]
+    fn domain_mismatch_is_rejected() {
+        let state = State::new(DomainId::from_bytes([1u8; 32]));
+        let t = tx(
+            DomainId::from_bytes([2u8; 32]),
+            TxBody::Unlock {
+                lock: uvo_types::LockId::from_bytes([1u8; 32]),
+            },
+            vec![signer(1, 2)],
+        );
+        let report = auth_for(&t.signers);
+        assert_eq!(
+            apply(&state, &t, &report).unwrap_err().code,
+            RejectionCode::DomainMismatch
+        );
+    }
+}

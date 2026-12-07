@@ -1,0 +1,644 @@
+//! Transactions: the deterministic unit of economic change.
+//!
+//! A transaction is a canonical body whose SHA-256 is its identifier. The
+//! identifier binds **everything** that matters — the domain, the chain, the
+//! logical time, the nonce and the body — so a signature over the identifier
+//! is a signature over all of it. That is the mechanism behind the replay
+//! binding to `(domain, chain, entrypoint)` required by the interoperability
+//! specification: a transaction signed for one domain cannot be replayed in
+//! another, because the domain is inside the hashed bytes (INV-10, INV-12).
+//!
+//! Signatures are carried in [`SignedTransaction`], outside the hashed body, so
+//! the identifier never depends on the crypto layer.
+
+#![forbid(unsafe_code)]
+
+use uvo_authority::Mandate;
+use uvo_crypto::Signature;
+use uvo_format::{Decode, Encode, MapReader};
+use uvo_types::{
+    AssetClassId, ChainId, DeviceId, DomainId, EntityId, Hash32, LockId, MandateId, ObjectId,
+    Quantity, TxId, UvoError,
+};
+
+/// The economic instruction set. One registry, reconciled from the two seed
+/// lists in the concept (`spec/execution/instructions.md`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Instruction {
+    /// Create new value of an asset class (issuer only).
+    Issue,
+    /// Move existing value objects.
+    Transfer,
+    /// Grant a scoped authority.
+    Delegate,
+    /// Withdraw a granted authority.
+    RevokeMandate,
+    /// Register or update an identity's trusted device set.
+    BindIdentity,
+    /// Suspend the transfer right over objects.
+    Lock,
+    /// Remove a lock.
+    Unlock,
+}
+
+impl Encode for Instruction {
+    fn encode(&self, encoder: &mut uvo_format::Encoder) {
+        encoder.uint(*self as u64);
+    }
+}
+
+impl Decode for Instruction {
+    fn decode(decoder: &mut uvo_format::Decoder<'_>) -> Result<Self, UvoError> {
+        match decoder.uint()? {
+            0 => Ok(Instruction::Issue),
+            1 => Ok(Instruction::Transfer),
+            2 => Ok(Instruction::Delegate),
+            3 => Ok(Instruction::RevokeMandate),
+            4 => Ok(Instruction::BindIdentity),
+            5 => Ok(Instruction::Lock),
+            6 => Ok(Instruction::Unlock),
+            _ => Err(UvoError::Malformed("unknown Instruction")),
+        }
+    }
+}
+
+/// One output of a transfer.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Output {
+    /// The new owner.
+    pub to: EntityId,
+    /// The amount.
+    pub amount: Quantity,
+}
+
+impl Encode for Output {
+    fn encode(&self, encoder: &mut uvo_format::Encoder) {
+        encoder.map(2);
+        encoder.uint(1);
+        self.to.encode(encoder);
+        encoder.uint(2);
+        self.amount.encode(encoder);
+    }
+}
+
+impl Decode for Output {
+    fn decode(decoder: &mut uvo_format::Decoder<'_>) -> Result<Self, UvoError> {
+        let len = decoder.map()?;
+        let mut reader = MapReader::begin(decoder, len)?;
+        let mut to = None;
+        let mut amount = None;
+        while let Some(key) = reader.key(decoder)? {
+            match key {
+                1 => to = Some(EntityId::decode(decoder)?),
+                2 => amount = Some(Quantity::decode(decoder)?),
+                _ => return Err(UvoError::Malformed("unknown Output field")),
+            }
+        }
+        reader.finish()?;
+        Ok(Output {
+            to: to.ok_or(UvoError::MissingField("Output.to"))?,
+            amount: amount.ok_or(UvoError::MissingField("Output.amount"))?,
+        })
+    }
+}
+
+/// The body of a transaction. One variant per instruction.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum TxBody {
+    /// Issue new value of an asset class to an owner.
+    Issue {
+        /// The asset class to issue.
+        asset: AssetClassId,
+        /// The recipient.
+        to: EntityId,
+        /// The amount.
+        amount: Quantity,
+    },
+    /// Transfer value objects.
+    Transfer {
+        /// The objects consumed.
+        inputs: Vec<ObjectId>,
+        /// The objects created.
+        outputs: Vec<Output>,
+        /// A free memo.
+        memo: Option<String>,
+    },
+    /// Grant a mandate.
+    Delegate {
+        /// The mandate to create.
+        mandate: Mandate,
+    },
+    /// Revoke a mandate.
+    RevokeMandate {
+        /// The mandate to revoke.
+        mandate: MandateId,
+        /// A free reason.
+        reason: Option<String>,
+    },
+    /// Register or update an identity's device set.
+    BindIdentity {
+        /// The identity.
+        identity: EntityId,
+        /// The HIDE log root (stable across recovery).
+        root: Hash32,
+        /// The devices trusted now.
+        devices: Vec<DeviceId>,
+        /// Whether this update is issued through the recovery path.
+        via_recovery: bool,
+    },
+    /// Lock value objects.
+    Lock {
+        /// The objects to lock.
+        objects: Vec<ObjectId>,
+        /// Why.
+        reason: String,
+        /// Optional expiry.
+        expires_at: Option<u64>,
+    },
+    /// Remove a lock.
+    Unlock {
+        /// The lock to remove.
+        lock: LockId,
+    },
+}
+
+impl TxBody {
+    /// The instruction this body performs.
+    pub fn instruction(&self) -> Instruction {
+        match self {
+            TxBody::Issue { .. } => Instruction::Issue,
+            TxBody::Transfer { .. } => Instruction::Transfer,
+            TxBody::Delegate { .. } => Instruction::Delegate,
+            TxBody::RevokeMandate { .. } => Instruction::RevokeMandate,
+            TxBody::BindIdentity { .. } => Instruction::BindIdentity,
+            TxBody::Lock { .. } => Instruction::Lock,
+            TxBody::Unlock { .. } => Instruction::Unlock,
+        }
+    }
+
+    fn kind(&self) -> u64 {
+        self.instruction() as u64
+    }
+
+    fn encode_fields(&self, encoder: &mut uvo_format::Encoder) {
+        match self {
+            TxBody::Issue { asset, to, amount } => {
+                encoder.uint(2);
+                asset.encode(encoder);
+                encoder.uint(3);
+                to.encode(encoder);
+                encoder.uint(4);
+                amount.encode(encoder);
+            }
+            TxBody::Transfer {
+                inputs,
+                outputs,
+                memo,
+            } => {
+                encoder.uint(2);
+                inputs.encode(encoder);
+                encoder.uint(3);
+                outputs.encode(encoder);
+                encoder.uint(4);
+                memo.encode(encoder);
+            }
+            TxBody::Delegate { mandate } => {
+                encoder.uint(2);
+                mandate.encode(encoder);
+            }
+            TxBody::RevokeMandate { mandate, reason } => {
+                encoder.uint(2);
+                mandate.encode(encoder);
+                encoder.uint(3);
+                reason.encode(encoder);
+            }
+            TxBody::BindIdentity {
+                identity,
+                root,
+                devices,
+                via_recovery,
+            } => {
+                encoder.uint(2);
+                identity.encode(encoder);
+                encoder.uint(3);
+                root.encode(encoder);
+                encoder.uint(4);
+                devices.encode(encoder);
+                encoder.uint(5);
+                encoder.bool(*via_recovery);
+            }
+            TxBody::Lock {
+                objects,
+                reason,
+                expires_at,
+            } => {
+                encoder.uint(2);
+                objects.encode(encoder);
+                encoder.uint(3);
+                encoder.text(reason);
+                encoder.uint(4);
+                expires_at.encode(encoder);
+            }
+            TxBody::Unlock { lock } => {
+                encoder.uint(2);
+                lock.encode(encoder);
+            }
+        }
+    }
+
+    fn field_count(&self) -> u64 {
+        match self {
+            TxBody::Issue { .. } => 3,
+            TxBody::Transfer { .. } => 3,
+            TxBody::Delegate { .. } => 1,
+            TxBody::RevokeMandate { .. } => 2,
+            TxBody::BindIdentity { .. } => 4,
+            TxBody::Lock { .. } => 3,
+            TxBody::Unlock { .. } => 1,
+        }
+    }
+}
+
+impl Encode for TxBody {
+    fn encode(&self, encoder: &mut uvo_format::Encoder) {
+        encoder.map(1 + self.field_count());
+        encoder.uint(1);
+        self.kind().encode(encoder);
+        self.encode_fields(encoder);
+    }
+}
+
+impl Decode for TxBody {
+    fn decode(decoder: &mut uvo_format::Decoder<'_>) -> Result<Self, UvoError> {
+        let len = decoder.map()?;
+        let mut reader = MapReader::begin(decoder, len)?;
+        let mut kind = None;
+        // We cannot know the variant until key 1 is read; keys are ascending so
+        // key 1 comes first. Collect the rest by key.
+        let mut asset = None;
+        let mut to = None;
+        let mut amount = None;
+        let mut inputs = None;
+        let mut outputs = None;
+        let mut memo: Option<Option<String>> = None;
+        let mut mandate = None;
+        let mut mandate_id = None;
+        let mut reason: Option<String> = None;
+        let mut identity = None;
+        let mut root = None;
+        let mut devices = None;
+        let mut via_recovery = None;
+        let mut objects = None;
+        let mut lock = None;
+        let mut expires_at: Option<Option<u64>> = None;
+        while let Some(key) = reader.key(decoder)? {
+            match key {
+                1 => kind = Some(decoder.uint()?),
+                2 => {
+                    // Field 2 is polymorphic: its type follows from the kind.
+                    let instruction = kind.ok_or(UvoError::MissingField("TxBody.kind"))?;
+                    match instruction {
+                        0 => asset = Some(AssetClassId::decode(decoder)?),
+                        1 => inputs = Some(Vec::<ObjectId>::decode(decoder)?),
+                        2 => mandate = Some(Mandate::decode(decoder)?),
+                        3 => mandate_id = Some(MandateId::decode(decoder)?),
+                        4 => identity = Some(EntityId::decode(decoder)?),
+                        5 => objects = Some(Vec::<ObjectId>::decode(decoder)?),
+                        6 => lock = Some(LockId::decode(decoder)?),
+                        _ => return Err(UvoError::Malformed("unknown TxBody kind")),
+                    }
+                }
+                3 => {
+                    let instruction = kind.ok_or(UvoError::MissingField("TxBody.kind"))?;
+                    match instruction {
+                        0 => to = Some(EntityId::decode(decoder)?),
+                        1 => outputs = Some(Vec::<Output>::decode(decoder)?),
+                        3 => reason = Some(decoder.text()?.to_owned()),
+                        4 => root = Some(Hash32::decode(decoder)?),
+                        5 => reason = Some(decoder.text()?.to_owned()),
+                        _ => return Err(UvoError::Malformed("unexpected TxBody field 3")),
+                    }
+                }
+                4 => {
+                    let instruction = kind.ok_or(UvoError::MissingField("TxBody.kind"))?;
+                    match instruction {
+                        0 => amount = Some(Quantity::decode(decoder)?),
+                        1 => memo = Some(Option::<String>::decode(decoder)?),
+                        4 => devices = Some(Vec::<DeviceId>::decode(decoder)?),
+                        5 => expires_at = Some(Option::<u64>::decode(decoder)?),
+                        _ => return Err(UvoError::Malformed("unexpected TxBody field 4")),
+                    }
+                }
+                5 => via_recovery = Some(decoder.bool()?),
+                _ => return Err(UvoError::Malformed("unknown TxBody field")),
+            }
+        }
+        reader.finish()?;
+        let kind = kind.ok_or(UvoError::MissingField("TxBody.kind"))?;
+        match kind {
+            0 => Ok(TxBody::Issue {
+                asset: asset.ok_or(UvoError::MissingField("Issue.asset"))?,
+                to: to.ok_or(UvoError::MissingField("Issue.to"))?,
+                amount: amount.ok_or(UvoError::MissingField("Issue.amount"))?,
+            }),
+            1 => Ok(TxBody::Transfer {
+                inputs: inputs.ok_or(UvoError::MissingField("Transfer.inputs"))?,
+                outputs: outputs.ok_or(UvoError::MissingField("Transfer.outputs"))?,
+                memo: memo.unwrap_or(None),
+            }),
+            2 => Ok(TxBody::Delegate {
+                mandate: mandate.ok_or(UvoError::MissingField("Delegate.mandate"))?,
+            }),
+            3 => Ok(TxBody::RevokeMandate {
+                mandate: mandate_id.ok_or(UvoError::MissingField("RevokeMandate.mandate"))?,
+                reason,
+            }),
+            4 => Ok(TxBody::BindIdentity {
+                identity: identity.ok_or(UvoError::MissingField("BindIdentity.identity"))?,
+                root: root.ok_or(UvoError::MissingField("BindIdentity.root"))?,
+                devices: devices.ok_or(UvoError::MissingField("BindIdentity.devices"))?,
+                via_recovery: via_recovery.ok_or(UvoError::MissingField("BindIdentity.via_recovery"))?,
+            }),
+            5 => Ok(TxBody::Lock {
+                objects: objects.ok_or(UvoError::MissingField("Lock.objects"))?,
+                reason: reason.ok_or(UvoError::MissingField("Lock.reason"))?,
+                expires_at: expires_at.unwrap_or(None),
+            }),
+            6 => Ok(TxBody::Unlock {
+                lock: lock.ok_or(UvoError::MissingField("Unlock.lock"))?,
+            }),
+            _ => Err(UvoError::Malformed("unknown TxBody kind")),
+        }
+    }
+}
+
+/// A declared signer: the identity and the device whose key must have signed.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct SignerRef {
+    /// The identity.
+    pub identity: EntityId,
+    /// The device.
+    pub device: DeviceId,
+}
+
+impl Encode for SignerRef {
+    fn encode(&self, encoder: &mut uvo_format::Encoder) {
+        encoder.array(2);
+        self.identity.encode(encoder);
+        self.device.encode(encoder);
+    }
+}
+
+impl Decode for SignerRef {
+    fn decode(decoder: &mut uvo_format::Decoder<'_>) -> Result<Self, UvoError> {
+        if decoder.array()? != 2 {
+            return Err(UvoError::Malformed("SignerRef must be a 2-element array"));
+        }
+        Ok(SignerRef {
+            identity: EntityId::decode(decoder)?,
+            device: DeviceId::decode(decoder)?,
+        })
+    }
+}
+
+/// A transaction: the canonical body that is hashed and signed.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Transaction {
+    /// The economic domain.
+    pub domain: DomainId,
+    /// The chain (ledger instance) inside the domain.
+    pub chain: ChainId,
+    /// The logical time the transaction is valid at.
+    pub timestamp: u64,
+    /// A nonce, made unique by the submitter.
+    pub nonce: u64,
+    /// The body.
+    pub body: TxBody,
+    /// The signers whose signatures the transaction must carry.
+    pub signers: Vec<SignerRef>,
+}
+
+impl Transaction {
+    /// The transaction identifier: SHA-256 over the canonical body.
+    pub fn id(&self) -> TxId {
+        TxId::from_hash(uvo_crypto::sha256(&uvo_format::to_canonical(self)))
+    }
+
+    /// The instruction this transaction performs.
+    pub fn instruction(&self) -> Instruction {
+        self.body.instruction()
+    }
+}
+
+impl Encode for Transaction {
+    fn encode(&self, encoder: &mut uvo_format::Encoder) {
+        encoder.map(6);
+        encoder.uint(1);
+        self.domain.encode(encoder);
+        encoder.uint(2);
+        self.chain.encode(encoder);
+        encoder.uint(3);
+        encoder.uint(self.timestamp);
+        encoder.uint(4);
+        encoder.uint(self.nonce);
+        encoder.uint(5);
+        self.body.encode(encoder);
+        encoder.uint(6);
+        self.signers.encode(encoder);
+    }
+}
+
+impl Decode for Transaction {
+    fn decode(decoder: &mut uvo_format::Decoder<'_>) -> Result<Self, UvoError> {
+        let len = decoder.map()?;
+        let mut reader = MapReader::begin(decoder, len)?;
+        let mut domain = None;
+        let mut chain = None;
+        let mut timestamp = None;
+        let mut nonce = None;
+        let mut body = None;
+        let mut signers = None;
+        while let Some(key) = reader.key(decoder)? {
+            match key {
+                1 => domain = Some(DomainId::decode(decoder)?),
+                2 => chain = Some(ChainId::decode(decoder)?),
+                3 => timestamp = Some(decoder.uint()?),
+                4 => nonce = Some(decoder.uint()?),
+                5 => body = Some(TxBody::decode(decoder)?),
+                6 => signers = Some(Vec::<SignerRef>::decode(decoder)?),
+                _ => return Err(UvoError::Malformed("unknown Transaction field")),
+            }
+        }
+        reader.finish()?;
+        Ok(Transaction {
+            domain: domain.ok_or(UvoError::MissingField("Transaction.domain"))?,
+            chain: chain.ok_or(UvoError::MissingField("Transaction.chain"))?,
+            timestamp: timestamp.ok_or(UvoError::MissingField("Transaction.timestamp"))?,
+            nonce: nonce.ok_or(UvoError::MissingField("Transaction.nonce"))?,
+            body: body.ok_or(UvoError::MissingField("Transaction.body"))?,
+            signers: signers.unwrap_or_default(),
+        })
+    }
+}
+
+/// One signature over a transaction identifier, attributed to a device.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct TxSignature {
+    /// The identity.
+    pub identity: EntityId,
+    /// The device.
+    pub device: DeviceId,
+    /// The signature value.
+    pub signature: Signature,
+}
+
+impl Encode for TxSignature {
+    fn encode(&self, encoder: &mut uvo_format::Encoder) {
+        encoder.map(3);
+        encoder.uint(1);
+        self.identity.encode(encoder);
+        encoder.uint(2);
+        self.device.encode(encoder);
+        encoder.uint(3);
+        self.signature.encode(encoder);
+    }
+}
+
+impl Decode for TxSignature {
+    fn decode(decoder: &mut uvo_format::Decoder<'_>) -> Result<Self, UvoError> {
+        let len = decoder.map()?;
+        let mut reader = MapReader::begin(decoder, len)?;
+        let mut identity = None;
+        let mut device = None;
+        let mut signature = None;
+        while let Some(key) = reader.key(decoder)? {
+            match key {
+                1 => identity = Some(EntityId::decode(decoder)?),
+                2 => device = Some(DeviceId::decode(decoder)?),
+                3 => signature = Some(Signature::decode(decoder)?),
+                _ => return Err(UvoError::Malformed("unknown TxSignature field")),
+            }
+        }
+        reader.finish()?;
+        Ok(TxSignature {
+            identity: identity.ok_or(UvoError::MissingField("TxSignature.identity"))?,
+            device: device.ok_or(UvoError::MissingField("TxSignature.device"))?,
+            signature: signature.ok_or(UvoError::MissingField("TxSignature.signature"))?,
+        })
+    }
+}
+
+/// A transaction together with its signatures.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SignedTransaction {
+    /// The transaction.
+    pub tx: Transaction,
+    /// The signatures.
+    pub signatures: Vec<TxSignature>,
+}
+
+impl Encode for SignedTransaction {
+    fn encode(&self, encoder: &mut uvo_format::Encoder) {
+        encoder.map(2);
+        encoder.uint(1);
+        self.tx.encode(encoder);
+        encoder.uint(2);
+        self.signatures.encode(encoder);
+    }
+}
+
+impl Decode for SignedTransaction {
+    fn decode(decoder: &mut uvo_format::Decoder<'_>) -> Result<Self, UvoError> {
+        let len = decoder.map()?;
+        let mut reader = MapReader::begin(decoder, len)?;
+        let mut tx = None;
+        let mut signatures = None;
+        while let Some(key) = reader.key(decoder)? {
+            match key {
+                1 => tx = Some(Transaction::decode(decoder)?),
+                2 => signatures = Some(Vec::<TxSignature>::decode(decoder)?),
+                _ => return Err(UvoError::Malformed("unknown SignedTransaction field")),
+            }
+        }
+        reader.finish()?;
+        Ok(SignedTransaction {
+            tx: tx.ok_or(UvoError::MissingField("SignedTransaction.tx"))?,
+            signatures: signatures.unwrap_or_default(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn domain() -> DomainId {
+        DomainId::from_bytes([9u8; 32])
+    }
+
+    #[test]
+    fn tx_id_is_deterministic_and_changes_with_body() {
+        let tx = Transaction {
+            domain: domain(),
+            chain: ChainId::from_bytes([1u8; 32]),
+            timestamp: 7,
+            nonce: 1,
+            body: TxBody::Issue {
+                asset: AssetClassId::from_bytes([2u8; 32]),
+                to: EntityId::from_bytes([3u8; 32]),
+                amount: Quantity::new(1000),
+            },
+            signers: vec![],
+        };
+        assert_eq!(tx.id(), tx.clone().id());
+        let mut other = tx.clone();
+        other.body = TxBody::Issue {
+            asset: AssetClassId::from_bytes([2u8; 32]),
+            to: EntityId::from_bytes([3u8; 32]),
+            amount: Quantity::new(1001),
+        };
+        assert_ne!(tx.id(), other.id());
+    }
+
+    #[test]
+    fn transaction_roundtrips() {
+        let tx = Transaction {
+            domain: domain(),
+            chain: ChainId::from_bytes([1u8; 32]),
+            timestamp: 7,
+            nonce: 1,
+            body: TxBody::Transfer {
+                inputs: vec![ObjectId::from_bytes([5u8; 32])],
+                outputs: vec![Output {
+                    to: EntityId::from_bytes([6u8; 32]),
+                    amount: Quantity::new(300),
+                }],
+                memo: Some("genesis".to_owned()),
+            },
+            signers: vec![SignerRef {
+                identity: EntityId::from_bytes([3u8; 32]),
+                device: DeviceId::from_bytes([4u8; 32]),
+            }],
+        };
+        let bytes = uvo_format::to_canonical(&tx);
+        let back: Transaction = uvo_format::from_canonical(&bytes).unwrap();
+        assert_eq!(tx, back);
+    }
+
+    #[test]
+    fn different_domains_change_the_id() {
+        let mut a = Transaction {
+            domain: DomainId::from_bytes([1u8; 32]),
+            chain: ChainId::from_bytes([1u8; 32]),
+            timestamp: 0,
+            nonce: 0,
+            body: TxBody::Unlock {
+                lock: LockId::from_bytes([1u8; 32]),
+            },
+            signers: vec![],
+        };
+        let id_a = a.id();
+        a.domain = DomainId::from_bytes([2u8; 32]);
+        assert_ne!(id_a, a.id(), "the domain is inside the hashed bytes (replay binding)");
+    }
+}

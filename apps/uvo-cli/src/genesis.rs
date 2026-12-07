@@ -1,0 +1,413 @@
+//! The Genesis experiment: a local, deterministic economic run with real HIDE
+//! identities, ending in the conservation proof `660 + 300 + 40 = 1000`.
+//!
+//! Everything here is real except the absence of a network: identities are HIDE
+//! device logs, every transaction is signed with the hybrid Ed25519 + ML-DSA-65
+//! scheme, and every signature is verified before the engine sees it.
+
+use uvo_authority::{Mandate, Permission, Recipient};
+use uvo_execution::{apply, AuthReport, Rejection, RejectionCode};
+use uvo_hide::{Device, Identity};
+use uvo_state::State;
+use uvo_transaction::{Output, SignerRef, Transaction, TxBody};
+use uvo_types::{
+    AssetClassId, ChainId, DomainId, EntityId, Hash32, ObjectId, Quantity, TxId, UvoError,
+};
+use uvo_value::{derive_object_id, AssetClass};
+
+/// A small harness that keeps the state and signs transactions for us.
+struct World {
+    state: State,
+    domain: DomainId,
+    chain: ChainId,
+    clock: u64,
+}
+
+impl World {
+    fn new(domain: DomainId, chain: ChainId) -> World {
+        World {
+            state: State::new(domain),
+            domain,
+            chain,
+            clock: 0,
+        }
+    }
+
+    /// Build a transaction, sign it with each device, verify every signature,
+    /// then apply it. Returns the transaction id on acceptance.
+    fn submit(&mut self, body: TxBody, signers: &[(EntityId, &Device)]) -> Result<TxId, Rejection> {
+        self.clock += 1;
+        let tx = Transaction {
+            domain: self.domain,
+            chain: self.chain,
+            timestamp: self.clock,
+            nonce: self.clock,
+            body,
+            signers: signers
+                .iter()
+                .map(|(identity, device)| SignerRef {
+                    identity: *identity,
+                    device: device.id(),
+                })
+                .collect(),
+        };
+        let tx_id = tx.id();
+
+        // Verify the real hybrid signatures, exactly as a peer would.
+        let mut auth = AuthReport::new();
+        for (identity, device) in signers {
+            let signature = uvo_hide::sign_tx(device, tx_id.to_hash());
+            uvo_hide::verify_tx(&device.verifying().to_bytes(), tx_id.to_hash(), &signature.bytes).map_err(
+                |error| Rejection {
+                    code: RejectionCode::SignatureMissing,
+                    detail: error.to_string(),
+                },
+            )?;
+            auth.mark_verified(*identity, device.id());
+        }
+
+        let next = apply(&self.state, &tx, &auth)?;
+        self.state = next;
+        Ok(tx_id)
+    }
+}
+
+fn identity_of(identity: &Identity) -> EntityId {
+    EntityId::from_hash(identity.root())
+}
+
+fn bind_body(identity: EntityId, root: Hash32, devices: &[&Device], via_recovery: bool) -> TxBody {
+    TxBody::BindIdentity {
+        identity,
+        root,
+        devices: devices.iter().map(|device| device.id()).collect(),
+        via_recovery,
+    }
+}
+
+fn step(out: &mut String, index: u32, text: &str) {
+    out.push_str(&format!("{index:>2}. {text}\n"));
+}
+
+fn verdict(out: &mut String, ok: bool, detail: &str) {
+    if ok {
+        out.push_str(&format!("    accepted - {detail}\n"));
+    } else {
+        out.push_str(&format!("    REJECTED - {detail}\n"));
+    }
+}
+
+/// Run the scenario and return a human-readable report.
+pub fn run_genesis() -> Result<String, String> {
+    let mut out = String::new();
+    let domain = DomainId::from_hash(uvo_crypto::sha256(b"UVO/genesis/domain"));
+    let chain = ChainId::from_hash(uvo_crypto::sha256(b"UVO/genesis/chain"));
+    let mut world = World::new(domain, chain);
+
+    out.push_str("UVO Genesis - local deterministic economic run\n");
+    out.push_str("=============================================\n");
+    out.push_str(&format!(
+        "domain {}\nchain  {}\n\n",
+        world.domain, world.chain
+    ));
+
+    // --- identities (real HIDE device logs) -------------------------------
+    let emitter = Identity::create("emitter").map_err(|e| e.to_string())?;
+    let mut alice = Identity::create("alice").map_err(|e| e.to_string())?;
+    let alice_p = Device::from_seed(&alice.founder.seed()).map_err(|e| e.to_string())?;
+    let alice_s = Device::generate().map_err(|e| e.to_string())?;
+    alice
+        .enrol(&alice_p, &alice_s, "alice-tablet")
+        .map_err(|e| e.to_string())?;
+    let alice_new = Device::generate().map_err(|e| e.to_string())?;
+    let bob = Identity::create("bob").map_err(|e| e.to_string())?;
+    let agent = Identity::create("agent").map_err(|e| e.to_string())?;
+    let provider = Identity::create("provider").map_err(|e| e.to_string())?;
+
+    let emitter_id = identity_of(&emitter);
+    let alice_id = identity_of(&alice);
+    let bob_id = identity_of(&bob);
+    let agent_id = identity_of(&agent);
+    let provider_id = identity_of(&provider);
+
+    let mut step_index = 0;
+    let record =
+        |out: &mut String, label: &str, result: &Result<TxId, Rejection>, index: &mut u32| {
+            *index += 1;
+            step(out, *index, label);
+            match result {
+                Ok(id) => verdict(out, true, &format!("tx {}", &id.to_hex()[..16])),
+                Err(rejection) => verdict(
+                    out,
+                    false,
+                    &format!("{}: {}", rejection.code, rejection.detail),
+                ),
+            }
+        };
+
+    // Register the identities in the economic state (HIDE log -> snapshot).
+    let r = world.submit(
+        bind_body(emitter_id, emitter.root(), &[&emitter.founder], false),
+        &[(emitter_id, &emitter.founder)],
+    );
+    record(&mut out, "bind identity 'emitter'", &r, &mut step_index);
+
+    let r = world.submit(
+        bind_body(alice_id, alice.root(), &[&alice_p, &alice_s], false),
+        &[(alice_id, &alice_p)],
+    );
+    record(
+        &mut out,
+        "bind identity 'alice' (two devices)",
+        &r,
+        &mut step_index,
+    );
+
+    let r = world.submit(
+        bind_body(bob_id, bob.root(), &[&bob.founder], false),
+        &[(bob_id, &bob.founder)],
+    );
+    record(&mut out, "bind identity 'bob'", &r, &mut step_index);
+
+    let r = world.submit(
+        bind_body(agent_id, agent.root(), &[&agent.founder], false),
+        &[(agent_id, &agent.founder)],
+    );
+    record(&mut out, "bind identity 'agent'", &r, &mut step_index);
+
+    let r = world.submit(
+        bind_body(provider_id, provider.root(), &[&provider.founder], false),
+        &[(provider_id, &provider.founder)],
+    );
+    record(&mut out, "bind identity 'provider'", &r, &mut step_index);
+
+    // --- asset class (a governance action, not a transaction) -------------
+    let asset = AssetClass::new("TEST", 0, Some(emitter_id), domain);
+    let asset_id: AssetClassId = asset.id;
+    world.state.register_asset(asset);
+    out.push('\n');
+    step(
+        &mut out,
+        {
+            step_index += 1;
+            step_index
+        },
+        "register asset class 'TEST' (issuer = emitter)",
+    );
+    out.push_str(&format!("    asset {}\n\n", asset_id.to_hex()));
+
+    // --- issue 1000 to Alice ----------------------------------------------
+    let r = world.submit(
+        TxBody::Issue {
+            asset: asset_id,
+            to: alice_id,
+            amount: Quantity::new(1000),
+        },
+        &[(emitter_id, &emitter.founder)],
+    );
+    let issue_id = *r.as_ref().unwrap_or(&TxId::ZERO);
+    record(
+        &mut out,
+        "emit: issuer creates 1000 TEST for alice",
+        &r,
+        &mut step_index,
+    );
+    let o1: ObjectId = derive_object_id(asset_id, Quantity::new(1000), alice_id, issue_id, 0);
+
+    // --- transfer 300 to Bob ----------------------------------------------
+    let r = world.submit(
+        TxBody::Transfer {
+            inputs: vec![o1],
+            outputs: vec![
+                Output {
+                    to: bob_id,
+                    amount: Quantity::new(300),
+                },
+                Output {
+                    to: alice_id,
+                    amount: Quantity::new(700),
+                },
+            ],
+            memo: Some("genesis transfer".to_owned()),
+        },
+        &[(alice_id, &alice_p)],
+    );
+    let transfer_id = *r.as_ref().unwrap_or(&TxId::ZERO);
+    record(
+        &mut out,
+        "transfer: alice sends 300 to bob (change 700)",
+        &r,
+        &mut step_index,
+    );
+    let _o_bob: ObjectId = derive_object_id(asset_id, Quantity::new(300), bob_id, transfer_id, 0);
+    let o_alice: ObjectId =
+        derive_object_id(asset_id, Quantity::new(700), alice_id, transfer_id, 1);
+
+    // --- revoke Alice's second device -------------------------------------
+    let r = world.submit(
+        bind_body(alice_id, alice.root(), &[&alice_p], false),
+        &[(alice_id, &alice_p)],
+    );
+    record(
+        &mut out,
+        "revoke device 'alice-tablet'",
+        &r,
+        &mut step_index,
+    );
+
+    // --- the revoked device tries to spend --------------------------------
+    let r = world.submit(
+        TxBody::Transfer {
+            inputs: vec![o_alice],
+            outputs: vec![Output {
+                to: bob_id,
+                amount: Quantity::new(700),
+            }],
+            memo: None,
+        },
+        &[(alice_id, &alice_s)],
+    );
+    record(
+        &mut out,
+        "revoked device tries to spend (must be refused)",
+        &r,
+        &mut step_index,
+    );
+
+    // --- delegate "max 50" to the agent -----------------------------------
+    let mandate = Mandate {
+        id: uvo_types::MandateId::ZERO,
+        principal: alice_id,
+        delegate: agent_id,
+        permissions: vec![Permission::Transfer],
+        limit: Some(Quantity::new(50)),
+        asset: Some(asset_id),
+        domain,
+        recipients: Recipient::Any,
+        valid_from: 0,
+        expires_at: Some(1_000_000),
+        nonce: 1,
+        delegatable: false,
+        parent: None,
+    }
+    .with_id();
+    let r = world.submit(
+        TxBody::Delegate {
+            mandate: mandate.clone(),
+        },
+        &[(alice_id, &alice_p)],
+    );
+    record(
+        &mut out,
+        "alice delegates 'max 50 TEST' to the agent",
+        &r,
+        &mut step_index,
+    );
+
+    // --- the agent pays the compute provider 40 ---------------------------
+    let r = world.submit(
+        TxBody::Transfer {
+            inputs: vec![o_alice],
+            outputs: vec![
+                Output {
+                    to: provider_id,
+                    amount: Quantity::new(40),
+                },
+                Output {
+                    to: alice_id,
+                    amount: Quantity::new(660),
+                },
+            ],
+            memo: Some("compute payment".to_owned()),
+        },
+        &[(agent_id, &agent.founder)],
+    );
+    record(
+        &mut out,
+        "agent pays provider 40 within the mandate",
+        &r,
+        &mut step_index,
+    );
+
+    // --- double-spend attempt ---------------------------------------------
+    let r = world.submit(
+        TxBody::Transfer {
+            inputs: vec![o1],
+            outputs: vec![Output {
+                to: alice_id,
+                amount: Quantity::new(1000),
+            }],
+            memo: None,
+        },
+        &[(alice_id, &alice_p)],
+    );
+    record(
+        &mut out,
+        "replay the spent 1000 object (double-spend, must be refused)",
+        &r,
+        &mut step_index,
+    );
+
+    // --- recover Alice's identity onto a new device -----------------------
+    let r = world.submit(
+        bind_body(alice_id, alice.root(), &[&alice_new], true),
+        &[(alice_id, &alice_new)],
+    );
+    record(
+        &mut out,
+        "recover alice's identity onto a new device",
+        &r,
+        &mut step_index,
+    );
+
+    // --- conservation -----------------------------------------------------
+    let alice_balance = world.state.balance_of(alice_id, asset_id);
+    let bob_balance = world.state.balance_of(bob_id, asset_id);
+    let provider_balance = world.state.balance_of(provider_id, asset_id);
+    let total = world.state.total_supply(asset_id);
+    let sum = alice_balance
+        .checked_add(bob_balance)
+        .and_then(|value| value.checked_add(provider_balance))
+        .map_err(|error: UvoError| error.to_string())?;
+
+    out.push('\n');
+    out.push_str("Final balances (TEST)\n");
+    out.push_str(&format!("  alice    {alice_balance}\n"));
+    out.push_str(&format!("  bob      {bob_balance}\n"));
+    out.push_str(&format!("  provider {provider_balance}\n"));
+    out.push_str(&format!("  -----------------------\n  sum      {sum}\n"));
+    out.push_str(&format!("  supply   {total}\n"));
+    out.push_str(&format!(
+        "  alice's ownership survived recovery onto a new device: {}\n",
+        world.state.balance_of(alice_id, asset_id) == Quantity::new(660)
+    ));
+
+    let ok = alice_balance == Quantity::new(660)
+        && bob_balance == Quantity::new(300)
+        && provider_balance == Quantity::new(40)
+        && sum == Quantity::new(1000)
+        && total == Quantity::new(1000);
+
+    out.push_str(&format!("\nCONSERVATION: {alice_balance} + {bob_balance} + {provider_balance} = {sum}  (supply {total})\n"));
+    out.push_str(if ok {
+        "GENESIS OK\n"
+    } else {
+        "GENESIS FAILED\n"
+    });
+    if !ok {
+        return Err("conservation or expected balances did not hold".to_owned());
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn genesis_holds() {
+        let report = run_genesis().expect("genesis runs");
+        assert!(report.contains("660 + 300 + 40 = 1000"));
+        assert!(report.contains("GENESIS OK"));
+    }
+}

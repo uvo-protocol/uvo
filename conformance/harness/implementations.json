@@ -1,0 +1,18 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "note": "Implementations the differential harness runs against every frozen vector. At least two must be listed for the standard to claim independent agreement.",
+  "implementations": [
+    {
+      "id": "rust-reference",
+      "language": "rust",
+      "command": ["cargo", "run", "--quiet", "-p", "uvo-cli", "--", "conformance", "run", "--file"],
+      "binEnv": "UVO_CLI_BIN",
+      "binArgs": ["conformance", "run", "--file"]
+    },
+    {
+      "id": "independent-js",
+      "language": "javascript",
+      "command": ["node", "conformance/implementations/independent-js/run.mjs"]
+    }
+  ]
+}
