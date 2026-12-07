@@ -87,6 +87,47 @@ jobs:
           UVO_CLI_BIN: ${{ github.workspace }}/target/release/uvo
         run: node conformance/harness/run.mjs --require-complete
 
+  mutation:
+    name: mutation testing (blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust (MSRV 1.88.0)
+        # The engine is mutated and rebuilt once per mutant, so a warm toolchain
+        # matters; the profile is minimal because only the compiler is needed.
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          rustup default 1.88.0
+          rustc --version
+
+      - name: Cache the cargo registry, git and target directory
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin
+            target
+          key: ${{ runner.os }}-cargo-mutants-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-mutants-
+            ${{ runner.os }}-cargo-
+
+      - name: Install cargo-mutants
+        # Pinned: a new major version may add mutants, and the gate must fail on
+        # a REAL survivor, not on a change of tool behaviour.
+        run: cargo install cargo-mutants --version 27.1.0 --locked
+
+      - name: Mutation gate (fails if any mutant survives)
+        # scripts/check-mutants.mjs exits 1 on a survivor, so a pull request that
+        # leaves one alive fails CI. See docs/mutation-testing.md.
+        run: node scripts/check-mutants.mjs
+
   codwen:
     name: ledger + Codwen checks (skipped when the CLI is absent)
     runs-on: ubuntu-latest

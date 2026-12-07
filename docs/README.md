@@ -26,7 +26,8 @@ Start here, then follow the path that matches what you need.
 - `trust-model.md` — what each deployment profile assumes about its peers.
 - `invariants-status.md` — the honest status of every property.
 - `mutation-testing.md` — what happens when the engine's code is deliberately broken: the measured
-  kill rate and every mutant that **survives**, so the tests are not taken on trust.
+  kill rate (74 mutants, 71 caught, 0 surviving), the history of the 30 that once survived and the
+  test now pinning each, and the blocking CI gate, so the tests are not taken on trust.
 - `limitations.md` — the unaudited and unimplemented surface.
 - `decisions/` — one record per normative change; `../governance/DECISIONS.md` is the index of every
   decided question, including the monetary scope (GD-0002) and what it does **not** yet authorise.

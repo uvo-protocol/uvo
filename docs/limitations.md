@@ -73,6 +73,11 @@ below is a "TODO" — these are facts about the current state.
   property suite covers the codec (round-trip, single-byte mutation, agreement of
   the two decoders); the fuzz targets cover the parser and the scenario engine at
   a bounded run count. Neither replaces an audit.
+- **Mutation testing covers one file, at 100 %.** `cargo mutants` reports 71 of 71
+  viable mutants caught for `crates/uvo-execution/src/lib.rs`, and the gate is
+  blocking in CI (`docs/mutation-testing.md`). That is a statement about the
+  tests, not about correctness, and **the other ten crates are not measured**:
+  their mutation scores are unknown because the run's scope is that one file.
 - **The independent implementation covers the deterministic core and the codec**,
   not cryptography. It reproduces every economic and encoding vector; signature
   validity is modelled (a signer is "verified" unless marked otherwise), because
