@@ -216,21 +216,31 @@ was green through all of it.
 
 ## Honesty notes
 
-- The run covers **only `crates/uvo-execution/src/lib.rs`**, deliberately: it is
-  the engine, the object of the invariant tests. The other ten crates are not
-  covered by this run and their mutation scores are unknown. The size of what is
-  left is **measured**, not guessed: `cargo mutants --workspace --list` with the
-  scope widened to `crates/**/src/**/*.rs` and `apps/**/src/**/*.rs` counts **648
-  mutants across 14 files**, of which this gate covers 74 -- `uvo-format` alone
-  carries 179. (`--workspace` on its own does NOT widen the run: the
-  `examine_globs` in `.cargo/mutants.toml` wins.) Widening `examine_globs` is the
-  next honest step, and it is a programme rather than a config edit, because the
-  gate must not be left red: survivors in a newly covered crate have to be killed
-  first, or the gate has to be scoped per crate.
+- The gate covers the **14 files listed in `.cargo/mutants.toml`** -- the eleven
+  library crates and the CLI, i.e. all of the workspace's library and binary
+  source -- and reports `missed 0` over every one of them. What remains outside
+  is **measured, not unknown**: on the final tree the wide scope carries **650
+  mutants**, of which 7 are the excluded equivalents and 643 are generated, and
+  three surfaces sit outside the cargo workspace entirely --
+  `benchmarks/src/main.rs` (**77** mutants; a standalone measurement harness whose
+  own header states it is not a protocol guarantee), `sdk/wasm/src/lib.rs`
+  (**57** mutants; the wasm32 target, excluded in the root `Cargo.toml`), and
+  `fuzz/fuzz_targets/*.rs` (**19** mutants; its own nightly workspace). Every
+  `tests/` file is outside **by design**: those are the oracles, and mutating them
+  would prove nothing about the code. Gating the three out-of-workspace surfaces
+  is a further programme, not a config edit -- it needs a per-crate config and a
+  separate run each, and the gate must not be left red in the meantime.
+  where a mutant survives it exits `1` and fails the build -- that is its
+  purpose, not an accident.
+  tool's "replace body with `Default`" mutator applied to functions whose return
+  type has no `Default`.
+- (`--workspace` alone does NOT widen the run: the `examine_globs` in
+  `.cargo/mutants.toml` decides the file set. The wrapper still passes it because
+  a single `-p` would mutate one package while the gate reported success.)
 - The gate is green on this tree, so it is wired as a blocking CI job. On a tree
   where a mutant survives it exits `1` and fails the build -- that is its
   purpose, not an accident.
-- The three unviable mutants are excluded from the mutation score; they are the
+- The 70 unviable mutants are excluded from the mutation score; they are all the
   tool's "replace body with `Default`" mutator applied to functions whose return
   type has no `Default`.
 - A mutation score is a statement about the *tests*, not about the code being

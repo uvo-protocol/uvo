@@ -84,11 +84,15 @@ is a "TODO" — these are facts about the current state.**
   fields, and a function that returns the constant `1`), each with its proof
   recorded in the config. This is a statement about the **tests**, not about
   correctness: it says no simple edit of this code goes unnoticed, not that the
-  code has no bugs. Four surfaces remain unmeasured, all outside the workspace by
-  design -- `benchmarks/` (a standalone measurement harness), `fuzz/` (its own
-  nightly workspace), `sdk/wasm` (the wasm32 target, excluded from the
-  workspace), and every `tests/` file, which are the oracles and must not be
-  mutated for the score to mean anything.
+  code has no bugs. Four surfaces sit outside the gate, all outside the cargo
+  workspace by design, and each is **measured** rather than assumed:
+  `benchmarks/src/main.rs` (**77** mutants; a standalone measurement harness whose
+  own header says it is not a protocol guarantee), `sdk/wasm/src/lib.rs`
+  (**57** mutants; the wasm32 target, excluded in the root `Cargo.toml`), and
+  `fuzz/fuzz_targets/*.rs` (**19** mutants; its own nightly workspace) -- plus
+  every `tests/` file, which are the oracles and must not be mutated for the
+  score to mean anything. Gating the first three needs a per-crate config and a
+  separate run each; that is a further programme, not a config edit.
 - **The independent implementation covers the deterministic core and the codec**,
   not cryptography. It reproduces every economic and encoding vector; signature
   validity is modelled (a signer is "verified" unless marked otherwise), because
