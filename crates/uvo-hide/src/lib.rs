@@ -246,4 +246,117 @@ mod tests {
         let sig = sign_tx(&device, uvo_crypto::sha256(b"a"));
         assert!(verify_tx(&device.verifying().to_bytes(), uvo_crypto::sha256(b"b"), &sig.bytes).is_err());
     }
+
+    /// A device rebuilt from its seed is the same device: same seed, same id,
+    /// and a different seed is a different device.
+    #[test]
+    fn a_device_rebuilt_from_its_seed_is_the_same_device() {
+        let device = Device::generate().unwrap();
+        let seed = device.seed();
+        assert_ne!(seed, [0u8; 32]);
+        assert_ne!(seed, [1u8; 32]);
+
+        let rebuilt = Device::from_seed(&seed).unwrap();
+        assert_eq!(rebuilt.seed(), seed);
+        assert_eq!(rebuilt.id(), device.id());
+        assert_eq!(rebuilt.verifying().to_bytes(), device.verifying().to_bytes());
+
+        let mut other_seed = seed;
+        other_seed[0] ^= 0xff;
+        let other = Device::from_seed(&other_seed).unwrap();
+        assert_ne!(other.seed(), seed);
+        assert_ne!(other.id(), device.id());
+    }
+
+    /// The verifier reports the hybrid suite, and it is the suite the signing
+    /// device stamps on its own signatures.
+    #[test]
+    fn the_verifier_reports_the_hybrid_suite() {
+        assert_eq!(HybridVerifier.algorithm(), SUITE_HYBRID_ED25519_ML_DSA_65);
+        assert_ne!(HybridVerifier.algorithm(), 0);
+        let device = Device::generate().unwrap();
+        let signature = device.sign(TX_CONTEXT, b"payload");
+        assert_eq!(signature.algorithm, HybridVerifier.algorithm());
+        assert!(!signature.bytes.is_empty());
+    }
+
+    /// A malformed key and a tampered or truncated signature are refused.
+    #[test]
+    fn verification_refuses_bad_keys_and_tampered_signatures() {
+        let device = Device::generate().unwrap();
+        let key = device.verifying().to_bytes();
+        let message = uvo_crypto::sha256(b"tx");
+        let signature = sign_tx(&device, message);
+
+        assert!(verify_tx(&key, message, &signature.bytes).is_ok());
+        assert!(matches!(
+            verify_tx(&key[..key.len() - 1], message, &signature.bytes),
+            Err(UvoError::Malformed(_))
+        ));
+        let mut tampered = signature.bytes.clone();
+        tampered[0] ^= 0xff;
+        assert!(matches!(
+            verify_tx(&key, message, &tampered),
+            Err(UvoError::Malformed(_))
+        ));
+        assert!(matches!(
+            verify_tx(&key, message, &signature.bytes[..4]),
+            Err(UvoError::Malformed(_))
+        ));
+    }
+
+    /// The device list is the real membership and the root is a real hash.
+    #[test]
+    fn the_device_list_is_the_real_membership() {
+        let alice = Identity::create("list-alice").unwrap();
+        assert_eq!(alice.devices(), vec![alice.founder.id()]);
+        // The root is a real, stable hash that identifies this identity alone.
+        let root = alice.root();
+        assert_eq!(alice.root(), root);
+        assert_ne!(
+            alice.root(),
+            Identity::create("list-bob").unwrap().root()
+        );
+        assert!(alice.trusts(&alice.founder.id()));
+        let stranger = Device::generate().unwrap();
+        assert!(!alice.trusts(&stranger.id()));
+        // The offline recovery key is a distinct device, not the founder.
+        assert_ne!(alice.recovery.id(), alice.founder.id());
+    }
+
+    /// Enrolling with an author that is not trusted now is refused with a HIDE
+    /// identity error, and the membership does not move.
+    #[test]
+    fn enrolling_with_an_untrusted_author_is_refused() {
+        let mut alice = Identity::create("enrol-alice").unwrap();
+        let outsider = Device::generate().unwrap();
+        let new_device = Device::generate().unwrap();
+        let error = alice.enrol(&outsider, &new_device, "intruder").unwrap_err();
+        assert!(matches!(error, UvoError::HideIdentity(_)), "got {error:?}");
+        assert_eq!(alice.devices(), vec![alice.founder.id()]);
+    }
+
+    /// Mandate and transaction signatures are domain-separated: each verifies
+    /// under its own context and is refused under the other.
+    #[test]
+    fn mandate_and_transaction_signatures_are_domain_separated() {
+        let device = Device::generate().unwrap();
+        let key = device.verifying().to_bytes();
+        let id = uvo_crypto::sha256(b"document");
+
+        let mandate_sig = sign_mandate(&device, id);
+        assert_eq!(mandate_sig.algorithm, SUITE_HYBRID_ED25519_ML_DSA_65);
+        verify_mandate(&key, id, &mandate_sig.bytes).unwrap();
+        assert!(matches!(
+            verify_mandate(&key, id, &sign_tx(&device, id).bytes),
+            Err(UvoError::Malformed(_))
+        ));
+
+        let tx_sig = sign_tx(&device, id);
+        verify_tx(&key, id, &tx_sig.bytes).unwrap();
+        assert!(matches!(
+            verify_tx(&key, id, &sign_mandate(&device, id).bytes),
+            Err(UvoError::Malformed(_))
+        ));
+    }
 }
