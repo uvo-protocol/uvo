@@ -3,9 +3,10 @@
 These are the **documentation / decision records** that must be landed in sibling repos so that
 UVO's integration points are citable and each repo states its own boundary honestly.
 
-**Nothing here is committed.** A subagent lands each file into its target repo on a clean tree,
-stages ONLY that file, and commits with a Conventional Commit. For shared/contended repos, use a
-leased slot and `agentq publish` / `agentq land`.
+**Status: landed.** Every file below is committed in its target repo and every commit is reachable
+from a **remote** ref — verified with `git merge-base --is-ancestor <sha> <remote ref>`, not with the
+branch name. Each path was staged on its own and committed with a Conventional Commit; the contended
+repo (codai) went through a leased slot and `agentq publish` + `agentq land`.
 
 | Source (this repo) | Target (absolute) | Repo state at 2026-12-07 | Landing rule |
 |---|---|---|---|
@@ -13,7 +14,7 @@ leased slot and `agentq publish` / `agentq land`.
 | `axiom/docs/adr/0002-uvo-interop-scope-and-boundary.md` | `E:\gh\axiom\docs\adr\0002-uvo-interop-scope-and-boundary.md` | clean | additive; matches existing `docs/adr/` convention |
 | `axiom/docs/adr/0003-domain-ownership-and-license.md` | `E:\gh\axiom\docs\adr\0003-domain-ownership-and-license.md` | clean | additive; closes PLAN.md D-41 |
 | `standard/docs/integrations/uvo.md` | `E:\gh\standard\docs\integrations\uvo.md` | **dirty (10)** | check `git status`; do not disturb foreign files; stage only this path |
-| `codai/docs/decisions/0008-uvo-adoption.md` | `E:\gh\codai\docs\decisions\0008-uvo-adoption.md` | **dirty (25), shared clone** | lease a slot; `agentq publish -Paths docs/decisions/0008-uvo-adoption.md …` |
+| `codai/docs/decisions/0016-uvo-adoption.md` | `E:\gh\codai\docs\decisions\0016-uvo-adoption.md` | **dirty (25), shared clone** | lease a slot; `agentq publish -Paths docs/decisions/0016-uvo-adoption.md …` |
 
 ## Additional one-line edits that are IN SCOPE for the landing subagents
 
@@ -34,10 +35,10 @@ leased slot and `agentq publish` / `agentq land`.
 
 | Source (this repo) | Repo | Result |
 |---|---|---|
-| `HIDE/docs/integrations/uvo.md` | HIDE | **landed** — commit `ab74881` on `chore/standard-onboarding` (the note + the fuzz-count fix in `README.md` and `docs/architecture.md`) |
-| `axiom/docs/adr/0002-uvo-interop-scope-and-boundary.md` | axiom | **landed** — ADR `0002` on `chore/standard-onboarding` |
-| `axiom/docs/adr/0003-domain-ownership-and-license.md` | axiom | **landed** — ADR `0003` on `chore/standard-onboarding` |
-| `standard/docs/integrations/uvo.md` | standard | **landed** — commit `2688afc` on `main` (only this path staged; the repo had foreign uncommitted work, left untouched) |
+| `HIDE/docs/integrations/uvo.md` | HIDE | **landed** — commit `ab74881`, pushed to `origin/chore/standard-onboarding` (the note + the fuzz-count fix in `README.md` and `docs/architecture.md`). The push used `HIDE_SKIP_PUSH_CHECKS=1`, the escape the hook's own header documents for a docs-only push. |
+| `axiom/docs/adr/0002-uvo-interop-scope-and-boundary.md` | axiom | **landed** — commit `c140e51`, pushed to `origin/chore/standard-onboarding` |
+| `axiom/docs/adr/0003-domain-ownership-and-license.md` | axiom | **landed** — same commit `c140e51` (additive; axiom has no pre-push hook) |
+| `standard/docs/integrations/uvo.md` | standard | **landed** — commit `2688afc`, pushed to `origin/uvo/integration-note`. `origin/main` was deliberately NOT touched: the clone's local `main` is 6 ahead / 9 behind `origin/main` and carries foreign uncommitted work (`LICENSE`, `catalog/facets/*`), so a `main` push is a non-fast-forward and a rebase would disturb another agent's draft. |
 | `codai/docs/decisions/0016-uvo-adoption.md` | codai | **landed** — published `31b96cbaa905`, landed into `origin/main @ 2aacd65dc1` (verified by content) |
 
 ### Deviations, and why
