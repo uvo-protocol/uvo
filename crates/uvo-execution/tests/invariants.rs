@@ -4,7 +4,7 @@
 //! must change that file in the same commit.
 
 use uvo_authority::{Mandate, Permission, Recipient};
-use uvo_execution::{apply, AuthReport, RejectionCode};
+use uvo_execution::{apply, delta, total_supply_all, validate, AuthReport, RejectionCode};
 use uvo_state::{IdentitySnapshot, State};
 use uvo_transaction::{Output, SignerRef, Transaction, TxBody};
 use uvo_types::{
@@ -766,4 +766,360 @@ fn inv20_cross_domain_negative() {
         ctx.transfer(vec![foreign], vec![(3, 100)], (2, 2)),
         Err(RejectionCode::DomainMismatch)
     );
+}
+
+// ---------------------------------------------------------------------------
+// Mutation-coverage tests.
+//
+// Each test below pins a behaviour that `cargo-mutants` proved was NOT pinned:
+// before it existed, a mutant of `crates/uvo-execution/src/lib.rs` survived and
+// the whole suite still passed (the survivor list is in
+// `docs/mutation-testing.md`). The comment on each test names the mutant it
+// kills, and every one was verified with
+// `node scripts/check-mutants.mjs -F "<mutant>"` - a test that passes on the
+// mutant would pin nothing, which is the entire point of this work.
+// ---------------------------------------------------------------------------
+
+/// Build a transaction without touching the world (so a test can call `apply`
+/// and `validate` on the same bytes).
+fn tx_at(body: TxBody, pairs: &[(u8, u8)], nonce: u64) -> Transaction {
+    Transaction {
+        domain: domain(),
+        chain: chain(),
+        timestamp: nonce,
+        nonce,
+        body,
+        signers: Ctx::signers(pairs),
+    }
+}
+
+/// The signature report that says every declared signer is verified.
+fn auth_for(pairs: &[(u8, u8)]) -> AuthReport {
+    let mut auth = AuthReport::new();
+    for signer in Ctx::signers(pairs) {
+        auth.mark_verified(signer.identity, signer.device);
+    }
+    auth
+}
+
+/// Kills `replace <impl Display for RejectionCode>::fmt with Ok(Default::default())`
+/// and the same for `Rejection`: the rendered text is a contract (CLI output and
+/// log parsing), so it is asserted rather than left to chance.
+#[test]
+fn a_rejection_renders_as_code_and_detail() {
+    assert_eq!(RejectionCode::DoubleSpend.to_string(), "DoubleSpend");
+    assert_eq!(RejectionCode::NoAuthority.to_string(), "NoAuthority");
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
+    let tx = tx_at(
+        TxBody::Transfer {
+            inputs: vec![o],
+            outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+            memo: None,
+        },
+        &[(2, 2)],
+        600_001,
+    );
+    let rejection = apply(&ctx.state, &tx, &auth_for(&[(2, 2)])).unwrap_err();
+    let text = rejection.to_string();
+    assert!(text.starts_with("DoubleSpend: "), "log parsers depend on this: {text:?}");
+    assert!(text.len() > "DoubleSpend: ".len(), "the detail must not be empty: {text:?}");
+}
+
+/// Kills `replace validate -> Result<(), Rejection> with Ok(())`: `validate`
+/// must refuse exactly what `apply` refuses, or a caller that only validates
+/// would accept a double spend.
+#[test]
+fn validate_rejects_exactly_what_apply_rejects() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
+    let tx = tx_at(
+        TxBody::Transfer {
+            inputs: vec![o],
+            outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+            memo: None,
+        },
+        &[(2, 2)],
+        500_001,
+    );
+    let auth = auth_for(&[(2, 2)]);
+    assert_eq!(apply(&ctx.state, &tx, &auth).unwrap_err().code, RejectionCode::DoubleSpend);
+    assert_eq!(validate(&ctx.state, &tx, &auth).unwrap_err().code, RejectionCode::DoubleSpend);
+}
+
+/// Kills `replace require_known -> Result<(), Rejection> with Ok(())`: an output
+/// to an identity the domain does not know must be refused.
+#[test]
+fn an_output_to_an_unknown_identity_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    // Identity 9 exists in no state; only 1..=6 are registered in `Ctx::new`.
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(9, 1000)], (2, 2)),
+        Err(RejectionCode::UnknownIdentity)
+    );
+}
+
+/// Kills `replace += with *= in apply`: the sequence number must advance on
+/// every applied transaction, not stay at zero.
+#[test]
+fn the_sequence_number_advances_on_every_applied_transaction() {
+    let mut ctx = Ctx::new();
+    assert_eq!(ctx.state.seq, 0);
+    let o = ctx.issue(2, 1000);
+    assert_eq!(ctx.state.seq, 1);
+    ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
+    assert_eq!(ctx.state.seq, 2);
+}
+
+/// Kills `replace match guard a != object.asset with true in apply_transfer`:
+/// two inputs of the SAME asset class are a legitimate transfer. (The check is
+/// about a mismatch, not about "more than one input".)
+#[test]
+fn two_inputs_of_the_same_asset_may_be_transferred_together() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = ctx.issue(2, 500);
+    ctx.transfer(vec![a, b], vec![(3, 1500)], (2, 2)).unwrap();
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1500));
+}
+
+/// Kills `replace && with || in identity_authorised`: a signer is authorised by
+/// being the identity AND holding a trusted device - never by a device alone.
+/// Here a signer who is NOT identity 2 presents identity 2's device.
+#[test]
+fn a_device_alone_does_not_authorise_a_signer() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(3, 1000)], (9, 2)),
+        Err(RejectionCode::NoAuthority)
+    );
+}
+
+/// Kills the three `replace && with || in apply_transfer` mutants on the mandate
+/// `find`: a mandate authorises only movement out of its OWN principal's
+/// objects. Identity 4 delegates to identity 3, then identity 3 signs a
+/// transfer of identity 2's object.
+#[test]
+fn a_mandate_authorises_only_its_principals_objects() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let foreign = Mandate {
+        id: MandateId::ZERO,
+        principal: eid(4),
+        delegate: eid(3),
+        permissions: vec![Permission::Transfer],
+        limit: Some(Quantity::new(500)),
+        asset: Some(asset()),
+        domain: domain(),
+        recipients: Recipient::Any,
+        valid_from: 0,
+        expires_at: None,
+        nonce: 7,
+        delegatable: true,
+        parent: None,
+    }
+    .with_id();
+    ctx.submit(TxBody::Delegate { mandate: foreign }, &[(4, 4)]).unwrap();
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(4, 1000)], (3, 3)),
+        Err(RejectionCode::NoAuthority)
+    );
+}
+
+/// Kills `replace match guard existing != object.owner with true` and
+/// `replace != with == in apply_lock`: a lock over two objects of the SAME owner
+/// is legitimate.
+#[test]
+fn a_lock_may_cover_two_objects_of_one_owner() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = ctx.issue(2, 500);
+    ctx.submit(
+        TxBody::Lock { objects: vec![a, b], reason: "escrow".to_owned(), expires_at: None },
+        &[(2, 2)],
+    )
+    .unwrap();
+    assert_eq!(ctx.state.locks.len(), 1);
+    assert!(ctx.state.objects[&a].lock.is_some());
+    assert!(ctx.state.objects[&b].lock.is_some());
+}
+
+/// Kills `replace match guard existing != object.owner with false`: a lock that
+/// spans two different owners must be refused, because that would make one
+/// holder's lock bind another identity's object.
+#[test]
+fn a_lock_may_not_cover_objects_of_different_owners() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let c = ctx.issue(3, 300);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Lock { objects: vec![a, c], reason: "mixed".to_owned(), expires_at: None },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::NoAuthority),
+    );
+    assert!(ctx.state.locks.is_empty());
+}
+
+/// Kills `replace apply_unlock -> Result<(), Rejection> with Ok(())`,
+/// `delete ! in apply_unlock` and `replace == with != in apply_unlock`: the
+/// holder can unlock, the lock is really removed, and the object moves again.
+#[test]
+fn unlock_by_the_holder_frees_the_object() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(
+        TxBody::Lock { objects: vec![o], reason: "escrow".to_owned(), expires_at: None },
+        &[(2, 2)],
+    )
+    .unwrap();
+    let lock_id = *ctx.state.locks.keys().next().unwrap();
+    // A stranger may not unlock.
+    assert_eq!(
+        ctx.submit(TxBody::Unlock { lock: lock_id }, &[(5, 5)]),
+        Err(RejectionCode::NotLockOwner),
+    );
+    // The holder may, and then the object is free again.
+    ctx.submit(TxBody::Unlock { lock: lock_id }, &[(2, 2)]).unwrap();
+    assert!(ctx.state.locks.is_empty());
+    assert!(ctx.state.objects[&o].lock.is_none());
+    assert!(ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).is_ok());
+}
+
+/// Kills `delete ! in apply_revoke_mandate` and
+/// `replace apply_revoke_mandate -> Ok(())`: only the principal may revoke, the
+/// revocation is recorded, and afterwards the delegate has no authority.
+#[test]
+fn revoking_a_mandate_stops_the_delegate() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(TxBody::Delegate { mandate: mandate(500, None, None) }, &[(2, 2)]).unwrap();
+    let id = *ctx.state.mandates.keys().next().unwrap();
+    // A non-principal may not revoke.
+    assert_eq!(
+        ctx.submit(TxBody::RevokeMandate { mandate: id, reason: None }, &[(5, 5)]),
+        Err(RejectionCode::NoAuthority),
+    );
+    // The principal revokes, and the authority is gone.
+    ctx.submit(
+        TxBody::RevokeMandate { mandate: id, reason: Some("no longer needed".to_owned()) },
+        &[(2, 2)],
+    )
+    .unwrap();
+    assert!(ctx.state.revoked_mandates.contains(&id));
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(4, 100), (2, 900)], (3, 3)),
+        Err(RejectionCode::NoAuthority),
+    );
+}
+
+/// Kills `delete ! in apply_bind_identity`, `replace == with != in
+/// apply_bind_identity` and `replace && with || in apply_bind_identity` (the
+/// founding branch): a founding bind is signed by one of the identity's OWN
+/// devices, and a foreign identity cannot found someone else's identity by
+/// declaring that identity's device.
+#[test]
+fn a_founding_bind_must_be_signed_by_its_own_device() {
+    let mut ctx = Ctx::new();
+    ctx.submit(
+        TxBody::BindIdentity {
+            identity: eid(7),
+            root: Hash32::from_bytes([7u8; 32]),
+            devices: vec![did(7)],
+            via_recovery: false,
+        },
+        &[(7, 7)],
+    )
+    .unwrap();
+    assert!(ctx.state.identities.contains_key(&eid(7)));
+    // Identity 2 signs, declaring identity 8 and a device of identity 2.
+    assert_eq!(
+        ctx.submit(
+            TxBody::BindIdentity {
+                identity: eid(8),
+                root: Hash32::from_bytes([8u8; 32]),
+                devices: vec![did(2)],
+                via_recovery: false,
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::InvalidIdentityUpdate),
+    );
+}
+
+/// Kills the `replace && with || in apply_bind_identity` mutants on the two
+/// update branches: an update is authorised by the identity's own trusted
+/// device, not by a foreign signer that merely presents one of its devices.
+#[test]
+fn an_identity_update_needs_a_device_of_that_identity() {
+    let mut ctx = Ctx::new();
+    // Ordinary update: identity 3 signs with identity 2's (trusted) device.
+    assert_eq!(
+        ctx.submit(
+            TxBody::BindIdentity {
+                identity: eid(2),
+                root: Hash32::from_bytes([2u8; 32]),
+                devices: vec![did(2), did(21)],
+                via_recovery: false,
+            },
+            &[(3, 2)],
+        ),
+        Err(RejectionCode::InvalidIdentityUpdate),
+    );
+    // Recovery update: the same shape, through the recovery branch.
+    assert_eq!(
+        ctx.submit(
+            TxBody::BindIdentity {
+                identity: eid(2),
+                root: Hash32::from_bytes([2u8; 32]),
+                devices: vec![did(2), did(22)],
+                via_recovery: true,
+            },
+            &[(3, 2)],
+        ),
+        Err(RejectionCode::InvalidIdentityUpdate),
+    );
+}
+
+/// Kills `replace + with * in apply_bind_identity`: an accepted update advances
+/// the identity's epoch, which is the monotone counter the rest of the protocol
+/// uses to order snapshots.
+#[test]
+fn an_accepted_identity_update_advances_the_epoch() {
+    let mut ctx = Ctx::new();
+    assert_eq!(ctx.state.identities[&eid(2)].epoch, 0);
+    ctx.submit(
+        TxBody::BindIdentity {
+            identity: eid(2),
+            root: Hash32::from_bytes([2u8; 32]),
+            devices: vec![did(2), did(20)],
+            via_recovery: false,
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    let snapshot = &ctx.state.identities[&eid(2)];
+    assert_eq!(snapshot.epoch, 1);
+    assert_eq!(snapshot.devices, vec![did(2), did(20)]);
+}
+
+/// Kills the three `replace delta -> i128 with <constant>` mutants and both
+/// `replace - with +|/ in delta`, plus
+/// `replace total_supply_all -> Quantity with Default::default()`: the audit
+/// helpers must report the real movement and the real total.
+#[test]
+fn delta_and_total_supply_all_report_the_movement() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let before = ctx.state.clone();
+    ctx.transfer(vec![o], vec![(3, 300), (2, 700)], (2, 2)).unwrap();
+    let after = ctx.state.clone();
+    assert_eq!(delta(&before, &after, eid(2), asset()), -300);
+    assert_eq!(delta(&before, &after, eid(3), asset()), 300);
+    assert_eq!(total_supply_all(&after), Quantity::new(1000));
 }
