@@ -102,12 +102,16 @@ function runHarness({ requireComplete }) {
     return { spawned: false, error: String(result.error.message ?? result.error) };
   }
   const stdout = (result.stdout ?? '').trim();
-  const lastLine = stdout.split('\n').pop() ?? '';
+  // `--json` prints one compact line; tolerate a wrapper that appends lines by
+  // trying the whole stream first and the last line second.
   let report = null;
-  try {
-    report = JSON.parse(lastLine);
-  } catch {
-    report = null;
+  for (const candidate of [stdout, stdout.split('\n').pop() ?? '']) {
+    try {
+      report = JSON.parse(candidate);
+      break;
+    } catch {
+      report = null;
+    }
   }
   return {
     spawned: true,

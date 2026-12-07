@@ -113,8 +113,11 @@ function main() {
   const ok = failures.length === 0 && complete;
 
   if (emitJson) {
+    // One compact line: this is the machine-readable contract, consumed by
+    // `apps/uvo-node` (which reads the last line) and by the per-implementation
+    // driver above, which parses each child's stdout the same way.
     process.stdout.write(
-      `${JSON.stringify({ ok, implementations: [...perImplementation].map(([id, n]) => ({ id, passed: n })), vectors: vectors.length, failures }, null, 2)}\n`,
+      `${JSON.stringify({ ok, implementations: [...perImplementation].map(([id, n]) => ({ id, passed: n })), vectors: vectors.length, failures })}\n`,
     );
   } else {
     console.log(`UVO differential conformance: ${vectors.length} vector file(s), ${implementations.length} implementation(s)`);
@@ -128,7 +131,10 @@ function main() {
     console.log(`\n${ok ? 'CONFORMANCE OK' : 'CONFORMANCE FAILED'}`);
   }
 
-  process.exit(ok ? 0 : 1);
+  // Set the exit code and let Node flush stdout before exiting. `process.exit()`
+  // here would truncate the JSON report when stdout is a pipe (the harness is
+  // driven by a parent process), which reads as "no JSON verdict".
+  process.exitCode = ok ? 0 : 1;
 }
 
 main();

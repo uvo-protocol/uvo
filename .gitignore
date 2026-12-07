@@ -41,6 +41,9 @@ Thumbs.db
 # Local state produced by the reference node / CLI runs
 /state/
 *.snapshot.log
+
+# Astro docs site: `.astro/` is regenerated on every build/typegen.
+site/.astro/
 # --- Environment: never commit real values -----------------------------------
 # --- Build output ------------------------------------------------------------
 out/

@@ -991,7 +991,8 @@ function main() {
   const file = process.argv[2];
   if (!file) {
     console.error('usage: node run.mjs <vector-file>');
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   const root = JSON.parse(readFileSync(file, 'utf8'));
   let outcome;
@@ -1000,10 +1001,13 @@ function main() {
   else if (root.kind === 'scenario') outcome = runScenario(root);
   else {
     console.error(`unknown kind ${root.kind}`);
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   process.stdout.write(`${JSON.stringify({ impl: 'independent-js', file, kind: root.kind, passed: outcome.passed, results: outcome.results })}\n`);
-  process.exit(outcome.passed ? 0 : 1);
+  // Set the exit code and let Node flush stdout; `process.exit()` would truncate
+  // the JSON report when stdout is a pipe (the harness runs this under spawnSync).
+  process.exitCode = outcome.passed ? 0 : 1;
 }
 
 main();
