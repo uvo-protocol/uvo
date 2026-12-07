@@ -32,7 +32,10 @@ so each carries that programme plus the UVO document. Every fact below was read 
 | Everything else on it | the onboarding programme: ledger, `commitlint`, `.githooks/commit-msg`, `docs/environment.md`, `docs/legal/{privacy,terms}.md`, `docs/runbooks/release.md`, the site footer component, ADR 0001, and the `codwen.*.json`/`package.json` updates |
 | Blocking a merge | **nothing structural** - it is 0 behind, so `main` can fast-forward to it with no conflict. |
 | Path to landing | `git push origin origin/chore/standard-onboarding:main` (a fast-forward), or a PR from GitHub's "Create a pull request" link printed by the push. |
-| **Whose call** | the repo owner: `main` is protected by convention, and this is an 11-commit programme, not a docs change. |
+| **Whose call** | the repo owner: `main` is protected, and this is an 11-commit programme, not a docs change. |
+| **Outcome, 2026-12-07** | The owner asked for a fast-forward of `main`. It is **impossible**: the push is refused with `push declined due to repository rule violations` plus `7 of 7 required status checks are expected`, i.e. `main` is protected by a ruleset. The sanctioned path is a pull request, and **PR #51 already exists** (`dragoscv/axiom#51`), head `c32d1c7`, which now carries the two UVO ADRs *and* the replacement `AGENTS.md`. |
+| **Why it is red** | For a reason that predates this work by 8 days: `main`'s own `ci.yml` run at its current tip (`886824b7`, 2026-11-29) is a **failure**, and the last green `ci.yml` on `main` is 2026-11-28 (`b44c5e5e`). The failing step in all four matrix jobs is **`Lint (Biome)`**. The branch touches **zero** files under `packages/`, so it neither causes nor can fix that. |
+| **Also proven** | A local `typecheck` failure in `packages/apply/src/apply.ts` (8 errors) is likewise pre-existing: that file is byte-identical between `origin/main` and the branch. CI's red is `Lint (Biome)`, not typecheck. |
 
 ## standard - two refs, **the pushed one is mislabelled**
 
