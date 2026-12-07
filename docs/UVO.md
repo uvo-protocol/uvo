@@ -4,3 +4,4 @@
 | -------- | --------------------------------------------------------- | ------ | ----- | ----- | -------- | ------------------------ | ----- |
 | UVO-0001 | Reference engine, invariants and Genesis                  | done   |       |       |          | 2026-12-07T10:58:39.657Z |       |
 | UVO-0002 | Differential conformance: two independent implementations | done   |       |       |          | 2026-12-07T10:58:42.083Z |       |
+| UVO-0003 | Land UVO notes/ADRs in HIDE, axiom, standard, codai       | done   |       |       |          | 2026-12-07T10:58:44.312Z |       |
