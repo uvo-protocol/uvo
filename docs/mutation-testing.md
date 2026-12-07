@@ -137,9 +137,15 @@ was green through all of it.
 
 - The run covers **only `crates/uvo-execution/src/lib.rs`**, deliberately: it is
   the engine, the object of the invariant tests. The other ten crates are not
-  covered by this run and their mutation scores are unknown. Widening
-  `examine_globs` is the next honest step if the other crates are to be held to
-  the same bar.
+  covered by this run and their mutation scores are unknown. The size of what is
+  left is **measured**, not guessed: `cargo mutants --workspace --list` with the
+  scope widened to `crates/**/src/**/*.rs` and `apps/**/src/**/*.rs` counts **648
+  mutants across 14 files**, of which this gate covers 74 -- `uvo-format` alone
+  carries 179. (`--workspace` on its own does NOT widen the run: the
+  `examine_globs` in `.cargo/mutants.toml` wins.) Widening `examine_globs` is the
+  next honest step, and it is a programme rather than a config edit, because the
+  gate must not be left red: survivors in a newly covered crate have to be killed
+  first, or the gate has to be scoped per crate.
 - The gate is green on this tree, so it is wired as a blocking CI job. On a tree
   where a mutant survives it exits `1` and fails the build -- that is its
   purpose, not an accident.

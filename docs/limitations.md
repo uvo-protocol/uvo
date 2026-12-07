@@ -76,8 +76,13 @@ below is a "TODO" — these are facts about the current state.
 - **Mutation testing covers one file, at 100 %.** `cargo mutants` reports 71 of 71
   viable mutants caught for `crates/uvo-execution/src/lib.rs`, and the gate is
   blocking in CI (`docs/mutation-testing.md`). That is a statement about the
-  tests, not about correctness, and **the other ten crates are not measured**:
-  their mutation scores are unknown because the run's scope is that one file.
+  tests, not about correctness, and **the other thirteen files are not
+  measured**: a `cargo mutants --workspace --list` (with the scope widened to
+  `crates/**/src/**/*.rs` and `apps/**/src/**/*.rs`) counts **648 mutants across
+  14 files**, of which this gate covers 74. The largest unmeasured surfaces are
+  `uvo-format` (179), `uvo-transaction` (73) and the CLI's conformance runner
+  (60). Widening the gate is a real programme, not a config edit: it must not
+  leave CI red.
 - **The independent implementation covers the deterministic core and the codec**,
   not cryptography. It reproduces every economic and encoding vector; signature
   validity is modelled (a signer is "verified" unless marked otherwise), because
