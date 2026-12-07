@@ -1,0 +1,134 @@
+//! End-to-end tests of the CLI process contract.
+//!
+//! The unit tests inside `src/` check the command bodies. These check what the
+//! process *actually does*: the text on stdout and the exit status. That
+//! distinction matters for mutation testing, because `fn main` decides the exit
+//! code and `std::process::ExitCode` exposes no value, so no in-process test can
+//! observe it. Spawning the real binary -- which cargo-mutants rebuilds for each
+//! mutant -- can.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_uvo"))
+        .args(args)
+        .output()
+        .expect("the CLI runs")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// A scratch directory under `target/`, which the repository already ignores.
+fn scratch_dir() -> PathBuf {
+    let dir = repo_root().join("target/cli-tests");
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    dir
+}
+
+/// `uvo genesis` prints the conservation proof and exits zero.
+#[test]
+fn genesis_exits_zero_with_the_conservation_proof() {
+    let output = run(&["genesis"]);
+    assert!(output.status.success(), "genesis exited {:?}", output.status.code());
+    let text = stdout(&output);
+    assert!(text.contains("660 + 300 + 40 = 1000"), "{text}");
+    assert!(text.contains("GENESIS OK"), "{text}");
+}
+
+/// A file of real vectors exits zero; a file whose expectation is wrong exits
+/// non-zero. The status carries the verdict, so the exit code is not constant.
+#[test]
+fn conformance_run_status_follows_the_verdict() {
+    let good = repo_root().join("conformance/vectors/encoding.json");
+    let output = run(&["conformance", "run", "--file", &good.to_string_lossy()]);
+    assert!(
+        output.status.success(),
+        "passing vectors exited {:?}",
+        output.status.code()
+    );
+    assert!(stdout(&output).contains("\"passed\":true"), "{}", stdout(&output));
+
+    let scratch = scratch_dir();
+    let failing = scratch.join("failing.json");
+    std::fs::write(
+        &failing,
+        r#"{"kind":"encoding","cases":[{"id":"wrong","value":{"t":"uint","v":1},"canonical_hex":"ff"}]}"#,
+    )
+    .expect("write the failing vector");
+    let output = run(&["conformance", "run", "--file", &failing.to_string_lossy()]);
+    assert!(!output.status.success(), "a failing vector exited zero");
+    assert!(stdout(&output).contains("\"passed\":false"), "{}", stdout(&output));
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// Unknown kinds, unreadable paths and a missing directory each exit non-zero,
+/// and a real directory of vectors verifies.
+#[test]
+fn conformance_refusals_exit_non_zero() {
+    let scratch = scratch_dir();
+
+    let unknown = scratch.join("unknown.json");
+    std::fs::write(&unknown, r#"{"kind":"nope"}"#).expect("write");
+    let output = run(&["conformance", "run", "--file", &unknown.to_string_lossy()]);
+    assert!(!output.status.success(), "an unknown kind exited zero");
+    assert!(stderr(&output).contains("unknown vector kind"), "{}", stderr(&output));
+
+    let output = run(&["conformance", "run", "--file", "does-not-exist.json"]);
+    assert!(!output.status.success(), "a missing file exited zero");
+
+    let missing_dir = scratch.join("no-such-dir");
+    let output = run(&["conformance", "verify", "--dir", &missing_dir.to_string_lossy()]);
+    assert!(!output.status.success(), "a missing directory exited zero");
+
+    let vectors = repo_root().join("conformance/vectors");
+    let output = run(&["conformance", "verify", "--dir", &vectors.to_string_lossy()]);
+    assert!(
+        output.status.success(),
+        "verifying real vectors exited {:?}",
+        output.status.code()
+    );
+    assert!(stdout(&output).contains("\"passed\":true"), "{}", stdout(&output));
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// `uvo state commitment` prints the commitment of a real snapshot and refuses
+/// a file that is not one.
+#[test]
+fn state_commitment_prints_the_commitment_and_refuses_junk() {
+    let scratch = scratch_dir();
+
+    let state = uvo_state::State::new(uvo_types::DomainId::from_hash(uvo_crypto::sha256(
+        b"UVO/cli-test/domain",
+    )));
+    let snapshot = scratch.join("state.cbor");
+    std::fs::write(&snapshot, state.to_bytes()).expect("write the snapshot");
+    let output = run(&["state", "commitment", "--file", &snapshot.to_string_lossy()]);
+    assert!(
+        output.status.success(),
+        "a real snapshot exited {:?}: {}",
+        output.status.code(),
+        stderr(&output)
+    );
+    assert_eq!(stdout(&output).trim(), state.commitment().to_hex());
+
+    let junk = scratch.join("junk.bin");
+    std::fs::write(&junk, [0x00u8, 0x01, 0x02]).expect("write junk");
+    let output = run(&["state", "commitment", "--file", &junk.to_string_lossy()]);
+    assert!(!output.status.success(), "junk state exited zero");
+    assert!(stderr(&output).contains("cannot read state"), "{}", stderr(&output));
+
+    let output = run(&["state", "commitment", "--file", "missing-state.cbor"]);
+    assert!(!output.status.success(), "a missing state file exited zero");
+    let _ = std::fs::remove_dir_all(&scratch);
+}

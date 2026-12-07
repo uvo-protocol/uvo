@@ -748,7 +748,420 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
             "detail": if ok { Value::Null } else { json!(format!("expected {expected}, got {total}")) },
         }));
     }
-
     (all_ok, results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn node(text: &str) -> Value {
+        serde_json::from_str(text).expect("test JSON parses")
+    }
+
+    fn verdict_of(path: &Path) -> Value {
+        let report = run_file(&path.to_string_lossy()).expect("run_file succeeds");
+        serde_json::from_str(&report).expect("report is JSON")
+    }
+
+    /// The four frozen vector files each pass, report their own kind, and every
+    /// case inside them is ok.
+    #[test]
+    fn every_frozen_vector_passes() {
+        let root = repo_root();
+        for (rel, kind) in [
+            ("conformance/vectors/encoding.json", "encoding"),
+            ("conformance/vectors/rejections.json", "rejections"),
+            ("conformance/scenarios/genesis.json", "scenario"),
+            ("conformance/scenarios/invariants.json", "scenario"),
+        ] {
+            let verdict = verdict_of(&root.join(rel));
+            assert_eq!(verdict["kind"].as_str(), Some(kind), "{rel}: kind");
+            assert_eq!(verdict["impl"].as_str(), Some("rust-reference"), "{rel}: impl");
+            assert_eq!(verdict["passed"].as_bool(), Some(true), "{rel}: must pass");
+            let results = verdict["results"].as_array().expect("results is an array");
+            assert!(!results.is_empty(), "{rel}: has no cases");
+            for case in results {
+                assert_eq!(case["ok"].as_bool(), Some(true), "{rel}: case {case}");
+            }
+        }
+    }
+
+    /// `verify_dir` walks a directory tree, runs every `.json` it finds and
+    /// reports the file count and the overall verdict.
+    #[test]
+    fn verify_dir_walks_a_tree() {
+        let root = repo_root();
+        for (rel, count) in [("conformance/vectors", 2usize), ("conformance/scenarios", 2)] {
+            let report =
+                verify_dir(&root.join(rel).to_string_lossy()).expect("verify_dir succeeds");
+            let verdict: Value = serde_json::from_str(&report).expect("report is JSON");
+            assert_eq!(verdict["impl"].as_str(), Some("rust-reference"), "{rel}");
+            assert_eq!(verdict["passed"].as_bool(), Some(true), "{rel}: must pass");
+            let files = verdict["files"].as_array().expect("files is an array");
+            assert_eq!(files.len(), count, "{rel}: unexpected file count");
+            for entry in files {
+                assert_eq!(entry["passed"].as_bool(), Some(true), "{rel}: {entry}");
+            }
+        }
+    }
+
+    /// A file that is not a vector, a missing file and malformed JSON are each
+    /// refused with a message that names the problem.
+    #[test]
+    fn run_file_refuses_non_vectors_and_unreadable_paths() {
+        let scratch = repo_root().join("target/conformance-tests");
+        fs::create_dir_all(&scratch).expect("scratch dir");
+
+        let unknown = scratch.join("unknown.json");
+        fs::write(&unknown, r#"{"kind":"bogus"}"#).expect("write");
+        let error = run_file(&unknown.to_string_lossy()).unwrap_err();
+        assert!(error.contains("unknown vector kind 'bogus'"), "got {error}");
+
+        let bad = scratch.join("bad.json");
+        fs::write(&bad, "{not json").expect("write");
+        let error = run_file(&bad.to_string_lossy()).unwrap_err();
+        assert!(error.starts_with("parse "), "got {error}");
+
+        let error = run_file(&scratch.join("missing.json").to_string_lossy()).unwrap_err();
+        assert!(error.starts_with("read "), "got {error}");
+
+        let error = verify_dir(&scratch.join("no-such-dir").to_string_lossy()).unwrap_err();
+        assert!(error.starts_with("read "), "got {error}");
+
+        let _ = fs::remove_dir_all(&scratch);
+    }
+
+    /// Every permission name maps to its own variant; an unknown name is refused
+    /// rather than silently defaulted.
+    #[test]
+    fn permission_names_map_exactly() {
+        assert!(matches!(permission_of("Transfer"), Some(Permission::Transfer)));
+        assert!(matches!(permission_of("Issue"), Some(Permission::Issue)));
+        assert!(matches!(permission_of("Delegate"), Some(Permission::Delegate)));
+        assert!(matches!(
+            permission_of("RevokeMandate"),
+            Some(Permission::RevokeMandate)
+        ));
+        assert!(matches!(
+            permission_of("BindIdentity"),
+            Some(Permission::BindIdentity)
+        ));
+        assert!(matches!(permission_of("Lock"), Some(Permission::Lock)));
+        assert!(matches!(permission_of("Unlock"), Some(Permission::Unlock)));
+        assert!(permission_of("Nope").is_none());
+    }
+
+    /// `hex_bytes` decodes hex and names the offending text otherwise.
+    #[test]
+    fn hex_bytes_accepts_hex_only() {
+        assert_eq!(hex_bytes("").unwrap(), Vec::<u8>::new());
+        assert_eq!(hex_bytes("00ff").unwrap(), vec![0x00, 0xff]);
+        assert_eq!(hex_bytes("0").unwrap_err(), "invalid hex: 0");
+        assert_eq!(hex_bytes("zz").unwrap_err(), "invalid hex: zz");
+    }
+
+    /// `node_to_cbor` maps every node type and refuses each malformed shape.
+    #[test]
+    fn node_to_cbor_maps_every_type() {
+        assert_eq!(
+            node_to_cbor(&node(r#"{"t":"uint","v":7}"#)).unwrap(),
+            CborValue::Uint(7)
+        );
+        assert_eq!(
+            node_to_cbor(&node(r#"{"t":"quantity","v":"1000"}"#)).unwrap(),
+            CborValue::Uint(1000)
+        );
+        assert_eq!(
+            node_to_cbor(&node(r#"{"t":"hash32","v":"00ff"}"#)).unwrap(),
+            CborValue::Bytes(vec![0x00, 0xff])
+        );
+        assert_eq!(
+            node_to_cbor(&node(r#"{"t":"bytes","v":"ab"}"#)).unwrap(),
+            CborValue::Bytes(vec![0xab])
+        );
+        assert_eq!(
+            node_to_cbor(&node(r#"{"t":"text","v":"hi"}"#)).unwrap(),
+            CborValue::Text("hi".to_owned())
+        );
+        assert_eq!(
+            node_to_cbor(&node(r#"{"t":"bool","v":true}"#)).unwrap(),
+            CborValue::Bool(true)
+        );
+        assert_eq!(
+            node_to_cbor(&node(r#"{"t":"null"}"#)).unwrap(),
+            CborValue::Null
+        );
+        assert_eq!(
+            node_to_cbor(&node(r#"{"t":"array","v":[{"t":"uint","v":1}]}"#)).unwrap(),
+            CborValue::Array(vec![CborValue::Uint(1)])
+        );
+        assert_eq!(
+            node_to_cbor(&node(
+                r#"{"t":"map","v":[[{"t":"uint","v":1},{"t":"uint","v":2}]]}"#
+            ))
+            .unwrap(),
+            CborValue::Map(vec![(CborValue::Uint(1), CborValue::Uint(2))])
+        );
+
+        // Malformed shapes are refused, each naming its own field.
+        assert!(node_to_cbor(&node(r#"{"t":"uint"}"#))
+            .unwrap_err()
+            .contains("uint.v must be an integer"));
+        assert!(node_to_cbor(&node(r#"{"t":"quantity","v":5}"#))
+            .unwrap_err()
+            .contains("quantity.v must be a string"));
+        assert!(node_to_cbor(&node(r#"{"t":"quantity","v":"x"}"#))
+            .unwrap_err()
+            .contains("bad quantity x"));
+        assert!(node_to_cbor(&node(r#"{"t":"bytes"}"#))
+            .unwrap_err()
+            .contains("bytes.v must be hex"));
+        assert!(node_to_cbor(&node(r#"{"t":"text","v":1}"#))
+            .unwrap_err()
+            .contains("text.v must be a string"));
+        assert!(node_to_cbor(&node(r#"{"t":"bool"}"#))
+            .unwrap_err()
+            .contains("bool.v must be a boolean"));
+        assert!(node_to_cbor(&node(r#"{"t":"array","v":1}"#))
+            .unwrap_err()
+            .contains("array.v must be a list"));
+        assert!(node_to_cbor(&node(r#"{"t":"map","v":[[{"t":"uint","v":1}]]}"#))
+            .unwrap_err()
+            .contains("[key, value]"));
+        assert!(node_to_cbor(&node(
+            r#"{"t":"map","v":[[{"t":"uint","v":1},{"t":"uint","v":2},{"t":"uint","v":3}]]}"#
+        ))
+        .unwrap_err()
+        .contains("[key, value]"));
+        assert!(node_to_cbor(&node(r#"{"t":"weird"}"#))
+            .unwrap_err()
+            .contains("unknown node type 'weird'"));
+    }
+
+    /// The scenario field helpers read the value and name what is missing.
+    #[test]
+    fn scenario_field_helpers_report_missing_values() {
+        assert_eq!(name_of(&node(r#"{"name":"alice"}"#), "name").unwrap(), "alice");
+        assert_eq!(
+            name_of(&node(r#"{}"#), "name").unwrap_err(),
+            "missing string field 'name'"
+        );
+        assert_eq!(
+            quantity_of(&node(r#"{"amount":"42"}"#), "amount")
+                .unwrap()
+                .value(),
+            42
+        );
+        assert_eq!(
+            quantity_of(&node(r#"{}"#), "amount").unwrap_err(),
+            "missing amount 'amount'"
+        );
+        assert_eq!(
+            quantity_of(&node(r#"{"amount":"x"}"#), "amount").unwrap_err(),
+            "bad amount 'x'"
+        );
+    }
+
+    /// `auth_for` builds one signer reference per signer, marks only the valid
+    /// devices verified, and refuses an unknown identity or a non-list.
+    #[test]
+    fn auth_for_marks_and_skips_signers() {
+        let ctx = Ctx {
+            domain: DomainId::from_hash(sha("domain")),
+            chain: ChainId::from_hash(sha("chain")),
+            entities: BTreeMap::from([("alice".to_owned(), entity_of("alice"))]),
+            assets: BTreeMap::new(),
+            clock: 0,
+        };
+        let signers = node(
+            r#"[{"identity":"alice","device":"alice-p"},{"identity":"alice","device":"alice-s"}]"#,
+        );
+        let invalid = node(r#"["alice-s"]"#);
+        let (refs, auth) = auth_for(&signers, &invalid, &ctx).expect("auth_for succeeds");
+        assert_eq!(refs.len(), 2);
+        assert_eq!(refs[0].identity, entity_of("alice"));
+        assert_eq!(refs[0].device, device_of("alice-p"));
+        assert_eq!(refs[1].device, device_of("alice-s"));
+        assert!(auth.is_verified(entity_of("alice"), device_of("alice-p")));
+        assert!(!auth.is_verified(entity_of("alice"), device_of("alice-s")));
+
+        assert!(auth_for(
+            &node(r#"[{"identity":"bob","device":"bob"}]"#),
+            &Value::Null,
+            &ctx
+        )
+        .unwrap_err()
+        .contains("unknown entity bob"));
+        assert!(auth_for(&Value::from(1), &Value::Null, &ctx)
+            .unwrap_err()
+            .contains("signers must be a list"));
+        assert!(auth_for(
+            &node(r#"[{"device":"alice-p"}]"#),
+            &Value::Null,
+            &ctx
+        )
+        .unwrap_err()
+        .contains("missing string field 'identity'"));
+    }
+
+    /// Run a scenario written as JSON text and return its verdict object.
+    fn scenario(text: &str) -> Value {
+        let (passed, results) = run_scenario(&node(text));
+        json!({ "passed": passed, "results": results })
+    }
+
+    /// The case with this op id, from a verdict built by `scenario`.
+    fn case_of<'v>(verdict: &'v Value, id: &str) -> &'v Value {
+        verdict["results"]
+            .as_array()
+            .expect("results is an array")
+            .iter()
+            .find(|case| case["id"].as_str() == Some(id))
+            .unwrap_or_else(|| panic!("no case {id} in {verdict}"))
+    }
+
+    /// The scenario clock advances on every operation, so two operations that
+    /// are otherwise byte-identical are two DIFFERENT transactions: the repeated
+    /// issue is accepted a second time, not refused as a replay of itself.
+    #[test]
+    fn the_scenario_clock_advances_on_every_op() {
+        let verdict = scenario(
+            r#"{
+              "id": "clock",
+              "assets": [{"name": "test", "symbol": "TST", "issuer": "issuer"}],
+              "ops": [
+                {"id": "bind-issuer", "op": "identity", "name": "issuer", "devices": ["issuer-1"],
+                 "signers": [{"identity": "issuer", "device": "issuer-1"}]},
+                {"id": "bind-alice", "op": "identity", "name": "alice", "devices": ["alice-1"],
+                 "signers": [{"identity": "alice", "device": "alice-1"}]},
+                {"id": "issue-1", "op": "issue", "asset": "test", "to": "alice", "amount": "100",
+                 "signers": [{"identity": "issuer", "device": "issuer-1"}]},
+                {"id": "issue-2", "op": "issue", "asset": "test", "to": "alice", "amount": "100",
+                 "signers": [{"identity": "issuer", "device": "issuer-1"}]}
+              ],
+              "expect": {"final": {"alice": "200"}, "total": "200"}
+            }"#,
+        );
+        for id in ["issue-1", "issue-2"] {
+            assert_eq!(case_of(&verdict, id)["ok"].as_bool(), Some(true), "{verdict}");
+        }
+        assert_eq!(verdict["passed"].as_bool(), Some(true), "{verdict}");
+    }
+
+    /// Every way an operation can disagree with its expectation is reported: a
+    /// rejection whose declared code is wrong, a rejection with no code declared,
+    /// and an acceptance where a rejection was expected.
+    #[test]
+    fn scenario_expectations_report_each_mismatch() {
+        // The third operation is signed by the wrong identity, so the engine
+        // refuses it with `UnauthorizedIssuance` -- independent of the clock.
+        let base = |expect: &str| {
+            format!(
+                r#"{{
+                  "id": "mismatch",
+                  "assets": [{{"name": "test", "symbol": "TST", "issuer": "issuer"}}],
+                  "ops": [
+                    {{"id": "bind-issuer", "op": "identity", "name": "issuer", "devices": ["issuer-1"],
+                     "signers": [{{"identity": "issuer", "device": "issuer-1"}}]}},
+                    {{"id": "bind-alice", "op": "identity", "name": "alice", "devices": ["alice-1"],
+                     "signers": [{{"identity": "alice", "device": "alice-1"}}]}},
+                    {{"id": "issue-by-alice", "op": "issue", "asset": "test", "to": "alice", "amount": "100",
+                     "signers": [{{"identity": "alice", "device": "alice-1"}}],
+                     "expect": {expect}}}
+                  ]
+                }}"#
+            )
+        };
+
+        // A declared code that is not the real one: the detail names BOTH.
+        let verdict = scenario(&base(r#"{"ok": false, "code": "NotTheRealCode"}"#));
+        let case = case_of(&verdict, "issue-by-alice");
+        assert_eq!(case["ok"].as_bool(), Some(false), "{verdict}");
+        let detail = case["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("expected rejection NotTheRealCode"), "{detail}");
+        assert!(detail.contains("UnauthorizedIssuance"), "{detail}");
+
+        // A rejection with no code declared is still a failure, and the code is
+        // named in the detail.
+        let verdict = scenario(&base(r#"{"ok": false}"#));
+        let case = case_of(&verdict, "issue-by-alice");
+        assert_eq!(case["ok"].as_bool(), Some(false), "{verdict}");
+        assert!(
+            case["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("UnauthorizedIssuance"),
+            "{verdict}"
+        );
+
+        // A rejection was expected but the operation was accepted.
+        let verdict = scenario(
+            r#"{
+              "id": "accepted",
+              "assets": [{"name": "test", "symbol": "TST", "issuer": "issuer"}],
+              "ops": [
+                {"id": "bind-issuer", "op": "identity", "name": "issuer", "devices": ["issuer-1"],
+                 "signers": [{"identity": "issuer", "device": "issuer-1"}]},
+                {"id": "bind-alice", "op": "identity", "name": "alice", "devices": ["alice-1"],
+                 "signers": [{"identity": "alice", "device": "alice-1"}]},
+                {"id": "issue", "op": "issue", "asset": "test", "to": "alice", "amount": "100",
+                 "signers": [{"identity": "issuer", "device": "issuer-1"}],
+                 "expect": {"ok": false}}
+              ]
+            }"#,
+        );
+        let case = case_of(&verdict, "issue");
+        assert_eq!(case["ok"].as_bool(), Some(false), "{verdict}");
+        assert!(
+            case["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("expected a rejection but the transaction was accepted"),
+            "{verdict}"
+        );
+    }
+
+    /// An identity with a name already in the map is NOT aliased under an
+    /// `anon-<hex8>` name: the alias exists only for a signer the scenario never
+    /// named, so a scenario cannot reach a named identity through it.
+    #[test]
+    fn a_named_identity_is_not_aliased_as_anon() {
+        let alias = format!("anon-{}", &entity_of("alice").to_hex()[..8]);
+        let verdict = scenario(&format!(
+            r#"{{
+              "id": "alias",
+              "assets": [{{"name": "test", "symbol": "TST", "issuer": "issuer"}}],
+              "ops": [
+                {{"id": "bind-alice", "op": "identity", "name": "alice", "devices": ["alice-1"],
+                 "signers": [{{"identity": "alice", "device": "alice-1"}}]}},
+                {{"id": "bind-issuer", "op": "identity", "name": "issuer", "devices": ["issuer-1"],
+                 "signers": [{{"identity": "issuer", "device": "issuer-1"}}]}},
+                {{"id": "issue-to-alias", "op": "issue", "asset": "test", "to": "{alias}", "amount": "100",
+                 "signers": [{{"identity": "issuer", "device": "issuer-1"}}],
+                 "expect": {{"ok": false, "code": "UnknownIdentity"}}}}
+              ],
+              "expect": {{"final": {{"alice": "0"}}, "total": "0"}}
+            }}"#
+        ));
+        // The alias resolves to a synthetic identity, which is not registered, so
+        // the issue is refused with the declared code and Alice is credited
+        // nothing.
+        assert_eq!(
+            case_of(&verdict, "issue-to-alias")["ok"].as_bool(),
+            Some(true),
+            "{verdict}"
+        );
+        assert_eq!(
+            case_of(&verdict, "balance:alice")["ok"].as_bool(),
+            Some(true),
+            "{verdict}"
+        );
+        assert_eq!(verdict["passed"].as_bool(), Some(true), "{verdict}");
+    }
 }
 

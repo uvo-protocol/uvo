@@ -97,6 +97,28 @@ fn verdict(out: &mut String, ok: bool, detail: &str) {
     }
 }
 
+/// The conservation predicate: Alice, Bob and the provider hold exactly the
+/// expected amounts, those amounts sum to the issued total, and the supply is
+/// still that total.
+///
+/// Extracted from `run_genesis` so the conjunction itself is pinned by a unit
+/// test: the scenario only ever reaches the all-true input, so an inline
+/// `&&`/`==` chain there could be weakened without any test noticing. This
+/// function fails for every single term made wrong.
+fn conservation_holds(
+    alice: Quantity,
+    bob: Quantity,
+    provider: Quantity,
+    sum: Quantity,
+    total: Quantity,
+) -> bool {
+    alice == Quantity::new(660)
+        && bob == Quantity::new(300)
+        && provider == Quantity::new(40)
+        && sum == Quantity::new(1000)
+        && total == Quantity::new(1000)
+}
+
 /// Run the scenario and return a human-readable report.
 pub fn run_genesis() -> Result<String, String> {
     let mut out = String::new();
@@ -382,11 +404,7 @@ pub fn run_genesis() -> Result<String, String> {
         world.state.balance_of(alice_id, asset_id) == Quantity::new(660)
     ));
 
-    let ok = alice_balance == Quantity::new(660)
-        && bob_balance == Quantity::new(300)
-        && provider_balance == Quantity::new(40)
-        && sum == Quantity::new(1000)
-        && total == Quantity::new(1000);
+    let ok = conservation_holds(alice_balance, bob_balance, provider_balance, sum, total);
 
     out.push_str(&format!("\nCONSERVATION: {alice_balance} + {bob_balance} + {provider_balance} = {sum}  (supply {total})\n"));
     out.push_str(if ok {
@@ -409,5 +427,122 @@ mod tests {
         let report = run_genesis().expect("genesis runs");
         assert!(report.contains("660 + 300 + 40 = 1000"));
         assert!(report.contains("GENESIS OK"));
+        // The steps are numbered from 1, in order, and the asset registration is
+        // the sixth: a weakened step counter shows here.
+        assert!(report.contains(" 1. bind identity 'emitter'\n"));
+        assert!(report.contains(" 6. register asset class 'TEST' (issuer = emitter)\n"));
+        assert!(report.contains(" 8. transfer: alice sends 300 to bob (change 700)\n"));
+        // The two refusals the scenario depends on really are refusals.
+        assert!(report.contains("REJECTED - UntrustedDevice"));
+        assert!(report.contains("REJECTED - DoubleSpend"));
+    }
+
+    /// The conservation predicate is a conjunction: every single term made wrong
+    /// makes it false.
+    #[test]
+    fn conservation_predicate_pins_every_term() {
+        let holds = |alice, bob, provider, sum, total| {
+            conservation_holds(
+                Quantity::new(alice),
+                Quantity::new(bob),
+                Quantity::new(provider),
+                Quantity::new(sum),
+                Quantity::new(total),
+            )
+        };
+        assert!(holds(660, 300, 40, 1000, 1000));
+        assert!(!holds(661, 300, 40, 1000, 1000));
+        assert!(!holds(660, 301, 40, 1000, 1000));
+        assert!(!holds(660, 300, 41, 1000, 1000));
+        assert!(!holds(660, 300, 40, 1001, 1000));
+        assert!(!holds(660, 300, 40, 1000, 1001));
+    }
+
+    /// The report helpers write exactly the documented shapes.
+    #[test]
+    fn report_helpers_format_exactly() {
+        let mut out = String::new();
+        step(&mut out, 1, "bind identity 'emitter'");
+        step(&mut out, 12, "twelve");
+        assert_eq!(out, " 1. bind identity 'emitter'\n12. twelve\n");
+
+        let mut out = String::new();
+        verdict(&mut out, true, "tx deadbeef");
+        verdict(&mut out, false, "DoubleSpend: already spent");
+        assert_eq!(
+            out,
+            "    accepted - tx deadbeef\n    REJECTED - DoubleSpend: already spent\n"
+        );
+    }
+
+    /// `identity_of` derives the id from the identity root, and `bind_body`
+    /// carries the identity, root, device list and recovery flag it was given.
+    #[test]
+    fn identity_of_and_bind_body_use_their_inputs() {
+        let identity = Identity::create("binder").expect("identity");
+        let id = identity_of(&identity);
+        assert_eq!(id, EntityId::from_hash(identity.root()));
+        // Two identities have two ids, so the derivation is not a constant.
+        let other = Identity::create("binder-2").expect("identity");
+        assert_ne!(id, identity_of(&other));
+
+        let body = bind_body(id, identity.root(), &[&identity.founder], true);
+        match body {
+            TxBody::BindIdentity {
+                identity: got,
+                root,
+                devices,
+                via_recovery,
+            } => {
+                assert_eq!(got, id);
+                assert_eq!(root, identity.root());
+                assert_eq!(devices, vec![identity.founder.id()]);
+                assert!(via_recovery);
+            }
+            other => panic!("expected a BindIdentity, got {other:?}"),
+        }
+
+        // The recovery flag is carried through, not defaulted.
+        let direct = bind_body(id, identity.root(), &[&identity.founder], false);
+        assert!(matches!(
+            direct,
+            TxBody::BindIdentity {
+                via_recovery: false,
+                ..
+            }
+        ));
+    }
+
+    /// `World::submit` numbers each transaction from one, signs it with the real
+    /// device, verifies that signature, applies it and returns its real id.
+    #[test]
+    fn world_submit_numbers_signs_and_applies_each_transaction() {
+        let domain = DomainId::from_hash(uvo_crypto::sha256(b"test/genesis/domain"));
+        let chain = ChainId::from_hash(uvo_crypto::sha256(b"test/genesis/chain"));
+        let mut world = World::new(domain, chain);
+        let alice = Identity::create("submit-alice").expect("identity");
+        let alice_id = identity_of(&alice);
+        let body = bind_body(alice_id, alice.root(), &[&alice.founder], false);
+
+        let expected = Transaction {
+            domain,
+            chain,
+            timestamp: 1,
+            nonce: 1,
+            body: body.clone(),
+            signers: vec![SignerRef {
+                identity: alice_id,
+                device: alice.founder.id(),
+            }],
+        }
+        .id();
+
+        let returned = world
+            .submit(body, &[(alice_id, &alice.founder)])
+            .expect("the first bind is accepted");
+        assert_eq!(returned, expected, "the returned id is the real transaction id");
+        assert_ne!(returned, TxId::ZERO);
+        // The counter advanced, so the transaction really was number one.
+        assert_eq!(world.clock, 1);
     }
 }
