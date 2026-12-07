@@ -26,7 +26,7 @@ use uvo_value::{derive_object_id, AssetClass, ObjectState, ValueObject};
 
 /// The fixed amount every benchmark object carries. Conservation needs
 /// `inputs == outputs`, so keeping it constant keeps the transfer valid.
-const AMOUNT: Quantity = Quantity::new(1_000_000);
+const AMOUNT: Quantity = Quantity(1_000_000);
 
 /// How many single-call timings the latency benchmarks take a median over.
 const LATENCY_RUNS: usize = 1_000;
@@ -362,7 +362,9 @@ fn main() {
     println!();
 
     // 2. latency of id() and the canonical codec for a transfer.
-    let transfer = transfer_tx(999, seeded_tx_id(0));
+    // Any object id is fine here: this section times id() and the codec on a
+    // transaction; it does not apply one.
+    let transfer = transfer_tx(999, ObjectId::from_bytes([9u8; 32]));
     let id_median = bench_tx_id(&transfer, LATENCY_RUNS);
     let (encode_median, decode_median) = bench_canonical(&transfer, LATENCY_RUNS);
     println!("== latency, median of {} runs (µs) ==", LATENCY_RUNS);
