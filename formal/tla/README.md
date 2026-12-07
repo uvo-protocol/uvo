@@ -9,115 +9,109 @@ safety predicates, five of the twenty invariants listed in
 > **This is a MODEL, not a proof.** TLC checks the invariants over every
 > reachable state of the *abstraction* below. It does **not** prove that the Rust
 > code refines this module, and it does **not** model cryptography, money
-> precision, or the HIDE identity log. The precise scope is in
-> [What the model does NOT establish](#what-the-model-does-not-establish) and in
-> [`../invariants/invariants.md`](../invariants/invariants.md).
+> precision, the HIDE identity log, locks, expiry, mandate limits, multiple
+> signers or multi-owner transfers. The precise scope is in
+> [What the model does NOT establish](#what-the-model-does-not-establish).
 
 ## Files
 
 | File | Purpose |
 |---|---|
 | `UvoTransition.tla` | the module: state, `Init`, `Next`, `Spec`, invariant predicates |
-| `UvoTransition.cfg` | the TLC config: constants and the list of invariants to check |
+| `UvoTransition.cfg` | the TLC config: the specification and the invariant list (no constants) |
 | `README.md` | this file |
 | `../invariants/invariants.md` | the invariants, cross-referenced to INV ids and Rust tests |
 
 ## How to run TLC
 
-You need `tla2tools.jar` (the TLA+ tools, which include TLC). Download it from
-<https://github.com/tlaplus/tlaplus/releases> (or `curl.exe -L -o tla2tools.jar
-<release-url>`), then from this directory:
+You need `tla2tools.jar` (the TLA+ tools, which include TLC):
 
 ```powershell
-java -jar tla2tools.jar -config UvoTransition.cfg UvoTransition.tla
+curl.exe -L -o .copilot-tmp\tla2tools.jar https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar
 ```
 
-A clean run ends with `Model checking completed. No error has been found.` and a
-state count. A violation prints a concrete counterexample trace (the sequence of
-states) and stops.
+TLC resolves the module **by name from the current directory**, so run it from
+this directory:
+
+```powershell
+cd formal\tla
+java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoTransition.cfg UvoTransition.tla
+```
+
+A clean run ends with:
+
+```
+Model checking completed. No error has been found.
+3457 states generated, 424 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 4.
+```
+
+A violation prints a concrete counterexample trace and stops.
 
 Java 11 or newer is required. The check is finite because every set the model
-draws from is a configuration constant.
+draws from is a definition inside the module.
 
 ## What the model does
 
-The model mirrors the economic engine's shape:
-
-- **State** (mirrors `uvo-state::State`):
-  - `objects` — a finite pool of slots, each either free or a value object with
-    `asset`, `amount`, `owner`, `spent`. A spent object stays in its slot: this
-    is the double-spend tombstone.
-  - `identities` — an identity's trusted device set (`{}` means "unknown", as a
-    missing key in `State.identities` does).
+- **State** — the real fields plus ghost records that turn the transitional
+  rules into checkable state predicates:
+  - `objects` — a finite pool of slots, each free or a value object with
+    `asset`, `amount`, `owner`, `spent` (mirrors `uvo-state::State.objects`).
+    A spent object stays in its slot: the double-spend tombstone.
+  - `identities` — an identity's trusted device set (`uvo-state::IdentitySnapshot.devices`).
   - `mandates` — reduced to the `(principal, delegate)` transfer grants used by
     `apply_transfer`.
   - `applied` — the set of finalized transaction ids (`State.applied`).
-  - `history` — a **ghost log** the model keeps so that the *transition-type*
-    invariants (no double-spend, no replay, issuer-only, trusted-device) can be
-    written as *state* predicates. It is not part of `State`.
+  - `issued` — GHOST: total issued per asset, so INV-01 is a state invariant.
+  - `consumed` — GHOST: how often each object slot was consumed (INV-02).
+  - `appliedCount` — GHOST: how often each tx id was applied (INV-12).
+  - `issuers` — GHOST: the `(asset, identity)` pairs that issued (INV-04).
+  - `badTrust` — GHOST: actions whose signer was not trusted (INV-08).
 
-- **Operations** (the transition relation `Next`):
+- **Operations** (`Next`):
   - `Issue` — mirrors `apply_issue`: only the asset's issuer, a positive amount,
-    a registered recipient, a trusted signer device, a fresh tx id.
+    a trusted signer device, a fresh tx id, a free slot.
   - `Transfer` — mirrors `apply_transfer`: non-empty unspent inputs of one asset
-    class, outputs summing exactly to the inputs, an owner or delegate signer.
+    class owned by one identity, outputs summing exactly to the inputs, an owner
+    or a mandated delegate with a trusted device.
   - `Delegate` — mirrors the base case of `apply_delegate`: only the principal
-    may grant a mandate.
+    may grant.
   - `BindIdentity` — mirrors `apply_bind_identity`: a founding bind is
     self-authored by a declared device; an ordinary update needs a
     currently-trusted device; a recovery bind self-attests a declared device.
     INV-08 is deliberately exempt for this operation, as in the Rust.
 
-- **Invariants** — `Inv01Conservation`, `Inv02NoDoubleSpend`, `Inv04IssuerOnly`,
-  `Inv08TrustedDevice`, `Inv12NoReplay` (plus `TypeOK` and `AppliedConsistent`),
-  listed under `INVARIANTS` in the config.
+- **Invariants** — `TypeOK`, `Inv01Conservation`, `Inv02NoDoubleSpend`,
+  `Inv04IssuerOnly`, `Inv08TrustedDevice`, `Inv12NoReplay`, listed under
+  `INVARIANTS` in the config.
 
-## Constants and bounds
+## Bounds
 
-From `UvoTransition.cfg`: 2 assets, 3 identities, 2 devices, `Amounts = {0,1,2,4}`,
-3 object slots, 4 transaction ids, `MaxOut = 2`, one issuer per asset, and a
-genesis trust set. These are small on purpose; the model is an illustration that
-the *guards* imply the invariants, not a search of a large space. Bigger
-constants make TLC's state space grow quickly — keep them minimal.
+The constants are definitions inside the module, deliberately tiny: 1 asset, 2
+identities, 1 device, `Amounts = {1,2}`, 2 object slots, 3 transaction ids,
+`MaxOut = 2`. They are one issuer per asset and a two-identity genesis trust set.
+The complete reachable state graph is 424 distinct states at depth 4 — small on
+purpose: the model shows that the *guards* imply the invariants, not that a large
+space was searched.
 
 ## What the model does NOT establish
 
-- **No refinement proof.** Nothing here proves the Rust `apply` corresponds to
-  `Next`. The module was written by hand from the Rust guards, and the two can
-  drift. `docs/invariants-status.md` records that no invariant is marked
-  *proven*, and that remains true.
-- **Cryptography is abstracted away.** Signatures are not modelled: a step simply
-  declares a signer `<<identity, device>>` and the guard checks trust. The real
-  hybrid Ed25519 + ML-DSA-65 verification (HIDE) is out of scope, exactly as the
-  conformance reference models a signer as "verified".
-- **Money precision is abstracted.** `Amounts` is a tiny set of small naturals,
-  standing in for the `u128`-backed `Quantity`. Overflow, `checked_add` bounds
-  and decimal scaling are not modelled.
-- **The HIDE identity log is abstracted.** `BindIdentity` models the *economic*
-  decision only; the Merkle/checkpoint/recovery-key verification is HIDE's and is
-  not represented. The `root` continuity rule of `apply_bind_identity` is not
-  modelled.
-- **Only four operations.** `RevokeMandate`, `Lock` and `Unlock` are not modelled,
-  and `BURN`/`CONSUME` do not exist in the Rust either. INVs 03, 05, 06, 07, 09,
-  10, 11, 13–20 are **not** represented here.
-- **Reduced shapes.** Transfers require a single owner over all inputs and a
-  single signer per transaction; real `apply` allows several signers and several
-  input owners. Mandates are reduced to an unrestricted `(principal, delegate)`
-  transfer grant — no limit, recipient set, asset or expiry is modelled. There is
-  no clock, no domain separation, and no consensus.
-- **Bounded state.** TLC explores only the finite space the config allows; a
-  property that fails only outside those bounds is invisible.
+- **No refinement.** Nothing here proves the Rust code implements this module.
+  The correspondence is by inspection, crate by crate.
+- **No cryptography.** Signatures, the HIDE identity log and key management are
+  abstracted away; "trusted device" is a set membership, not a verified key.
+- **No monetary precision.** Amounts are a tiny finite set, not `u128`.
+- **No locks, expiry, mandate limits, multi-signer or multi-owner transfers.**
+  These are in the Rust tests, not in the model.
+- **Not all twenty invariants.** INV-03, 05–07, 09–11, 13–20 are not modelled;
+  they are covered by `crates/uvo-execution/tests/invariants.rs`.
 
-## Reading the invariants
+## A modelling lesson recorded here
 
-Each invariant is an ordinary TLA+ state predicate over `objects`, `identities`,
-`mandates`, `applied` and `history`. `history` is the mechanism that turns the
-transition-type properties into state predicates: it records, per accepted step,
-the signer, the trust verdict (evaluated on the pre-state), the issued asset and
-amount, and the consumed slots. The predicates then assert, over the whole log,
-that no input slot is reused, that no tx id repeats, that each Issue is by the
-issuer, that each non-bind step had a trusted signer, and that unspent supply
-equals issued supply.
-
-See [`../invariants/invariants.md`](../invariants/invariants.md) for the
-invariant-by-invariant mapping to the Rust code and tests.
+The first version computed the unspent total with
+`SumOf({ objects[i].amount : i \in S })`. TLC reported an INV-01 violation at the
+second issue: `{1, 1}` is a **set**, so the two equal amounts collapsed to one
+and the total was under-counted. The sum must be taken over the **index set**
+with a function (`SumOver(S, [i \in ObjectIds |-> objects[i].amount])`), never
+over the set of values. A model that cannot fail its invariants for a reason like
+this is not being checked at all.
