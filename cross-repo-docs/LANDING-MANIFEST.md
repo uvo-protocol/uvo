@@ -11,6 +11,7 @@ repo (codai) went through a leased slot and `agentq publish` + `agentq land`.
 | Source (this repo) | Target (absolute) | Repo state at 2026-12-07 | Landing rule |
 |---|---|---|---|
 | `HIDE/docs/integrations/uvo.md` | `E:\gh\HIDE\docs\integrations\uvo.md` | clean (`chore/standard-onboarding`) | additive new file; commit on a topic branch |
+| `HIDE/docs/integrations/uvo-profile.md` + `HIDE/crates/hide-sign/examples/uvo_message.rs` | `E:\gh\HIDE\docs\integrations\uvo-profile.md`, `E:\gh\HIDE\crates\hide-sign\examples\uvo_message.rs` | branch `chore/uvo-profile` (`4481f1a`), cut from `chore/standard-onboarding` | additive: the HIDE-side profile + one compilable example; **no crate source, no crypto change** |
 | `axiom/docs/adr/0002-uvo-interop-scope-and-boundary.md` | `E:\gh\axiom\docs\adr\0002-uvo-interop-scope-and-boundary.md` | clean | additive; matches existing `docs/adr/` convention |
 | `axiom/docs/adr/0003-domain-ownership-and-license.md` | `E:\gh\axiom\docs\adr\0003-domain-ownership-and-license.md` | clean | additive; closes PLAN.md D-41 |
 | `standard/docs/integrations/uvo.md` | `E:\gh\standard\docs\integrations\uvo.md` | **dirty (10)** | check `git status`; do not disturb foreign files; stage only this path |
@@ -40,6 +41,19 @@ repo (codai) went through a leased slot and `agentq publish` + `agentq land`.
 | `axiom/docs/adr/0003-domain-ownership-and-license.md` | axiom | **landed** — same commit `c140e51` (additive; axiom has no pre-push hook) |
 | `standard/docs/integrations/uvo.md` | standard | **landed** — commit `2688afc`, pushed to `origin/uvo/integration-note`. `origin/main` was deliberately NOT touched: the clone's local `main` is 6 ahead / 9 behind `origin/main` and carries foreign uncommitted work (`LICENSE`, `catalog/facets/*`), so a `main` push is a non-fast-forward and a rebase would disturb another agent's draft. |
 | `codai/docs/decisions/0016-uvo-adoption.md` | codai | **landed** — published `31b96cbaa905`, landed into `origin/main @ 2aacd65dc1` (verified by content) |
+
+### HIDE-side integration profile — landed on a topic branch (2026-12-07)
+
+The HIDE-side counterpart of `uvo.md`: the primitive-by-primitive profile of what UVO consumes,
+with `file:line` evidence, plus one compilable example. It extends *around* `uvo.md` rather than
+duplicating it.
+
+| Source (this repo) | Repo | Result |
+|---|---|---|
+| `HIDE/docs/integrations/uvo-profile.md` + `HIDE/crates/hide-sign/examples/uvo_message.rs` | HIDE | **landed on a topic branch** — commit `4481f1a`, pushed to `origin/chore/uvo-profile` (cut from `chore/standard-onboarding`, never `main`). `git show --name-status 4481f1a` lists exactly `A docs/integrations/uvo-profile.md` and `A crates/hide-sign/examples/uvo_message.rs` — **no crate source**. The example builds and runs (`cargo run -p hide-sign --example uvo_message`, exit 0). Pushed with `HIDE_SKIP_PUSH_CHECKS=1`, the escape the hook header documents for a docs-only push. |
+
+The `cross-repo-docs/HIDE/docs/integrations/uvo-profile.md` copy in this repo is byte-identical to
+the landed file, matching the convention already used for `uvo.md`.
 
 ### Deviations, and why
 

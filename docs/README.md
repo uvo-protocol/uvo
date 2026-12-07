@@ -25,7 +25,13 @@ Start here, then follow the path that matches what you need.
 - `threat-model.md` — the threat register and the mitigations that exist.
 - `trust-model.md` — what each deployment profile assumes about its peers.
 - `invariants-status.md` — the honest status of every property.
+- `mutation-testing.md` — what happens when the engine's code is deliberately broken: the measured
+  kill rate and every mutant that **survives**, so the tests are not taken on trust.
 - `limitations.md` — the unaudited and unimplemented surface.
+- `decisions/` — one record per normative change; `../governance/DECISIONS.md` is the index of every
+  decided question, including the monetary scope (GD-0002) and what it does **not** yet authorise.
+- `legal/monetary-scope-options.md` — the three monetary scopes, what each costs legally, and the one
+  that was chosen.
 
 ## For someone joining the project
 

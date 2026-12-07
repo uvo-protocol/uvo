@@ -26,6 +26,12 @@ The single sentence that governs this document: **UVO provides the mechanism for
 authorized creation, ownership and movement of value; it does not provide a
 monetary policy, a unit of account, or a currency.**
 
+A deployment therefore *may* issue a coin, and this specification neither privileges nor forbids
+one. That is a design property of the standard, not a statement of intent by this project: the
+project's own monetary scope is a recorded governance decision (`../../governance/DECISIONS.md`
+GD-0002, with the record at `../../docs/decisions/0002-native-asset-profile.md`), and the reference
+implementation in this repository issues nothing.
+
 ---
 
 ## 2. The unit UVO reasons about: the asset class

@@ -23,6 +23,7 @@ uvo-value = { path = "../crates/uvo-value" }
 uvo-transaction = { path = "../crates/uvo-transaction" }
 uvo-execution = { path = "../crates/uvo-execution" }
 uvo-state = { path = "../crates/uvo-state" }
+uvo-storage = { path = "../crates/uvo-storage" }
 
 [[bin]]
 name = "canonical_decode"
@@ -41,6 +42,20 @@ bench = false
 [[bin]]
 name = "scenario_apply"
 path = "fuzz_targets/scenario_apply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "state_commitment"
+path = "fuzz_targets/state_commitment.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "storage_roundtrip"
+path = "fuzz_targets/storage_roundtrip.rs"
 test = false
 doc = false
 bench = false

@@ -13,6 +13,11 @@
       "id": "independent-js",
       "language": "javascript",
       "command": ["node", "conformance/implementations/independent-js/run.mjs"]
+    },
+    {
+      "id": "independent-go",
+      "language": "go",
+      "command": ["node", "conformance/implementations/independent-go/run.mjs"]
     }
   ]
 }

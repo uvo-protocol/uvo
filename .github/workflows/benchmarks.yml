@@ -1,0 +1,83 @@
+# UVO benchmark ratchet in CI.
+#
+# The ratchet normally compares EVERY metric against the committed baseline. On
+# a shared CI runner the timing metrics cannot be compared with a baseline
+# recorded on another machine (different CPU, shared vCPU, noisy neighbours), so
+# gating on them would be a flaky gate - and a flaky gate is worse than none.
+#
+# This job therefore runs `--deterministic-only`: it enforces EXACTLY the metrics
+# that are a pure function of the encoding (the canonical state-growth byte
+# counts and the large-quantity canonical size), which are machine-independent,
+# and reports the timing metrics as advisory. The numbers are also written to the
+# job summary and uploaded as an artifact, so a timing change is VISIBLE without
+# failing the build.
+#
+# actions/* are first-party and pinned to a major version tag; the workflow holds
+# `contents: read` and publishes nothing.
+
+name: Benchmarks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmarks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ratchet:
+    name: benchmark ratchet (deterministic gate + advisory timings)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: 1.88.0
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust (MSRV 1.88.0)
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          rustup default 1.88.0
+          rustc --version
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Cache the cargo registry and benchmark target directory
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            benchmarks/target
+          key: ${{ runner.os }}-bench-cargo-${{ hashFiles('benchmarks/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bench-cargo-
+
+      - name: Run the benchmark ratchet
+        # --deterministic-only fails only on the machine-independent byte
+        # metrics; the timing metrics are reported as advisory. The report is
+        # written to the step summary and to a JSON file for the artifact.
+        run: >-
+          node scripts/bench-ratchet.mjs
+          --deterministic-only
+          --runs 3
+          --out benchmarks/target/bench-ratchet-report.json
+          --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-ratchet-report
+          path: benchmarks/target/bench-ratchet-report.json
+          if-no-files-found: warn

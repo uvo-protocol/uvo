@@ -103,3 +103,10 @@ concept conversation and the kickoff prompt that started the build, unedited.
 No speculative token, no presale, no public financial mainnet, no real-asset custody,
 no promises of yield. Genesis is a **local, deterministic economic engine** proven by
 tests and conformance vectors first.
+
+This is a statement about **this repository**, and it is unaffected by the project's longer-term
+monetary scope, which the owner settled on 2026-12-07: the *standard* must not forbid a deployment
+from issuing a native asset, while the *reference implementation* issues nothing. The record is
+`governance/DECISIONS.md` **GD-0002** (rationale and prerequisites in
+`docs/decisions/0002-native-asset-profile.md`): before any coin exists there must be a MiCA
+classification and a legal opinion, and none of that is engineering work.

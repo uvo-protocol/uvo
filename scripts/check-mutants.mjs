@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+// A gate wrapper for `cargo mutants` over the UVO deterministic engine.
+//
+// It runs mutation testing on crates/uvo-execution and then FAILS (exit 1) if
+// any mutant SURVIVED. A survivor means the engine's behaviour was changed and
+// every test still passed: the invariant that mutant belongs to is not actually
+// pinned by its test in crates/uvo-execution/tests/invariants.rs.
+//
+// Usage:
+//   node scripts/check-mutants.mjs [cargo-mutants args...]
+//
+// Defaults are inserted only when absent:
+//   -p uvo-execution   (mutate the engine package)
+//   --timeout 120      (per-mutant wall-clock bound)
+// Everything else on the command line is forwarded to cargo-mutants verbatim,
+// so a run can be narrowed, e.g.:
+//   node scripts/check-mutants.mjs -F "replace trusted -> bool with true"
+//   node scripts/check-mutants.mjs -- <cargo-test-filter>
+//
+// Exit codes:
+//   0  every mutant was caught (or no mutants were generated)
+//   1  at least one mutant SURVIVED
+//   2  cargo-mutants could not run / produced no mutants.out (setup problem)
+
+import { spawnSync } from "node:child_process";
+import { readFileSync, existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join, resolve } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, "..");
+// The report location matches `output = "target"` in .cargo/mutants.toml, so
+// it lands under the git-ignored /target directory rather than the repo root.
+const outDir = join(repoRoot, "target", "mutants.out");
+
+const userArgs = process.argv.slice(2);
+const hasFlag = (...names) =>
+  userArgs.some((a) => names.includes(a) || names.some((n) => a.startsWith(n + "=")));
+
+const args = [];
+if (!hasFlag("-p", "--package")) args.push("-p", "uvo-execution");
+if (!hasFlag("-t", "--timeout")) args.push("--timeout", "120");
+args.push(...userArgs);
+
+console.log(`check-mutants: cargo mutants ${args.join(" ")}\n`);
+
+const run = spawnSync("cargo", ["mutants", ...args], {
+  cwd: repoRoot,
+  stdio: "inherit",
+  // No shell: arguments such as `-F "delete ! in apply_bind_identity"` contain
+  // spaces and must reach cargo-mutants as one argument, not be re-split.
+  shell: false,
+});
+
+// cargo-mutants writes mutants.out/ in the working directory, with one file per
+// outcome. Those text files are authoritative: one mutant per line, no header.
+// (mutants.json lists the generated mutants but carries no outcome, so it is
+// not used here.)
+function nonEmptyLines(file) {
+  const p = join(outDir, file);
+  if (!existsSync(p)) return [];
+  return readFileSync(p, "utf8")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+}
+
+if (!existsSync(outDir)) {
+  console.error(
+    `\ncheck-mutants: no mutants.out found at ${outDir} (cargo-mutants exited ${run.status}).`,
+  );
+  process.exit(2);
+}
+
+const caught = nonEmptyLines("caught.txt");
+const survivors = nonEmptyLines("missed.txt");
+const unviable = nonEmptyLines("unviable.txt");
+const timeout = nonEmptyLines("timeout.txt");
+const generated = caught.length + survivors.length + unviable.length + timeout.length;
+
+console.log("\ncheck-mutants summary");
+console.log(`  generated : ${generated}`);
+console.log(`  caught    : ${caught.length}`);
+console.log(`  missed    : ${survivors.length}`);
+console.log(`  unviable  : ${unviable.length}`);
+console.log(`  timeout   : ${timeout.length}`);
+
+if (survivors.length > 0) {
+  console.log("\nSURVIVING MUTANTS (the engine changed and every test still passed):");
+  for (const s of survivors) console.log(`  ${s}`);
+  console.error(`\ncheck-mutants: FAIL - ${survivors.length} surviving mutant(s).`);
+  process.exit(1);
+}
+
+if (generated === 0) {
+  console.error("\ncheck-mutants: FAIL - no mutants were generated (check the scope in .cargo/mutants.toml).");
+  process.exit(2);
+}
+
+console.log("\ncheck-mutants: PASS - every generated mutant was caught.");
+process.exit(0);

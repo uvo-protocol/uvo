@@ -26,6 +26,28 @@ recorded there.
 | D9 | 2026-12-07 | No value launch | No token, no mainnet, no custody in the Genesis phase | Legal and safety. | accepted |
 | D10 | 2026-12-07 | Ownership | Codwen adopts UVO as its first ecosystem, never owns it | Independence is the point. | accepted |
 
+## Governance decisions
+
+These record decisions about the project and the standard itself. A decision that changes what the
+specification *permits* is normative and carries a record under `docs/decisions/`.
+
+| ID | Date | Title | Decision | Rationale | Status |
+|---|---|---|---|---|---|
+| GD-0001 | 2026-12-07 | The decision log | This file is the record of decided questions; every normative change adds a record under `docs/decisions/` and a row here | A standard that cannot show why it changed is not auditable. | accepted |
+| GD-0002 | 2026-12-07 | Monetary scope | The standard **may** define a native-asset profile and a permissionless network, so a deployment may issue a coin under it. The reference implementation in this repository still issues nothing, runs no validator set, holds nothing for anyone and deploys no network. | Owner decision, 2026-12-07, answering the open question in `docs/01-research-synthesis.md` section 7. Record: `docs/decisions/0002-native-asset-profile.md`; analysis: `docs/legal/monetary-scope-options.md`. | accepted |
+
+**GD-0002 does not supersede D9, and the two must be read together.** D9 governs the *artifact*
+in this repository - the Genesis engine ships no token and no network - and it stands unchanged.
+GD-0002 governs the *standard*: it says the specification must not forbid a native asset, so that a
+future deployment can define one. Publishing the spec is not issuing an asset.
+
+**What GD-0002 requires before any coin exists** (all of it outside this repository, none of it an
+engineering default): a **MiCA classification** of the intended asset, a legal opinion on the
+perimeter, and a decision recorded here. The `legal-ai-tech-regulation` review skill used in this
+workspace covers the AI Act, the DSA, the EAA, the Data Act and NIS2 and does **not** cover MiCA,
+which is why that classification is a human lawyer's call. Until then, nothing in this tree may
+mint, deploy or custody.
+
 ## Open owner decisions
 
 These are not an agent's call. They are recorded here so they stay visible; each
@@ -37,8 +59,13 @@ normative).
 |---|---|---|---|---|---|
 | OWN-1 | 2026-12-07 | Trademark | Coexist with the Kia mark in Nice classes 9/36/42, or rename? | Legal clearance and the brand decision are the owner's. | open — owner |
 | OWN-2 | 2026-12-07 | Domains | Which domains to register, and which defensive registrations? | A naming and spend decision the owner controls. | open — owner |
-| OWN-3 | 2026-12-07 | Token / MiCA | Any native asset at all, and under which EU regulatory perimeter? | A monetary and regulatory decision, to be made with counsel. | open — owner |
 | OWN-4 | 2026-12-07 | Governance composition | Who composes the initial technical council or foundation, and when? | A structural decision about who holds the standard, not a technical one. | open — owner |
+
+**OWN-3 (Token / MiCA) was answered by the owner on 2026-12-07** and moved into the *Governance
+decisions* table as **GD-0002**, with the record at `docs/decisions/0002-native-asset-profile.md`.
+The question as posed - "any native asset at all, and under which EU regulatory perimeter?" - was
+answered: the standard permits one, and the applicable perimeter is **MiCA**, to be established by
+counsel before any coin exists.
 
 ## Adding an entry
 

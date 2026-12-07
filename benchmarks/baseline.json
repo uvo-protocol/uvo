@@ -1,0 +1,94 @@
+{
+  "schema": "uvo.bench-baseline/v1",
+  "recordedAt": "2026-12-07T14:27:23.765Z",
+  "runCount": 5,
+  "note": "MEASURED on the machine below. Timing metrics are machine-dependent and use a generous tolerance; the deterministic byte metrics must match exactly. Regenerate with: node scripts/bench-ratchet.mjs --write-baseline",
+  "machine": {
+    "hostname": "Dragos",
+    "platform": "win32",
+    "release": "10.0.26300",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i9-14900K",
+    "cores": 32,
+    "totalMemoryMB": 196443,
+    "node": "v26.1.0",
+    "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)"
+  },
+  "metrics": {
+    "throughput.issue.N100": {
+      "value": 239743,
+      "unit": "tx/s",
+      "higherIsBetter": true
+    },
+    "throughput.transfer.N100": {
+      "value": 212954,
+      "unit": "tx/s",
+      "higherIsBetter": true
+    },
+    "throughput.issue.N1000": {
+      "value": 10646,
+      "unit": "tx/s",
+      "higherIsBetter": true
+    },
+    "throughput.transfer.N1000": {
+      "value": 41385,
+      "unit": "tx/s",
+      "higherIsBetter": true
+    },
+    "throughput.issue.N10000": {
+      "value": 587,
+      "unit": "tx/s",
+      "higherIsBetter": true
+    },
+    "throughput.transfer.N10000": {
+      "value": 739,
+      "unit": "tx/s",
+      "higherIsBetter": true
+    },
+    "latency.tx_id_us": {
+      "value": 0.5,
+      "unit": "us",
+      "higherIsBetter": false
+    },
+    "latency.to_canonical_us": {
+      "value": 0.3,
+      "unit": "us",
+      "higherIsBetter": false
+    },
+    "latency.from_canonical_us": {
+      "value": 0.4,
+      "unit": "us",
+      "higherIsBetter": false
+    },
+    "state_growth.bytes.N100": {
+      "value": 26351,
+      "unit": "bytes",
+      "higherIsBetter": false
+    },
+    "state_growth.bytes.N1000": {
+      "value": 256754,
+      "unit": "bytes",
+      "higherIsBetter": false
+    },
+    "state_growth.bytes.N10000": {
+      "value": 2560754,
+      "unit": "bytes",
+      "higherIsBetter": false
+    },
+    "codec.large_quantity.size_bytes": {
+      "value": 18,
+      "unit": "bytes",
+      "higherIsBetter": false
+    },
+    "codec.large_quantity.encode_us": {
+      "value": 0.1,
+      "unit": "us",
+      "higherIsBetter": false
+    },
+    "codec.large_quantity.decode_us": {
+      "value": 0,
+      "unit": "us",
+      "higherIsBetter": false
+    }
+  }
+}

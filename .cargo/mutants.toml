@@ -1,0 +1,35 @@
+# cargo-mutants configuration for the UVO deterministic engine.
+#
+# Target: the engine in crates/uvo-execution -- the code that INV-01..INV-20 in
+# crates/uvo-execution/tests/invariants.rs claims to pin. A mutant that SURVIVES
+# here is an invariant whose test does not actually test it: the engine's
+# behaviour changed and every test still passed.
+#
+# Run it with (from the repository root):
+#
+#   cargo mutants -p uvo-execution --timeout 120
+#
+# or through the gate wrapper, which fails on any survivor:
+#
+#   node scripts/check-mutants.mjs
+#
+# Note (cargo-mutants 27.1.0): this file has NO `timeout` key -- the schema
+# (cargo mutants --emit-schema config) rejects it as an unknown field. The
+# per-mutant wall-clock bound is the --timeout CLI flag, which the wrapper and
+# the documented command both pass explicitly.
+
+# The mutation target is the engine source only, never the tests -- the tests
+# are the oracle that must catch each mutant.
+examine_globs = ["crates/uvo-execution/src/lib.rs"]
+
+# Run the mutated package's own tests: the unit tests in src/lib.rs plus the
+# 40 acceptance tests in tests/invariants.rs.
+test_package = ["uvo-execution"]
+
+# Write the generated report under /target/, which the repository already
+# ignores; a bare mutants.out/ in the repository root would not be ignored.
+output = "target"
+
+# A floor on the auto-computed test timeout, so a fast test binary is given a
+# little room before a slow run is called a timeout rather than a hang.
+minimum_test_timeout = 60.0

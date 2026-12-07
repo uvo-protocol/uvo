@@ -165,7 +165,14 @@ six components has strong prior art it must cite.**
 
 ## 7. Open owner decisions (not an agent's call)
 
+- **Token: ANSWERED on 2026-12-07.** The owner chose that the *standard* permits a native-asset
+  profile and a permissionless network, while the *reference implementation* in this repository
+  issues nothing. Recorded as **GD-0002** in `../governance/DECISIONS.md`, with the rationale and the
+  prerequisites at `decisions/0002-native-asset-profile.md`; the three options and their legal cost
+  are set out in `legal/monetary-scope-options.md`. **Still required before any coin exists: a MiCA
+  classification and a legal opinion, neither of which is engineering work.**
 - Trademark: coexist with Kia in classes 9/36/42, or rename?
 - Domains: which to register, and defensive registrations?
-- Token: any native asset at all, and under which EU regulatory perimeter?
 - Governance: who composes the initial technical council / foundation, and when?
+
+The machine-readable state of these is the table in `../governance/DECISIONS.md`.

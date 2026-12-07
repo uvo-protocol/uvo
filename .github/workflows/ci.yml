@@ -1,0 +1,124 @@
+# UVO continuous integration.
+#
+# The job that matters most is `conformance`: it runs the workspace test suite
+# and then the differential conformance harness with `--require-complete`. That
+# harness exits 0 only when every registered implementation agrees on every
+# frozen vector, so the "two independent implementations" claim cannot pass on a
+# single implementation's own tests. The step fails the job on a non-zero exit;
+# it is never allowed to pass on a disagreement.
+#
+# Every action is first-party (actions/*) and pinned to a major version tag. The
+# workflow holds `contents: read` only: it cannot write to the repository and it
+# publishes nothing.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Least privilege: this workflow only reads the repository.
+permissions:
+  contents: read
+
+# A newer push to the same ref cancels an in-flight run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    name: workspace tests + differential conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Pin the whole job to the crate's declared minimum supported Rust version
+      # (workspace.package.rust-version = 1.88). RUSTUP_TOOLCHAIN overrides the
+      # `stable` channel named in rust-toolchain.toml so the MSRV is what CI
+      # actually builds. The HIDE crates this workspace depends on (`=0.10.0`)
+      # are published on crates.io, so no private registry is required.
+      RUSTUP_TOOLCHAIN: 1.88.0
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust (MSRV 1.88.0)
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal --component clippy --component rustfmt
+          rustup default 1.88.0
+          rustc --version
+          cargo --version
+
+      - name: Set up Node.js (harness + independent JS implementation)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Set up Go (independent Go implementation)
+        uses: actions/setup-go@v5
+        with:
+          # The Go implementation declares `go 1.24` in its go.mod.
+          go-version: '1.24.x'
+
+      - name: Cache the cargo registry and target directory
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-msrv-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-msrv-
+            ${{ runner.os }}-cargo-
+
+      - name: cargo test --workspace
+        run: cargo test --workspace
+
+      - name: Build the CLI (release)
+        run: cargo build --release -p uvo-cli
+
+      - name: Differential conformance (--require-complete)
+        # UVO_CLI_BIN points the harness at the prebuilt binary, so the Rust
+        # reference is not rebuilt once per vector file. This step FAILS on any
+        # disagreement (non-zero exit propagates).
+        env:
+          UVO_CLI_BIN: ${{ github.workspace }}/target/release/uvo
+        run: node conformance/harness/run.mjs --require-complete
+
+  codwen:
+    name: ledger + Codwen checks (skipped when the CLI is absent)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Ledger gate
+        # scripts/check-ledger.mjs already exits 0 when @codwen/standard cannot
+        # be found; running it is safe on a runner without the CLI.
+        run: node scripts/check-ledger.mjs
+
+      - name: Codwen facet checks (only when @codwen/standard is reachable)
+        # @codwen/standard ships from a private registry, so it is normally NOT
+        # installed on a public runner. We detect it explicitly and report the
+        # skip in the job log: the checks are not run, and that is stated - not
+        # passed silently.
+        run: |
+          set -euo pipefail
+          CLI="$(node -e "try{const p=require('path');console.log(p.join(p.dirname(require.resolve('@codwen/standard/package.json')),'bin','codwen.mjs'))}catch{process.exit(0)}" 2>/dev/null || true)"
+          if [ -z "${CLI:-}" ] || [ ! -f "$CLI" ]; then
+            echo "::notice title=Codwen facet checks SKIPPED::@codwen/standard is not installed on this runner (it ships from a private registry). The ledger gate already ran above and no-op'd; the Codwen 'validate' and 'check' facets were NOT run. Install @codwen/standard (or set CODWEN_STANDARD to the CLI path) to enable them. This is reported on purpose, not silently passed."
+            exit 0
+          fi
+          echo "Using @codwen/standard at $CLI"
+          node "$CLI" validate --root .
+          node "$CLI" check --root .

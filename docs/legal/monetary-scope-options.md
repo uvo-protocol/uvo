@@ -1,9 +1,29 @@
 # UVO and money: the three monetary scopes, and what each one costs legally
 
-**Status: decision support for an owner decision.** `docs/01-research-synthesis.md` section 7 lists
-"Token: any native asset at all, and under which EU regulatory perimeter?" as an open owner decision.
-This document lays out the three real options with their consequences so that decision can be taken
-with the trade-off visible. It is **not legal advice**, and it does not change any code.
+**Status: decision support for a decision that has since been taken.** `docs/01-research-synthesis.md`
+section 7 listed "Token: any native asset at all, and under which EU regulatory perimeter?" as an open
+owner decision. This document lays out the three real options with their consequences so that decision
+can be taken with the trade-off visible. It is **not legal advice**, and it does not change any code.
+
+## Decision taken, 2026-12-07: option C
+
+The owner chose **option C - the standard permits a native-asset profile and a permissionless
+network**. It is recorded as **GD-0002** in `../../governance/DECISIONS.md` with the full record at
+`../decisions/0002-native-asset-profile.md`, and it closed the open question `OWN-3`.
+
+Read it together with `D9`, which is unchanged: the **reference implementation in this repository
+still issues nothing** and deploys no network, while the **specification** must not forbid an asset.
+Publishing a specification is not issuing an asset.
+
+What that decision still requires before any coin exists - and none of it is engineering:
+
+1. A **MiCA classification** (Regulation (EU) 2023/1114) of the intended asset, by counsel.
+2. A **legal opinion** on the perimeter, including the TFR (Regulation (EU) 2023/1113) for any
+   transfer service and on who the obliged entities are.
+3. A **decision recorded in `governance/DECISIONS.md`** naming the perimeter and the issuer.
+
+The analysis below is left as it was written, so that the reasoning behind the other two options
+stays available; only the recommendation at the end of it is superseded by the decision above.
 
 ## What is already decided
 
@@ -71,9 +91,10 @@ EAA, the Data Act and NIS2 - **not MiCA**. Its applicability to UVO today is wor
 | NIS2 | Only above the size/sector threshold (medium+ in an Annex I/II sector). A reference repository is not one. |
 | **MiCA + TFR** | **Applies the moment any transferable asset is issued (options B and C). Not covered by the skill above: classify with a human lawyer.** |
 
-## Recommendation
+## Recommendation, as written before the decision (superseded)
 
-**Take option A now, and write it down.** It is the only option consistent with the constraints the
+**This section is kept for the record and is no longer the project's position.** It recommended
+option A; the owner chose option C on 2026-12-07 (see the section at the top of this document). It is the only option consistent with the constraints the
 project already accepted (independence, monetary neutrality, no token in Genesis), it keeps the
 specification citable by regulated institutions rather than competing with them, and it defers the
 MiCA question until there is a concrete product that needs a token - at which point option B can be

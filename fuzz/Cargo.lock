@@ -261,6 +261,7 @@ dependencies = [
  "uvo-execution",
  "uvo-format",
  "uvo-state",
+ "uvo-storage",
  "uvo-transaction",
  "uvo-types",
  "uvo-value",
@@ -285,6 +286,16 @@ dependencies = [
  "uvo-ownership",
  "uvo-types",
  "uvo-value",
+]
+
+[[package]]
+name = "uvo-storage"
+version = "0.1.0"
+dependencies = [
+ "uvo-format",
+ "uvo-state",
+ "uvo-transaction",
+ "uvo-types",
 ]
 
 [[package]]
