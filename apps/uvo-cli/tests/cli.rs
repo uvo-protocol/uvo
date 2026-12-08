@@ -123,6 +123,18 @@ fn conformance_run_defaults_to_the_frozen_corpus() {
         stderr(&bare)
     );
     assert!(stdout(&bare).contains("\"passed\":true"), "{}", stdout(&bare));
+    // The walk is reported on stderr -- stdout stays pure JSON for the harness --
+    // so a run that walked nothing, or walked the wrong files, is visible.
+    assert!(
+        stderr(&bare).contains("conformance: walked"),
+        "the walk was not reported: {}",
+        stderr(&bare)
+    );
+    assert!(
+        stderr(&bare).contains("encoding.json"),
+        "the walked files were not listed: {}",
+        stderr(&bare)
+    );
 
     let by_dir = Command::new(env!("CARGO_BIN_EXE_uvo"))
         .args(["conformance", "run", "--file", "conformance/vectors"])

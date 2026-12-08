@@ -96,6 +96,17 @@ pub fn verify_dir(dir: &str) -> Result<String, String> {
     let mut files = Vec::new();
     collect_vectors(root, &mut files)?;
     files.sort();
+    // Report the walk on stderr: stdout carries the JSON verdict the differential
+    // harness parses, so a human-readable list must not go there. A partial walk
+    // (a vector file the collector missed) is then visible instead of merely
+    // quiet.
+    eprintln!(
+        "conformance: walked {} vector file(s) under {dir}",
+        files.len()
+    );
+    for file in &files {
+        eprintln!("  {}", file.display());
+    }
     let mut all_passed = true;
     let mut entries = Vec::new();
     for file in &files {
@@ -902,18 +913,63 @@ mod tests {
         let _ = fs::remove_dir_all(&scratch);
     }
 
-    /// Walking the whole corpus runs the vector files and ignores the non-vector
-    /// JSON (the harness manifest). Six frozen vector files, and the manifest is
-    /// not one of them. (`run_default` itself is covered end to end by
-    /// `tests/cli.rs`, which runs the binary with the repository root as cwd.)
+    /// The vector files under `dir`, discovered independently of the runner: any
+    /// `.json` that parses to an object carrying a string `kind`.
+    fn vector_files(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(current) = stack.pop() {
+            for entry in fs::read_dir(&current).expect("walk the corpus") {
+                let path = entry.expect("directory entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("json") {
+                    let text = fs::read_to_string(&path).expect("read a corpus file");
+                    let parsed: Value = serde_json::from_str(&text).expect("corpus JSON parses");
+                    if parsed.get("kind").and_then(Value::as_str).is_some() {
+                        out.push(path);
+                    }
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Walking the whole corpus runs **every** vector file present, and ignores
+    /// the non-vector JSON (the harness manifest).
+    ///
+    /// The expectation is computed here, by this test's own walk, rather than
+    /// written down as a count: an absolute number would keep passing if the
+    /// corpus grew a vector file the runner failed to pick up, which is the one
+    /// thing this test exists to catch. (`run_default` itself is covered end to
+    /// end by `tests/cli.rs`, which runs the binary with the repository root as
+    /// cwd.)
     #[test]
     fn the_corpus_walk_runs_every_vector_file() {
         let corpus = repo_root().join("conformance");
+        let expected = vector_files(&corpus);
+        assert!(
+            expected.len() >= 6,
+            "the frozen corpus is smaller than this test was written for: {expected:?}"
+        );
+        assert!(
+            expected.iter().any(|p| p.ends_with("vectors/encoding.json")),
+            "this test's own walk is wrong: {expected:?}"
+        );
+
         let report = verify_dir(&corpus.to_string_lossy()).expect("verify_dir succeeds");
         let verdict: Value = serde_json::from_str(&report).expect("report is JSON");
         assert_eq!(verdict["passed"].as_bool(), Some(true), "{report}");
-        let files = verdict["files"].as_array().expect("files is an array");
-        assert_eq!(files.len(), 6, "{report}");
+
+        let mut ran: Vec<PathBuf> = verdict["files"]
+            .as_array()
+            .expect("files is an array")
+            .iter()
+            .map(|entry| PathBuf::from(entry["file"].as_str().expect("file is a string")))
+            .collect();
+        ran.sort();
+        assert_eq!(ran, expected, "the walk did not run exactly the vector files");
         assert!(
             !report.contains("implementations.json"),
             "a non-vector file was run: {report}"

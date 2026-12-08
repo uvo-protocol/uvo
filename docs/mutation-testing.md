@@ -44,8 +44,21 @@ survivor), or re-check a group with a regex alternation:
     node scripts/check-mutants.mjs -F "delete ! in apply_revoke_mandate"
     node scripts/check-mutants.mjs -F "apply_unlock|in delta|require_known"
 
+When the CLI is what changed, the CLI slice is the pre-push check: 91 mutants,
+measured at five minutes on the development machine, and it is the same scope CI
+gates.
+
+    node scripts/check-mutants.mjs -F apps/uvo-cli
+
 The report is written to `target/mutants.out/` (see Configuration). The two
-files that matter are `missed.txt` (survivors) and `caught.txt`.
+files that matter are `missed.txt` (survivors) and `caught.txt`. Transcribing the
+summary into this document is what `scripts/check-mutation-doc.mjs` checks, in
+its own CI job: the block below, the headline line and the "all" row of the
+per-slice table must agree with the recorded run in `docs/mutation-latest.json`,
+and the size of the scope must agree with `.cargo/mutants.toml`. After a local
+run, record it and let the guard tell you which statement is still behind:
+
+    node scripts/check-mutation-doc.mjs --from-target --runtime 34m --source "local run"
 
 ## Configuration
 
@@ -87,18 +100,22 @@ Command -- the gate, exactly as CI runs it:
 
   node scripts/check-mutants.mjs
 
-Environment: cargo-mutants 27.1.0, rustc/cargo 1.99.0, Windows,
-`stable-x86_64-pc-windows-msvc`. Runtime: **34m for the whole 14-file scope**.
+Environment: cargo-mutants 27.1.0, the job's MSRV toolchain (Rust 1.88.0),
+`ubuntu-latest` with a warm cargo cache. Runtime: **16m for the whole 14-file
+scope**. Source: CI run `48088674843`, job `mutation testing (blocking)`, on
+commit `9efeac1` -- the same numbers the machine-readable record
+`docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
+this section against.
 
 Summary line (verbatim):
 
-  665 mutants tested in 34m: 594 caught, 71 unviable
+  669 mutants tested in 16m: 598 caught, 71 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 665
-    caught    : 594
+    generated : 669
+    caught    : 598
     missed    : 0
     unviable  : 71
     timeout   : 0
@@ -108,14 +125,14 @@ The wrapper's own summary (verbatim), and its exit status:
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 665   | mutants the tool created from the 14 files in the scope           |
-| caught    | 594   | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 669   | mutants the tool created from the 14 files in the scope           |
+| caught    | 598   | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
 | unviable  | 71    | the mutated code did not compile (not a test-quality signal)      |
 | timeout   | 0     | no mutant exceeded the 120 s bound                                |
 
-Mutation score (caught / viable mutants) = **594 / 594 = 100 %**. Counting the
-71 unviable mutants as generated code, 594 / 665 = 89.3 % of all mutants were
+Mutation score (caught / viable mutants) = **598 / 598 = 100 %**. Counting the
+71 unviable mutants as generated code, 598 / 669 = 89.4 % of all mutants were
 caught.
 
 The 71 unviable mutants are all the same mutator family -- "replace the body
@@ -127,13 +144,16 @@ does not compile. The one added by the BURN/CONSUME wave is
 `resolve_destroyable -> Ok(vec![Box::leak(Box::new(Default::default()))])`, which
 cannot compile because `&ValueObject` has no `Default`.
 
-The 665 generated mutants include the **22 the BURN/CONSUME wave added**
+The 669 generated mutants include the **22 the BURN/CONSUME wave added**
 (GD-0004): `apply_burn`, `apply_consume`, `resolve_destroyable`, the
 `UnauthorizedBurn` code, the two new `TxBody` variants and the two new
-`Instruction` discriminants. Every one is caught by the tests added in
+`Instruction` discriminants -- every one caught by the tests added in
 `crates/uvo-execution/tests/invariants.rs` and
-`crates/uvo-transaction/tests/mutation_coverage.rs`; nothing is excluded to make
-the gate pass.
+`crates/uvo-transaction/tests/mutation_coverage.rs`. They also include the **4
+the conformance-runner change added** on 2026-12-08 (`run_path`, `run_default`
+and the vector-collecting walk in `apps/uvo-cli/src/conformance.rs`), all four
+caught by `apps/uvo-cli/tests/cli.rs` and the unit tests beside the runner.
+Nothing is excluded to make the gate pass.
 
 ## Programme history: how the scope was widened crate by crate
 
@@ -150,13 +170,16 @@ totals, each from its own run:
 | 3 | + `uvo-authority`, `uvo-transaction` | 361 | 318 | 43 | 0 |
 | 4 | + `uvo-format` | 173 | 167 | 6 | 0 |
 | 5 | + `uvo-hide`, the CLI | 109 | 88 | 21 | 0 |
-| all | the 14 files, the gate itself | 665 | 594 | 71 | 0 |
+| all | the 14 files, the gate itself | 669 | 598 | 71 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever
 the covered code changes; the value above is the 2026-12-08 run, re-measured
 after the BURN/CONSUME wave (GD-0004) added code to `uvo-execution` and
-`uvo-transaction`.
+`uvo-transaction`, and again the same day after the conformance-runner change
+added code to `uvo-cli`. The date, the numbers and the size of the scope are
+checked against `docs/mutation-latest.json` by `scripts/check-mutation-doc.mjs`
+in CI, so this table cannot drift from the recorded run unnoticed.
 
 The kinds of survivor that turned up, and what now pins each:
 

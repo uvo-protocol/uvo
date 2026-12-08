@@ -97,10 +97,10 @@ jobs:
     name: mutation testing (blocking)
     runs-on: ubuntu-latest
     # The gate rebuilds and re-runs the tests once per mutant, over the 14 files
-    # in .cargo/mutants.toml: 643 mutants, measured at 30 minutes on a developer
-    # machine with a warm target directory. A shared runner is slower, so the
-    # bound is four times that. It is still a bound: a wedged run fails the job
-    # instead of hanging for hours.
+    # in .cargo/mutants.toml: 669 mutants, measured at 16 minutes on a GitHub
+    # runner with a warm cache (34 minutes on a developer machine with a warm
+    # target directory). The bound is several times that. It is still a bound: a
+    # wedged run fails the job instead of hanging for hours.
     timeout-minutes: 120
     permissions:
       contents: read
@@ -196,6 +196,30 @@ jobs:
       - name: Mutation gate over the out-of-workspace surfaces
         # scripts/check-mutants-surfaces.mjs exits 1 on a survivor on any surface.
         run: node scripts/check-mutants-surfaces.mjs
+
+  mutation-record:
+    # Its own job, deliberately: the recorded numbers are checked independently of
+    # the mutation run itself, so a mutation job that fails, times out or is
+    # cancelled still leaves this verdict behind instead of nothing at all.
+    name: "mutation numbers: the document matches the recorded run"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Mutation document vs recorded run
+        # docs/mutation-testing.md must quote the run in docs/mutation-latest.json,
+        # the record's arithmetic must hold, and the scope size must match
+        # .cargo/mutants.toml. See scripts/check-mutation-doc.mjs.
+        run: node scripts/check-mutation-doc.mjs
 
   codwen:
     # Ledger + Codwen Standard facets. @codwen/standard is a PUBLIC npm package

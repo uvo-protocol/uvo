@@ -1,0 +1,12 @@
+{
+  "measured": "2026-12-08",
+  "command": "node scripts/check-mutants.mjs",
+  "source": "CI run 48088674843, job 'mutation testing (blocking)', commit 9efeac1",
+  "runtime": "16m",
+  "generated": 669,
+  "caught": 598,
+  "missed": 0,
+  "unviable": 71,
+  "timeout": 0,
+  "scopeFiles": 14
+}
