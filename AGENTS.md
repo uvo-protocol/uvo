@@ -33,6 +33,9 @@ Run these from the repository root. Rust workspace, pinned by `rust-toolchain.to
     cargo +nightly fuzz run canonical_decode -- -runs=100000   # fuzz targets: canonical_decode,
     cargo +nightly fuzz run transaction_decode -- -runs=100000  # transaction_decode, scenario_apply
 
+    node scripts/check-mutants.mjs                             # mutation gate: fails if a mutant survives
+    node scripts/check-mutants-surfaces.mjs                    # mutation gate: benchmarks, sdk/wasm, fuzz
+
     node E:\gh\standard\bin\codwen.mjs validate --root .       # Codwen Standard: catalog + project doc
     node E:\gh\standard\bin\codwen.mjs check --root .          # Codwen Standard: the facet checks
     node scripts/check-ledger.mjs                              # the append-only tracker ledger
