@@ -32,9 +32,9 @@ the exact scope.
 
 | Kind | Files | What it pins |
 |---|---|---|
-| `encoding` | `conformance/vectors/encoding.json` | The canonical CBOR encoding produces one byte-exact form |
+| `encoding` | `conformance/vectors/encoding.json`, `conformance/vectors/encoding-bodies.json` | The canonical CBOR encoding produces one byte-exact form |
 | `rejections` | `conformance/vectors/rejections.json` | Non-canonical or malformed input is refused |
-| `scenario` | `conformance/scenarios/genesis.json`, `conformance/scenarios/invariants.json` | End-to-end runs: the Genesis scenario and the invariant scenarios |
+| `scenario` | `conformance/scenarios/genesis.json`, `conformance/scenarios/invariants.json`, `conformance/scenarios/burn-consume.json` | End-to-end runs: the Genesis scenario, the invariant scenarios, and the BURN/CONSUME scenario |
 
 The frozen scenario and vector files also carry the exact id derivations an
 independent implementation must reproduce, so two implementations can be built
@@ -49,6 +49,7 @@ runs against every vector:
 |---|---|---|
 | `rust-reference` | Rust | `cargo run --quiet -p uvo-cli -- conformance run --file <vector>` |
 | `independent-js` | JavaScript | `node conformance/implementations/independent-js/run.mjs <vector>` |
+| `independent-go` | Go | `node conformance/implementations/independent-go/run.mjs <vector>` |
 
 ## How to run
 
@@ -72,6 +73,22 @@ node conformance/harness/run.mjs --json                # machine-readable verdic
   failing entry names the implementation, the vector file and the concrete reason
   (`<id>: <detail>`, or the captured stderr when an implementation returned no
   JSON verdict).
+
+The Rust reference has its own runner — it is what the harness invokes per
+vector, and it is useful on its own when only the reference is in hand:
+
+```
+cargo run -p uvo-cli -- conformance run                       # every vector under conformance/
+cargo run -p uvo-cli -- conformance run --file <file-or-dir>  # one vector file, or a directory of them
+cargo run -p uvo-cli -- conformance verify --dir <dir>        # every vector under a directory tree
+```
+
+With no argument, `conformance run` walks the whole `conformance/` tree: every
+`.json` carrying a vector `kind` is run and non-vector JSON (the harness manifest)
+is ignored, while a file that does not parse or carries an unknown `kind` is still
+an error. It lists the files it walked on **stderr**, so stdout stays the JSON
+verdict the harness parses. A refused or failing vector makes the process exit
+non-zero.
 
 `docs/limitations.md` records the same run as the demonstrated result:
 

@@ -76,16 +76,15 @@ below is a "TODO" — these are facts about the current state.
   a bounded run count. Neither replaces an audit.
 - **Mutation testing covers the workspace and the three out-of-workspace
   surfaces, at 100 %.** A `cargo mutants` run over `.cargo/mutants.toml` reports
-  **no survivors out of 643 mutants generated across the 14 workspace files**
-  (573 caught, 70 unviable -- the tool's "replace the body with `Default`"
+  **no survivors out of 669 mutants generated across the 14 workspace files**
+  (598 caught, 71 unviable -- the tool's "replace the body with `Default`"
   mutator applied where the return type has no `Default`), and the three surfaces
   that are their own cargo workspaces likewise report none:
   `benchmarks` (82), `sdk/wasm` (57) and `fuzz` (10)
   (`node scripts/check-mutants-surfaces.mjs`). The gates are blocking in CI
   (`docs/mutation-testing.md`). Every excluded mutant is *provably equivalent* --
-  OR/XOR over disjoint bit fields, a function returning the constant `1`, and one
-  guard comparison whose only possible difference is a provably unreachable panic
-  -- and each carries its proof in the owning config. This is a statement about
+  OR/XOR over disjoint bit fields (six mutants across two encoders) and a function
+  returning the constant `1` -- and each carries its proof in the owning config. This is a statement about
   the **tests**, not about correctness: it says no simple edit of this code goes
   unnoticed, not that the code has no bugs. Every `tests/` file sits outside the
   scope by design: those are the oracles, and mutating them would prove nothing

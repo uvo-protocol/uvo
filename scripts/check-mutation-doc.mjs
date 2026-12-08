@@ -22,7 +22,11 @@
 //     after the covered code changed cannot leave the document stale). A report
 //     that is smaller than the record came from a filtered run (`-F apps/uvo-cli`,
 //     the documented pre-push check) or from a run that was interrupted; it is
-//     named and skipped rather than reported as drift.
+//     named and skipped rather than reported as drift;
+//   * the same totals, stated in prose in `docs/limitations.md`,
+//     `docs/README.md` and the site's hand-maintained copy of the limitations
+//     page, disagree with the record (those three DID drift: they still said
+//     643/573/70 after the scope had grown to 669/598/71).
 //
 // Usage:
 //   node scripts/check-mutation-doc.mjs
@@ -145,6 +149,11 @@ if (process.argv.includes("--from-target")) {
   const runtime = flagValue("--runtime");
   if (!runtime) die("--from-target needs --runtime (the wrapper prints it, e.g. --runtime 34m)");
   const measured = flagValue("--date") ?? new Date().toISOString().slice(0, 10);
+  // The out-of-workspace surfaces are a separate run (their own CI job), so a
+  // `--from-target` of the workspace report carries their totals over unchanged.
+  const previous = existsSync(recordPath)
+    ? JSON.parse(readFileSync(recordPath, "utf8"))
+    : {};
   const record = {
     measured,
     command: "node scripts/check-mutants.mjs",
@@ -154,6 +163,9 @@ if (process.argv.includes("--from-target")) {
     ...counts,
     scopeFiles: scopeFiles().length,
   };
+  for (const key of ["surfaces", "surfacesCommand", "surfacesSource"]) {
+    if (previous[key] !== undefined) record[key] = previous[key];
+  }
   writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`);
   console.log(`check-mutation-doc: recorded ${recordPath}`);
   console.log(
@@ -256,6 +268,72 @@ if (localGenerated > 0 && localGenerated < record.generated) {
   }
 }
 
+// The same totals are stated in prose in three other documents. Two of them are
+// hand-maintained copies (`site/README.md` maps the site page to
+// `../docs/limitations.md` as a manual copy, updated in the same commit by
+// convention), so nothing stops a number from going stale in one and not the
+// other - which is exactly what happened: the workspace totals read 643/573/70
+// for a while after the scope grew to 669/598/71. Each statement is checked
+// against the record, and a statement that has moved or been reworded is itself
+// reported, so a renamed sentence cannot silently stop being checked.
+const asNumber = (value) => Number(value);
+const fieldOf = (path) => path.split(".").reduce((acc, key) => (acc == null ? acc : acc[key]), record);
+
+const PROSE_CHECKS = [
+  // The limitations page, in the repository and in its site copy.
+  ...["docs/limitations.md", "site/src/content/docs/limitations.mdx"].flatMap((file) => [
+    {
+      file,
+      what: "the workspace totals",
+      re: /no survivors out of (\d+) mutants generated across the (\d+) workspace files/,
+      fields: ["generated", "scopeFiles"],
+    },
+    {
+      file,
+      what: "the caught/unviable split",
+      re: /\((\d+) caught, (\d+) unviable/,
+      fields: ["caught", "unviable"],
+    },
+    {
+      file,
+      what: "the surface totals",
+      re: /`benchmarks` \((\d+)\), `sdk\/wasm` \((\d+)\) and `fuzz` \((\d+)\)/,
+      fields: ["surfaces.benchmarks", "surfaces.sdk/wasm", "surfaces.fuzz"],
+    },
+  ]),
+  {
+    file: "docs/README.md",
+    what: "the mutation summary",
+    re: /\((\d+) mutants, (\d+) caught, (\d+) unviable, (\d+) surviving\)/,
+    fields: ["generated", "caught", "unviable", "missed"],
+  },
+];
+
+for (const entry of PROSE_CHECKS) {
+  const path = join(root, entry.file);
+  if (!existsSync(path)) {
+    failures.push(`${entry.file} is missing - the numbers it carries are no longer checked`);
+    continue;
+  }
+  const match = entry.re.exec(readFileSync(path, "utf8"));
+  if (!match) {
+    failures.push(
+      `${entry.file} no longer states ${entry.what} in the expected form - re-point this check ` +
+        "at the new wording rather than deleting it",
+    );
+    continue;
+  }
+  entry.fields.forEach((field, index) => {
+    const actual = asNumber(match[index + 1]);
+    const expected = fieldOf(field);
+    if (expected === undefined) {
+      failures.push(`${entry.file} states ${field}, which the record does not carry`);
+    } else if (actual !== expected) {
+      failures.push(`${entry.file} says ${entry.what} is ${actual}, the recorded run says ${expected}`);
+    }
+  });
+}
+
 if (failures.length > 0) {
   console.error("check-mutation-doc: FAIL - the document and the recorded run disagree:");
   for (const failure of failures) console.error(`  ${failure}`);
@@ -269,6 +347,7 @@ if (failures.length > 0) {
 console.log(
   `check-mutation-doc: PASS - docs/mutation-testing.md quotes the recorded run ` +
     `(${record.generated} generated, ${record.caught} caught, ${record.missed} missed, ` +
-    `${record.unviable} unviable, ${record.runtime}, ${record.measured}) over ${scope.length} files.`,
+    `${record.unviable} unviable, ${record.runtime}, ${record.measured}) over ${scope.length} files, ` +
+    `and the ${PROSE_CHECKS.length} prose statements of those totals agree with it.`,
 );
 process.exit(0);

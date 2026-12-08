@@ -8,5 +8,12 @@
   "missed": 0,
   "unviable": 71,
   "timeout": 0,
-  "scopeFiles": 14
+  "scopeFiles": 14,
+  "surfaces": {
+    "benchmarks": 82,
+    "sdk/wasm": 57,
+    "fuzz": 10
+  },
+  "surfacesCommand": "node scripts/check-mutants-surfaces.mjs",
+  "surfacesSource": "CI run 48088674843, job 'mutation testing, out-of-workspace surfaces (blocking)'"
 }

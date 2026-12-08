@@ -26,7 +26,7 @@ Start here, then follow the path that matches what you need.
 - `trust-model.md` — what each deployment profile assumes about its peers.
 - `invariants-status.md` — the honest status of every property.
 - `mutation-testing.md` — what happens when the code is deliberately broken: the measured kill rate
-  over the 14 workspace files (643 mutants, 573 caught, 70 unviable, 0 surviving) and the three
+  over the 14 workspace files (669 mutants, 598 caught, 71 unviable, 0 surviving) and the three
   out-of-workspace surfaces (`benchmarks`, `sdk/wasm`, `fuzz`, 0 surviving each), how the scope was
   widened crate by crate, the history of the 30 engine mutants that once survived and the test now
   pinning each, and the blocking CI gates, so the tests are not taken on trust.
