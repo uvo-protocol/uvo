@@ -30,8 +30,12 @@ fn stderr(output: &Output) -> String {
 }
 
 /// A scratch directory under `target/`, which the repository already ignores.
-fn scratch_dir() -> PathBuf {
-    let dir = repo_root().join("target/cli-tests");
+///
+/// Each test names its own subdirectory: these tests run in parallel, and several
+/// of them delete their scratch directory, so a single shared one lets one test
+/// remove another's files mid-run.
+fn scratch_dir(label: &str) -> PathBuf {
+    let dir = repo_root().join("target/cli-tests").join(label);
     std::fs::create_dir_all(&dir).expect("scratch dir");
     dir
 }
@@ -59,7 +63,7 @@ fn conformance_run_status_follows_the_verdict() {
     );
     assert!(stdout(&output).contains("\"passed\":true"), "{}", stdout(&output));
 
-    let scratch = scratch_dir();
+    let scratch = scratch_dir("run");
     let failing = scratch.join("failing.json");
     std::fs::write(
         &failing,
@@ -76,7 +80,7 @@ fn conformance_run_status_follows_the_verdict() {
 /// and a real directory of vectors verifies.
 #[test]
 fn conformance_refusals_exit_non_zero() {
-    let scratch = scratch_dir();
+    let scratch = scratch_dir("refusals");
 
     let unknown = scratch.join("unknown.json");
     std::fs::write(&unknown, r#"{"kind":"nope"}"#).expect("write");
@@ -138,7 +142,7 @@ fn conformance_run_defaults_to_the_frozen_corpus() {
 /// a file that is not one.
 #[test]
 fn state_commitment_prints_the_commitment_and_refuses_junk() {
-    let scratch = scratch_dir();
+    let scratch = scratch_dir("state");
 
     let state = uvo_state::State::new(uvo_types::DomainId::from_hash(uvo_crypto::sha256(
         b"UVO/cli-test/domain",
