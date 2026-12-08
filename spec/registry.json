@@ -1,119 +1,139 @@
 {
   "apiVersion": "uvo.spec/v1",
+  "note": "Two independent axes: `status` is document maturity (draft | specified | implemented); `build` is implementation state (implemented | partial | not built | n/a). See docs/decisions/0003-registry-status-axes.md. The Specification-Ready level (governance/LEVELS.md) requires every `status` to be at least `specified`; it is checked by node scripts/check-spec-status.mjs.",
   "specs": [
     {
       "id": "UVO-0000",
       "title": "Vision, scope, what UVO is and is not",
       "file": "foundations/00-vision.md",
-      "status": "draft"
+      "status": "specified",
+      "build": "n/a"
     },
     {
       "id": "UVO-0001",
       "title": "The value model `E = (e,v,r,a,t,p,c)` and the value object",
       "file": "foundations/01-value-model.md",
-      "status": "draft"
+      "status": "specified",
+      "build": "implemented"
     },
     {
       "id": "UVO-0001b",
       "title": "The state `S`, the transition `T`, `Valid(S,T)`, the 20 invariants",
       "file": "foundations/02-state-and-invariants.md",
-      "status": "draft"
+      "status": "specified",
+      "build": "implemented"
     },
     {
       "id": "UVO-0002",
       "title": "Canonical binary: deterministic CBOR profile, forbidden encodings, sizes",
       "file": "value/binary.md",
-      "status": "implemented"
+      "status": "implemented",
+      "build": "implemented"
     },
     {
       "id": "UVO-0006",
       "title": "Object identity, the owned-vs-shared decision, rights and encumbrance",
       "file": "value/objects.md",
-      "status": "implemented"
+      "status": "implemented",
+      "build": "implemented"
     },
     {
       "id": "UVO-0003",
       "title": "Identity and ownership: identity, not device, owns value",
       "file": "identity/identity-and-ownership.md",
-      "status": "implemented"
+      "status": "implemented",
+      "build": "implemented"
     },
     {
       "id": "UVO-0004",
       "title": "The HIDE integration profile: crate list, pin 0.10.0, the boundary",
       "file": "identity/hide-profile.md",
-      "status": "implemented"
+      "status": "implemented",
+      "build": "implemented"
     },
     {
       "id": "UVO-0009",
       "title": "AI mandates: fields, scoping, expiry, revocation, comparison to AP2/4337",
       "file": "identity/mandates.md",
-      "status": "implemented"
+      "status": "implemented",
+      "build": "implemented"
     },
     {
       "id": "UVO-0005",
       "title": "The economic instruction set (one registry)",
       "file": "execution/instructions.md",
-      "status": "implemented"
+      "status": "implemented",
+      "build": "partial"
     },
     {
       "id": "UVO-0005b",
       "title": "`F(S,T)=S'`, no float, no external reads, time as a field",
       "file": "execution/determinism.md",
-      "status": "implemented"
+      "status": "implemented",
+      "build": "implemented"
     },
     {
       "id": "UVO-0007",
       "title": "Finality and conflict resolution (not built in Genesis)",
       "file": "consensus/finality.md",
-      "status": "specified"
+      "status": "specified",
+      "build": "not built"
     },
     {
       "id": "UVO-0010",
       "title": "Economic domains and separation",
       "file": "consensus/domains.md",
-      "status": "implemented"
+      "status": "implemented",
+      "build": "implemented"
     },
     {
       "id": "UVO-0008",
       "title": "Network foundation (research note; not built)",
       "file": "consensus/network.md",
-      "status": "not built"
+      "status": "specified",
+      "build": "not built"
     },
     {
       "id": "UVO-0012",
       "title": "Atomic exchange, settlement, replay binding",
       "file": "interoperability/settlement.md",
-      "status": "partial"
+      "status": "specified",
+      "build": "partial"
     },
     {
       "id": "UVO-0015",
       "title": "Per-domain finality proofs, cross-domain duplication prevention",
       "file": "interoperability/cross-domain-finality.md",
-      "status": "not built"
+      "status": "specified",
+      "build": "not built"
     },
     {
       "id": "UVO-0011",
       "title": "Monetary models (no policy chosen)",
       "file": "economy/monetary-models.md",
-      "status": "draft"
+      "status": "specified",
+      "build": "not built"
     },
     {
       "id": "UVO-0018",
       "title": "Economic simulation",
       "file": "economy/simulation.md",
-      "status": "not built"
+      "status": "specified",
+      "build": "not built"
     },
     {
       "id": "UVO-0018b",
       "title": "Accounting profile `Assets = Liabilities + Equity`",
       "file": "economy/accounting.md",
-      "status": "draft"
+      "status": "specified",
+      "build": "not built"
     },
     {
       "id": "UVO-0019",
       "title": "The specification registry (id, title, status)",
       "file": "registry.json",
-      "status": "implemented"
+      "status": "implemented",
+      "build": "implemented"
     }
   ]
 }
