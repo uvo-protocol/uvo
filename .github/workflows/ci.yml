@@ -134,6 +134,47 @@ jobs:
         # leaves one alive fails CI. See docs/mutation-testing.md.
         run: node scripts/check-mutants.mjs
 
+  mutation-surfaces:
+    name: mutation testing, out-of-workspace surfaces (blocking)
+    runs-on: ubuntu-latest
+    # Three separate cargo workspaces (benchmarks, sdk/wasm, fuzz), each rebuilt
+    # once per mutant: measured at about 5 minutes with warm target directories.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust (MSRV 1.88.0)
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          rustup default 1.88.0
+          rustc --version
+
+      - name: Cache the cargo registry, git and target directories
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin
+            target
+            benchmarks/target
+            sdk/wasm/target
+            fuzz/target
+          key: ${{ runner.os }}-cargo-mutants-surfaces-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-mutants-surfaces-
+            ${{ runner.os }}-cargo-
+
+      - name: Install cargo-mutants
+        run: cargo install cargo-mutants --version 27.1.0 --locked
+
+      - name: Mutation gate over the out-of-workspace surfaces
+        # scripts/check-mutants-surfaces.mjs exits 1 on a survivor on any surface.
+        run: node scripts/check-mutants-surfaces.mjs
+
   codwen:
     name: ledger + Codwen checks (skipped when the CLI is absent)
     runs-on: ubuntu-latest
