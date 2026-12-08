@@ -1,0 +1,3 @@
+examine_globs = ["src/lib.rs"]
+output = "target"
+minimum_test_timeout = 60.0

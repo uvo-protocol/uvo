@@ -334,3 +334,397 @@ fn to_hex(bytes: &[u8]) -> String {
 fn js_error(context: &str, error: impl core::fmt::Display) -> JsValue {
     JsValue::from_str(&format!("{context}: {error}"))
 }
+
+#[cfg(test)]
+mod tests {
+    //! Mutation-coverage tests for `sdk/wasm` (crate `uvo-wasm`).
+    //!
+    //! # Why the tests are shaped this way
+    //!
+    //! `wasm-bindgen` compiles on a non-wasm host, and the *success* paths of
+    //! the exported functions work there (`canonical_encode` returns the exact
+    //! input bytes). But every **error** path builds a `JsValue` through
+    //! `JsValue::from_str`, which on a non-wasm host is an `extern "C"` stub
+    //! that panics — and a panic across `extern "C"` **aborts** the whole test
+    //! process (measured: `error: test failed … STATUS_STACK_BUFFER_OVERRUN`).
+    //!
+    //! So an error path cannot simply be called and asserted on. The tests
+    //! below therefore:
+    //!
+    //! * pin the success paths (the returned data), and
+    //! * reach the private helpers that do not touch `JsValue` directly, and
+    //! * pin the *existence* of the error path for `js_error` by running it in
+    //!   a child process and requiring that child to abort (a mutant that drops
+    //!   the `JsValue::from_str` call lets the child exit cleanly).
+
+    use super::*;
+    use uvo_transaction::Output;
+    use uvo_types::{
+        AssetClassId, ChainId, DeviceId, DomainId, EntityId, Hash32, LockId, ObjectId, Quantity,
+    };
+
+    fn domain() -> DomainId {
+        DomainId::from_bytes([9u8; 32])
+    }
+
+    fn entity(byte: u8) -> EntityId {
+        EntityId::from_bytes([byte; 32])
+    }
+
+    fn device(byte: u8) -> DeviceId {
+        DeviceId::from_bytes([byte; 32])
+    }
+
+    fn issue_body() -> TxBody {
+        TxBody::Issue {
+            asset: AssetClassId::from_bytes([2u8; 32]),
+            to: entity(3),
+            amount: Quantity::new(1000),
+        }
+    }
+
+    fn signed_issue() -> SignedTransaction {
+        SignedTransaction {
+            tx: Transaction {
+                domain: domain(),
+                chain: ChainId::from_bytes([1u8; 32]),
+                timestamp: 7,
+                nonce: 1,
+                body: issue_body(),
+                signers: vec![SignerRef {
+                    identity: entity(3),
+                    device: device(4),
+                }],
+            },
+            signatures: vec![],
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Public API — success paths
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn canonical_encode_returns_the_input_bytes_for_each_recognised_value() {
+        let signed = signed_issue();
+        let signed_bytes = to_canonical(&signed);
+        assert_eq!(canonical_encode(&signed_bytes).unwrap(), signed_bytes);
+
+        let tx_bytes = to_canonical(&signed.tx);
+        assert_eq!(canonical_encode(&tx_bytes).unwrap(), tx_bytes);
+
+        let body_bytes = to_canonical(&issue_body());
+        assert_eq!(canonical_encode(&body_bytes).unwrap(), body_bytes);
+
+        let state_bytes = State::new(domain()).to_bytes();
+        assert_eq!(canonical_encode(&state_bytes).unwrap(), state_bytes);
+    }
+
+    #[test]
+    fn decode_transaction_serialises_the_full_summary_of_an_issue() {
+        let signed = signed_issue();
+        let json = decode_transaction(&to_canonical(&signed)).expect("a canonical signed transaction");
+        let tx = &signed.tx;
+        let expected = format!(
+            "{{\"id\":\"{}\",\"domain\":\"{}\",\"chain\":\"{}\",\"timestamp\":{},\"nonce\":{},\
+             \"instruction\":\"issue\",\"body\":{{\"kind\":\"issue\",\"asset\":\"{}\",\"to\":\"{}\",\
+             \"amount\":\"{}\"}},\"signers\":[{{\"identity\":\"{}\",\"device\":\"{}\"}}],\
+             \"signatures\":0}}",
+            tx.id(),
+            tx.domain,
+            tx.chain,
+            tx.timestamp,
+            tx.nonce,
+            AssetClassId::from_bytes([2u8; 32]),
+            entity(3),
+            Quantity::new(1000),
+            entity(3),
+            device(4),
+        );
+        assert_eq!(json, expected);
+    }
+
+    #[test]
+    fn decode_transaction_serialises_a_transfer_body_with_a_memo() {
+        let signed = SignedTransaction {
+            tx: Transaction {
+                domain: domain(),
+                chain: ChainId::from_bytes([1u8; 32]),
+                timestamp: 3,
+                nonce: 2,
+                body: TxBody::Transfer {
+                    inputs: vec![ObjectId::from_bytes([5u8; 32])],
+                    outputs: vec![Output {
+                        to: entity(6),
+                        amount: Quantity::new(300),
+                    }],
+                    memo: Some("hi".to_owned()),
+                },
+                signers: vec![],
+            },
+            signatures: vec![],
+        };
+        let json = decode_transaction(&to_canonical(&signed)).unwrap();
+        assert!(json.contains("\"instruction\":\"transfer\""));
+        assert!(json.contains(&format!("\"inputs\":[\"{}\"]", ObjectId::from_bytes([5u8; 32]))));
+        assert!(json.contains(&format!(
+            "\"outputs\":[{{\"to\":\"{}\",\"amount\":\"300\"}}]",
+            entity(6)
+        )));
+        assert!(json.contains("\"memo\":\"hi\""));
+    }
+
+    #[test]
+    fn apply_transactions_on_an_empty_sequence_is_a_state_roundtrip() {
+        let state = State::new(domain());
+        let state_bytes = state.to_bytes();
+        let out = apply_transactions(&state_bytes, &[]).expect("an empty sequence applies nothing");
+        assert_eq!(out, state_bytes);
+    }
+
+    #[test]
+    fn apply_transactions_applies_a_framed_issue() {
+        // A founding `BindIdentity` succeeds against an empty state: no asset
+        // class, no prior identity, and it needs no cryptography (the binding
+        // marks its own signer verified).
+        let state = State::new(domain());
+        let bound = entity(8);
+        let tx = Transaction {
+            domain: domain(),
+            chain: ChainId::from_bytes([1u8; 32]),
+            timestamp: 5,
+            nonce: 1,
+            body: TxBody::BindIdentity {
+                identity: bound,
+                root: Hash32::from_bytes([7u8; 32]),
+                devices: vec![device(9)],
+                via_recovery: false,
+            },
+            signers: vec![SignerRef {
+                identity: bound,
+                device: device(9),
+            }],
+        };
+        let tx_bytes = to_canonical(&tx);
+        let mut framed = Vec::new();
+        framed.extend_from_slice(&(tx_bytes.len() as u32).to_be_bytes());
+        framed.extend_from_slice(&tx_bytes);
+
+        let state_bytes = state.to_bytes();
+        let out = apply_transactions(&state_bytes, &framed).expect("the founding bind applies");
+        let next = State::from_bytes(&out).unwrap();
+        assert_eq!(next.seq, 1);
+        assert_eq!(next.identities.len(), 1);
+        assert_ne!(out, state_bytes);
+    }
+
+    // ------------------------------------------------------------------
+    // Private helpers
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn prove_canonical_accepts_canonical_bytes_and_refuses_others() {
+        let bytes = to_canonical(&signed_issue().tx);
+        assert_eq!(prove_canonical::<Transaction>(&bytes), Some(bytes.clone()));
+        assert_eq!(prove_canonical::<Transaction>(b"definitely not canonical"), None);
+    }
+
+    #[test]
+    fn split_frames_reads_two_length_prefixed_items() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&2u32.to_be_bytes());
+        buf.extend_from_slice(&[0xaa, 0xbb]);
+        buf.extend_from_slice(&1u32.to_be_bytes());
+        buf.extend_from_slice(&[0xcc]);
+        let frames = split_frames(&buf).expect("well-formed sequence");
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0], &[0xaa, 0xbb]);
+        assert_eq!(frames[1], &[0xcc]);
+    }
+
+    #[test]
+    fn split_frames_of_an_empty_buffer_is_empty() {
+        let empty: [u8; 0] = [];
+        assert!(split_frames(&empty).unwrap().is_empty());
+    }
+
+    #[test]
+    fn split_frames_accepts_a_zero_length_item() {
+        let buf = 0u32.to_be_bytes();
+        let frames = split_frames(&buf).expect("a zero-length frame is valid");
+        assert_eq!(frames.len(), 1);
+        assert!(frames[0].is_empty());
+    }
+
+    #[test]
+    fn assume_signers_verified_marks_every_declared_signer() {
+        let signed = signed_issue();
+        let auth = assume_signers_verified(&signed.tx);
+        assert!(!signed.tx.signers.is_empty());
+        for signer in &signed.tx.signers {
+            assert!(auth.is_verified(signer.identity, signer.device));
+        }
+    }
+
+    #[test]
+    fn instruction_name_is_the_lowercase_instruction() {
+        assert_eq!(instruction_name(&issue_body()), "issue");
+        assert_eq!(
+            instruction_name(&TxBody::Transfer {
+                inputs: vec![],
+                outputs: vec![],
+                memo: None
+            }),
+            "transfer"
+        );
+        assert_eq!(
+            instruction_name(&TxBody::Unlock {
+                lock: LockId::from_bytes([0u8; 32])
+            }),
+            "unlock"
+        );
+    }
+
+    #[test]
+    fn body_json_serialises_the_variant_fields() {
+        assert_eq!(
+            body_json(&issue_body()),
+            format!(
+                "{{\"kind\":\"issue\",\"asset\":\"{}\",\"to\":\"{}\",\"amount\":\"1000\"}}",
+                AssetClassId::from_bytes([2u8; 32]),
+                entity(3),
+            )
+        );
+    }
+
+    #[test]
+    fn signers_json_serialises_the_signer_array() {
+        assert_eq!(
+            signers_json(&[SignerRef {
+                identity: entity(3),
+                device: device(4)
+            }]),
+            format!(
+                "[{{\"identity\":\"{}\",\"device\":\"{}\"}}]",
+                entity(3),
+                device(4)
+            )
+        );
+    }
+
+    #[test]
+    fn optional_text_is_a_quoted_string_or_null() {
+        assert_eq!(optional_text(None), "null");
+        assert_eq!(optional_text(Some("hi")), "\"hi\"");
+        assert_eq!(optional_text(Some("a\"b")), "\"a\\\"b\"");
+    }
+
+    #[test]
+    fn json_escape_escapes_specials_and_control_characters() {
+        assert_eq!(json_escape("plain"), "plain");
+        assert_eq!(json_escape("\""), "\\\"");
+        assert_eq!(json_escape("\\"), "\\\\");
+        assert_eq!(json_escape("\n"), "\\n");
+        assert_eq!(json_escape("\r"), "\\r");
+        assert_eq!(json_escape("\t"), "\\t");
+        assert_eq!(json_escape("\u{1}"), "\\u0001");
+        // A space (U+0020) is NOT a control character and must be kept raw.
+        assert_eq!(json_escape("Az \u{1}"), "Az \\u0001");
+    }
+
+    #[test]
+    fn to_hex_is_lowercase_without_a_library() {
+        assert_eq!(to_hex(&[0x00, 0x0f, 0xa0, 0xff]), "000fa0ff");
+        assert_eq!(to_hex(&[0xde, 0xad, 0xbe, 0xef]), "deadbeef");
+    }
+
+    // ------------------------------------------------------------------
+    // The error path: `js_error` builds a `JsValue` from a string.
+    // ------------------------------------------------------------------
+    //
+    // On a non-wasm host `JsValue::from_str` aborts the process, so the error
+    // path itself cannot be called in-process. `error_path_builds_a_string_value`
+    // instead spawns a child running `err_child_reaches_the_decode_error_path`
+    // with a sentinel env var, and requires that child to FAIL — which only
+    // happens while `js_error` still calls `JsValue::from_str`. The mutant
+    // `js_error -> Default::default()` skips that call and lets the child exit 0.
+
+    #[test]
+    fn err_child_reaches_the_decode_error_path() {
+        // Inert unless explicitly requested by the parent test below, so a plain
+        // `cargo test` run never aborts.
+        if std::env::var_os("UVO_WASM_ERRPATH_CHILD").is_none() {
+            return;
+        }
+        let _ = decode_transaction(b"not a canonical transaction");
+    }
+
+    #[test]
+    fn error_path_builds_a_string_value() {
+        let exe = std::env::current_exe().expect("path to the test binary");
+        let status = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "tests::err_child_reaches_the_decode_error_path",
+                "--nocapture",
+            ])
+            .env("UVO_WASM_ERRPATH_CHILD", "1")
+            .status()
+            .expect("spawn the child test process");
+        assert!(
+            !status.success(),
+            "js_error must construct its value with JsValue::from_str; on a non-wasm \
+             host that aborts the child process. A mutant that returns \
+             Default::default() instead would let the child exit cleanly.",
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // The framing guard `input.len() - cursor < 4`.
+    // ------------------------------------------------------------------
+    //
+    // This guard is only ever *exercised* by a sequence that ends in a partial
+    // length prefix, and the function then returns the structured `JsValue`
+    // error — which on a non-wasm host aborts the process. The mutant
+    // `len - cursor -> len + cursor` skips that guard on exactly those inputs,
+    // indexes four bytes past the buffer, and dies as an ordinary Rust panic.
+    // Both branches fail a test, so the two are told apart by *how* the child
+    // fails: the original reaches the `JsValue::from_str` stub (stderr names the
+    // non-wasm host), the mutant never does.
+
+    #[test]
+    fn trunc_child_frames_a_truncated_sequence() {
+        if std::env::var_os("UVO_WASM_TRUNC_CHILD").is_none() {
+            return;
+        }
+        // One valid frame whose body is *non-empty* (a zero-length body would let
+        // the `cursor += 4 -> cursor *= 4` mutant spin without advancing cursor),
+        // then two stray bytes with no prefix.
+        let buf = [0u8, 0, 0, 2, 0xaa, 0xbb, 0xff, 0xff];
+        let _ = split_frames(&buf);
+    }
+
+    #[test]
+    fn truncated_sequence_reaches_the_structured_error() {
+        let exe = std::env::current_exe().expect("path to the test binary");
+        let output = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "tests::trunc_child_frames_a_truncated_sequence",
+                "--nocapture",
+            ])
+            .env("UVO_WASM_TRUNC_CHILD", "1")
+            .output()
+            .expect("spawn the child test process");
+        assert!(!output.status.success(), "the child must not pass");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("non-wasm32"),
+            "a truncated sequence must be rejected by the guard \
+             `input.len() - cursor < 4`, returning the structured error via \
+             JsValue::from_str (which aborts through the wasm-bindgen stub on a \
+             non-wasm host). The mutant `len - cursor -> len + cursor` skips the \
+             guard and panics on an out-of-bounds slice instead; child stderr was:\n{stderr}",
+        );
+    }
+}
