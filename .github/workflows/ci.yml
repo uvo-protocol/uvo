@@ -126,8 +126,16 @@ jobs:
 
       - name: Install cargo-mutants
         # Pinned: a new major version may add mutants, and the gate must fail on
-        # a REAL survivor, not on a change of tool behaviour.
-        run: cargo install cargo-mutants --version 27.1.0 --locked
+        # a REAL survivor, not on a change of tool behaviour. The cache above also
+        # restores ~/.cargo/bin, so when it already carries the pinned version the
+        # install is skipped: a plain `cargo install` refuses to overwrite an
+        # existing binary and would fail the job.
+        run: |
+          if cargo mutants --version 2>/dev/null | grep -q '27\.1\.0'; then
+            echo "cargo-mutants 27.1.0 already installed (restored from the cache)"
+          else
+            cargo install cargo-mutants --version 27.1.0 --locked --force
+          fi
 
       - name: Mutation gate (fails if any mutant survives)
         # scripts/check-mutants.mjs exits 1 on a survivor, so a pull request that
@@ -169,7 +177,15 @@ jobs:
             ${{ runner.os }}-cargo-
 
       - name: Install cargo-mutants
-        run: cargo install cargo-mutants --version 27.1.0 --locked
+        # See the `mutation` job: reuse the cached binary when it is the pinned
+        # version, otherwise install it (with --force, so a cached copy of a
+        # different version is overwritten instead of failing the step).
+        run: |
+          if cargo mutants --version 2>/dev/null | grep -q '27\.1\.0'; then
+            echo "cargo-mutants 27.1.0 already installed (restored from the cache)"
+          else
+            cargo install cargo-mutants --version 27.1.0 --locked --force
+          fi
 
       - name: Mutation gate over the out-of-workspace surfaces
         # scripts/check-mutants-surfaces.mjs exits 1 on a survivor on any surface.
