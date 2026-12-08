@@ -43,7 +43,8 @@ uvo/
 ├── spec/                              ← the normative specification, indexed by spec/registry.json
 ├── conformance/                       ← frozen vectors + the differential harness
 │   ├── harness/run.mjs                ← runs every implementation against every vector
-│   └── implementations/independent-js ← a second implementation; imports no uvo-* crate
+│   ├── implementations/independent-js ← an independent implementation; imports no uvo-* crate
+│   └── implementations/independent-go ← an independent implementation; imports no uvo-* crate
 ├── sdk/                               ← node, python, go, wasm
 ├── formal/tla                         ← the TLA+ transition model (+ its TLC config)
 ├── fuzz/                              ← cargo-fuzz targets and a seeded corpus
@@ -81,7 +82,7 @@ uvo/
 ```sh
 cargo test --workspace                                     # units + INV-01..INV-20 + property tests
 cargo run -p uvo-cli -- genesis                            # the Genesis scenario; prints the conservation proof
-node conformance/harness/run.mjs --require-complete         # both implementations, every frozen vector
+node conformance/harness/run.mjs --require-complete         # every implementation, every frozen vector
 cargo +nightly fuzz run canonical_decode -- -runs=100000    # the fuzz targets
 ```
 

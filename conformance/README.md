@@ -1,7 +1,7 @@
 # Conformance
 
 The frozen vectors, the differential harness, and the independent
-implementation. This directory is what makes UVO a *standard* rather than one
+implementations. This directory is what makes UVO a *standard* rather than one
 program: every implementation listed in
 `harness/implementations.json` must pass every vector, and the launch gate is
 that at least **two independent** implementations agree.
@@ -20,11 +20,13 @@ a vector kind is missing. Set `UVO_CLI_BIN` to a prebuilt `uvo` binary to skip
 
 ```
 vectors/encoding.json        acceptance: a typed value -> its canonical bytes
+vectors/encoding-bodies.json acceptance: the BURN/CONSUME TxBody maps (UVO-0005)
 vectors/rejections.json      rejection: bytes a canonical decoder MUST refuse
 scenarios/*.json             declarative economic runs with expected outcomes
 harness/run.mjs              the differential harness
 harness/implementations.json the implementations it drives
-implementations/independent-js/  a second implementation (no uvo-* crate)
+implementations/independent-js/  an independent implementation (no uvo-* crate)
+implementations/independent-go/  an independent implementation (no uvo-* crate)
 ```
 
 ## Vector kinds

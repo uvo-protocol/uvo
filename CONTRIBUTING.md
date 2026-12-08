@@ -24,9 +24,10 @@ node conformance/harness/run.mjs --require-complete
 If you change an encoding, an id derivation or an engine rule, you **must**:
 
 1. regenerate or extend the frozen vectors under `conformance/`,
-2. make the independent implementation (`conformance/implementations/independent-js`)
-   pass them too — a change that only one implementation follows is not a change
-   to a standard,
+2. make the independent implementations
+   (`conformance/implementations/independent-js`,
+   `conformance/implementations/independent-go`) pass them too — a change that
+   only one implementation follows is not a change to a standard,
 3. update `docs/invariants-status.md` if an invariant's status moved.
 
 ## What a pull request must contain

@@ -89,8 +89,8 @@ below is a "TODO" — these are facts about the current state.
   unnoticed, not that the code has no bugs. Every `tests/` file sits outside the
   scope by design: those are the oracles, and mutating them would prove nothing
   about the code they check.
-- **The independent implementation covers the deterministic core and the codec**,
-  not cryptography. It reproduces every economic and encoding vector; signature
+- **The independent implementations cover the deterministic core and the codec**,
+  not cryptography. They reproduce every economic and encoding vector; signature
   validity is modelled (a signer is "verified" unless marked otherwise), because
   re-implementing ML-DSA-65 is out of scope for a conformance reference.
 

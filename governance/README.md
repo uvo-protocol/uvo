@@ -56,7 +56,7 @@ or an artefact that shows it passed.
    `--require-complete` additionally fails unless at least two implementations
    are registered and at least one vector of each kind (`encoding`, `rejections`,
    `scenario`) exists. The harness exits `0` and prints `CONFORMANCE OK` only when
-   both implementations pass every vector. A new vector is a file under
+   every registered implementation passes every vector. A new vector is a file under
    `conformance/` carrying a `kind` field; the implementations the harness runs
    are listed in `conformance/harness/implementations.json`.
 

@@ -205,7 +205,7 @@ node conformance/harness/run.mjs --require-complete
 
 **Why partial.** The two implementations agree on the **frozen vector set** (the
 deterministic core and the canonical codec), so the gate holds for that set.
-`docs/limitations.md` records that "the independent implementation covers the
+`docs/limitations.md` records that "the independent implementations cover the
 deterministic core and the codec, not cryptography", and that most of the surface
 is unimplemented. So the gate holds per covered profile and not for the whole
 surface — the same distinction `../GOVERNANCE.md` draws when it says the gate "is
