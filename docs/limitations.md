@@ -73,24 +73,22 @@ below is a "TODO" — these are facts about the current state.
   property suite covers the codec (round-trip, single-byte mutation, agreement of
   the two decoders); the fuzz targets cover the parser and the scenario engine at
   a bounded run count. Neither replaces an audit.
-- **Mutation testing covers the library crates and the CLI, at 100 %.** A
-  `cargo mutants` run over `.cargo/mutants.toml` reports **no survivors out of
-  643 mutants generated across 14 files** (573 caught, 70 unviable -- the tool's
-  "replace the body with `Default`" mutator applied where the return type has no
-  `Default`), and the gate is blocking in CI (`docs/mutation-testing.md`). Three
-  mutants are excluded as *provably equivalent* (OR vs XOR over disjoint bit
-  fields, and a function that returns the constant `1`), each with its proof
-  recorded in the config. This is a statement about the **tests**, not about
-  correctness: it says no simple edit of this code goes unnoticed, not that the
-  code has no bugs. Four surfaces sit outside the gate, all outside the cargo
-  workspace by design, and each is **measured** rather than assumed:
-  `benchmarks/src/main.rs` (**77** mutants; a standalone measurement harness whose
-  own header says it is not a protocol guarantee), `sdk/wasm/src/lib.rs`
-  (**57** mutants; the wasm32 target, excluded in the root `Cargo.toml`), and
-  `fuzz/fuzz_targets/*.rs` (**19** mutants; its own nightly workspace) -- plus
-  every `tests/` file, which are the oracles and must not be mutated for the
-  score to mean anything. Gating the first three needs a per-crate config and a
-  separate run each; that is a further programme, not a config edit.
+- **Mutation testing covers the workspace and the three out-of-workspace
+  surfaces, at 100 %.** A `cargo mutants` run over `.cargo/mutants.toml` reports
+  **no survivors out of 643 mutants generated across the 14 workspace files**
+  (573 caught, 70 unviable -- the tool's "replace the body with `Default`"
+  mutator applied where the return type has no `Default`), and the three surfaces
+  that are their own cargo workspaces likewise report none:
+  `benchmarks` (82), `sdk/wasm` (57) and `fuzz` (10)
+  (`node scripts/check-mutants-surfaces.mjs`). The gates are blocking in CI
+  (`docs/mutation-testing.md`). Every excluded mutant is *provably equivalent* --
+  OR/XOR over disjoint bit fields, a function returning the constant `1`, and one
+  guard comparison whose only possible difference is a provably unreachable panic
+  -- and each carries its proof in the owning config. This is a statement about
+  the **tests**, not about correctness: it says no simple edit of this code goes
+  unnoticed, not that the code has no bugs. Every `tests/` file sits outside the
+  scope by design: those are the oracles, and mutating them would prove nothing
+  about the code they check.
 - **The independent implementation covers the deterministic core and the codec**,
   not cryptography. It reproduces every economic and encoding vector; signature
   validity is modelled (a signer is "verified" unless marked otherwise), because

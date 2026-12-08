@@ -214,26 +214,63 @@ authority it should refuse), and `apply_revoke_mandate -> Ok(())` would have lef
 the `revoked_mandates` set empty, so a revoked mandate kept working. The suite
 was green through all of it.
 
+## The out-of-workspace surfaces (gated separately)
+
+Three surfaces are their own cargo workspaces, so they can never ride in the
+`--workspace` run: `benchmarks` (a standalone measurement harness), `sdk/wasm`
+(the wasm32 target, excluded in the root `Cargo.toml`) and `fuzz` (its own
+workspace). Each carries its own `.cargo/mutants.toml`, and one wrapper runs all
+three and fails on any survivor:
+
+    node scripts/check-mutants-surfaces.mjs
+
+or one surface at a time, from its own directory:
+
+    cd benchmarks      && cargo mutants --timeout 120
+    cd sdk/wasm        && cargo mutants --timeout 120
+    cd fuzz            && cargo mutants --timeout 120
+
+Measured result (2026-12-08, the wrapper):
+
+| Surface      | Generated | Caught | Unviable | Missed | Excluded (equivalent)                    |
+| ------------ | --------- | ------ | -------- | ------ | ---------------------------------------- |
+| `benchmarks` | 82        | 64     | 18       | 0      | 1 -- `< -> <=` in `run_state_growth`     |
+| `sdk/wasm`   | 57        | 56     | 1        | 0      | 0                                        |
+| `fuzz`       | 10        | 10     | 0        | 0      | 1 -- `\| -> ^` in `amount_from`          |
+
+Each surface needed something beyond a config:
+
+- **`benchmarks`** is a binary crate with no tests, so its oracle is an in-file
+  `#[cfg(test)] mod tests` (cargo-mutants never mutates test code) plus a
+  `tests/cli.rs` that spawns the built binary for the `fn main` mutant. The timing
+  functions are pinned only for their *shape* -- throughput `> 1.0`, latency
+  `> 0`, the `u128::MAX` encoding `== 18` bytes -- because a timing sample has no
+  exact value. The nonce policy (`1_000_000 + i`, ...) was **extracted** into
+  named `issue_nonce` / `transfer_nonce` / `growth_nonce` functions (behaviour
+  unchanged) so the offset arithmetic is pinned by a test instead of being buried
+  in a timing loop no assertion could reach. The one excluded mutant is a guard
+  comparison whose only possible difference is a panic that provably cannot occur
+  (proof in `benchmarks/.cargo/mutants.toml`).
+- **`sdk/wasm`** compiles on the host -- wasm-bindgen 0.2's `JsValue` is a stub
+  off wasm -- so its 57 mutants are pinned by in-file unit tests over the
+  bindings' real logic (20 tests), with no exclusion.
+- **`fuzz`** cannot be reached by `cargo test` at all: every `[[bin]]` is
+  `test = false` and its code sits behind a `#![no_main]` `fuzz_target!` macro, so
+  before the crate had a library its `cargo test` ran zero tests. The three shared
+  helpers now live in a `src/lib.rs` that the two targets needing them import and
+  test. The target *bodies* stay inline on purpose: as a plain `fn ...()`
+  returning `()`, a body is a "replace with `()`" mutation target -- a no-op no
+  test can distinguish -- so moving one would add an unkillable mutant rather than
+  cover anything.
+
 ## Honesty notes
 
-- The gate covers the **14 files listed in `.cargo/mutants.toml`** -- the eleven
-  library crates and the CLI, i.e. all of the workspace's library and binary
-  source -- and reports `missed 0` over every one of them. What remains outside
-  is **measured, not unknown**: on the final tree the wide scope carries **650
-  mutants**, of which 7 are the excluded equivalents and 643 are generated, and
-  three surfaces sit outside the cargo workspace entirely --
-  `benchmarks/src/main.rs` (**77** mutants; a standalone measurement harness whose
-  own header states it is not a protocol guarantee), `sdk/wasm/src/lib.rs`
-  (**57** mutants; the wasm32 target, excluded in the root `Cargo.toml`), and
-  `fuzz/fuzz_targets/*.rs` (**19** mutants; its own nightly workspace). Every
-  `tests/` file is outside **by design**: those are the oracles, and mutating them
-  would prove nothing about the code. Gating the three out-of-workspace surfaces
-  is a further programme, not a config edit -- it needs a per-crate config and a
-  separate run each, and the gate must not be left red in the meantime.
-  where a mutant survives it exits `1` and fails the build -- that is its
-  purpose, not an accident.
-  tool's "replace body with `Default`" mutator applied to functions whose return
-  type has no `Default`.
+- The gate covers **every library and binary source of the cargo workspace** --
+  the 14 files listed in `.cargo/mutants.toml` -- and reports `missed 0` over all
+  of them. Three further surfaces are their own cargo workspaces and are gated
+  separately (see the section above). Every `tests/` file is outside the scope
+  **by design**: those are the oracles, and mutating them would prove nothing
+  about the code they check.
 - (`--workspace` alone does NOT widen the run: the `examine_globs` in
   `.cargo/mutants.toml` decides the file set. The wrapper still passes it because
   a single `-p` would mutate one package while the gate reported success.)
