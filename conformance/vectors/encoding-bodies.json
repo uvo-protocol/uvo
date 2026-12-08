@@ -1,0 +1,46 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "encoding",
+  "note": "The canonical bytes of the BURN (kind 7) and CONSUME (kind 8) TxBody maps, frozen so every implementation derives the same transaction id for the two instructions added to UVO-0005. A body is a canonical CBOR map whose key 1 is the instruction kind and whose key 2 is the covered object vector (an array of 32-byte ObjectIds).",
+  "cases": [
+    {
+      "id": "txbody-burn-one-object",
+      "value": {
+        "t": "map",
+        "v": [
+          [{ "t": "uint", "v": 1 }, { "t": "uint", "v": 7 }],
+          [
+            { "t": "uint", "v": 2 },
+            {
+              "t": "array",
+              "v": [
+                { "t": "bytes", "v": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20" }
+              ]
+            }
+          ]
+        ]
+      },
+      "canonical_hex": "a20107028158200102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+    },
+    {
+      "id": "txbody-consume-two-objects",
+      "value": {
+        "t": "map",
+        "v": [
+          [{ "t": "uint", "v": 1 }, { "t": "uint", "v": 8 }],
+          [
+            { "t": "uint", "v": 2 },
+            {
+              "t": "array",
+              "v": [
+                { "t": "bytes", "v": "1111111111111111111111111111111111111111111111111111111111111111" },
+                { "t": "bytes", "v": "2222222222222222222222222222222222222222222222222222222222222222" }
+              ]
+            }
+          ]
+        ]
+      },
+      "canonical_hex": "a2010802825820111111111111111111111111111111111111111111111111111111111111111158202222222222222222222222222222222222222222222222222222222222222222"
+    }
+  ]
+}

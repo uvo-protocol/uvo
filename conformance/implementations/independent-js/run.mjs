@@ -307,7 +307,7 @@ function decodeValueInner(d) {
 // Transaction encoding (must byte-match the Rust reference: the id depends on it)
 // --------------------------------------------------------------------------
 
-const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6 };
+const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8 };
 
 function encRecipient(e, r) {
   if (r.kind === 'any') {
@@ -440,6 +440,15 @@ function encTxBody(e, body) {
       e.uint(KIND.Unlock);
       e.uint(2);
       e.bytesOf(body.lock);
+      break;
+    case 'Burn':
+    case 'Consume':
+      e.map(2);
+      e.uint(1);
+      e.uint(body.kind === 'Burn' ? KIND.Burn : KIND.Consume);
+      e.uint(2);
+      e.array(body.objects.length);
+      for (const id of body.objects) e.bytesOf(id);
       break;
     default:
       throw new Error(`unknown body kind ${body.kind}`);
@@ -574,7 +583,7 @@ function apply(state, tx, auth) {
     }
   }
   const next = state.clone();
-  const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock };
+  const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock, Burn: burn, Consume: consume };
   handlers[tx.body.kind](state, next, tx, tx.body);
   next.applied.add(id);
   return next;
@@ -726,6 +735,57 @@ function unlock(state, next, tx, body) {
   for (const id of l.objects) {
     const object = next.objects.get(id);
     if (object && object.lock === body.lock) object.lock = null;
+  }
+}
+
+// BURN and CONSUME destroy value. BURN is the issuer's supply act (the mirror
+// of ISSUE); CONSUME is the owner's act, exercising the consume right over the
+// object. Both mark the covered objects spent, so totalSupply falls.
+function resolveDestroyable(state, tx, objects) {
+  if (objects.length === 0) reject('ObjectNotFound', 'no objects');
+  const resolved = [];
+  for (const id of objects) {
+    const object = state.objects.get(id);
+    if (!object) reject('ObjectNotFound', `object ${id} missing`);
+    if (object.state !== 0) reject('DoubleSpend', `object ${id} already spent`);
+    if (object.lock !== null) {
+      const l = state.locks.get(object.lock);
+      const active = !l || l.expiresAt === null || tx.timestamp < l.expiresAt;
+      if (active) reject('ObjectLocked', `object ${id} locked`);
+    }
+    resolved.push(object);
+  }
+  return resolved;
+}
+
+function burn(state, next, tx, body) {
+  const resolved = resolveDestroyable(state, tx, body.objects);
+  let asset = null;
+  for (const object of resolved) {
+    if (asset === null) asset = object.asset;
+    else if (asset !== object.asset) reject('AssetClassMismatch', 'a burn may only cover one asset class');
+  }
+  const cls = state.assets.get(asset);
+  if (!cls) reject('UnknownAsset', `asset ${asset} unknown`);
+  if (cls.issuer === null) reject('UnauthorizedBurn', 'asset has no issuer');
+  if (!identityAuthorised(state, cls.issuer, tx.signers)) reject('UnauthorizedBurn', 'not the issuer');
+  for (const id of body.objects) {
+    const object = next.objects.get(id);
+    if (object) object.state = 1;
+  }
+}
+
+function consume(state, next, tx, body) {
+  const resolved = resolveDestroyable(state, tx, body.objects);
+  let owner = null;
+  for (const object of resolved) {
+    if (owner === null) owner = object.owner;
+    else if (owner !== object.owner) reject('NoAuthority', 'a consume may only cover one owner');
+  }
+  if (!identityAuthorised(state, owner, tx.signers)) reject('NoAuthority', 'only the owner may consume');
+  for (const id of body.objects) {
+    const object = next.objects.get(id);
+    if (object) object.state = 1;
   }
 }
 
@@ -918,6 +978,13 @@ function runScenario(root) {
           return objectId(r.asset, amount, to, r.txId, ref.index);
         });
         body = { kind: 'Lock', objects, reason: op.reason ?? 'lock', expiresAt: null };
+      } else if (op.op === 'burn' || op.op === 'consume') {
+        const objects = (op.objects ?? []).map((ref) => {
+          const r = refs.get(ref.op);
+          const [amount, to] = r.outs[ref.index];
+          return objectId(r.asset, amount, to, r.txId, ref.index);
+        });
+        body = { kind: op.op === 'burn' ? 'Burn' : 'Consume', objects };
       } else {
         throw new Error(`unknown op ${op.op}`);
       }

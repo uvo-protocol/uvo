@@ -621,6 +621,33 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                     expires_at: None,
                 }
             }
+            "burn" | "consume" => {
+                let mut objects = Vec::new();
+                for reference in op.get("objects").and_then(Value::as_array).cloned().unwrap_or_default() {
+                    let from = reference.get("op").and_then(Value::as_str).unwrap_or("");
+                    let index = reference.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    match refs.get(from) {
+                        Some((ref_asset, outs, tx_id)) => match outs.get(index) {
+                            Some((amount, to)) => {
+                                objects.push(derive_object_id(*ref_asset, *amount, *to, *tx_id, index as u32));
+                            }
+                            None => {
+                                fail(&mut results, &mut all_ok, &op_id, format!("no output {index} on op {from}"));
+                                continue;
+                            }
+                        },
+                        None => {
+                            fail(&mut results, &mut all_ok, &op_id, format!("unknown op reference {from}"));
+                            continue;
+                        }
+                    }
+                }
+                if kind == "burn" {
+                    TxBody::Burn { objects }
+                } else {
+                    TxBody::Consume { objects }
+                }
+            }
             other => {
                 fail(
                     &mut results,
@@ -768,16 +795,18 @@ mod tests {
         serde_json::from_str(&report).expect("report is JSON")
     }
 
-    /// The four frozen vector files each pass, report their own kind, and every
+    /// The six frozen vector files each pass, report their own kind, and every
     /// case inside them is ok.
     #[test]
     fn every_frozen_vector_passes() {
         let root = repo_root();
         for (rel, kind) in [
             ("conformance/vectors/encoding.json", "encoding"),
+            ("conformance/vectors/encoding-bodies.json", "encoding"),
             ("conformance/vectors/rejections.json", "rejections"),
             ("conformance/scenarios/genesis.json", "scenario"),
             ("conformance/scenarios/invariants.json", "scenario"),
+            ("conformance/scenarios/burn-consume.json", "scenario"),
         ] {
             let verdict = verdict_of(&root.join(rel));
             assert_eq!(verdict["kind"].as_str(), Some(kind), "{rel}: kind");
@@ -796,7 +825,7 @@ mod tests {
     #[test]
     fn verify_dir_walks_a_tree() {
         let root = repo_root();
-        for (rel, count) in [("conformance/vectors", 2usize), ("conformance/scenarios", 2)] {
+        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 3)] {
             let report =
                 verify_dir(&root.join(rel).to_string_lossy()).expect("verify_dir succeeds");
             let verdict: Value = serde_json::from_str(&report).expect("report is JSON");

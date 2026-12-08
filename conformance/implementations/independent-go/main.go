@@ -549,6 +549,8 @@ const (
 	kindBindIdentity  = 4
 	kindLock          = 5
 	kindUnlock        = 6
+	kindBurn          = 7
+	kindConsume       = 8
 )
 
 type recipient struct {
@@ -786,6 +788,24 @@ func encTxBody(e *encoder, b *txBody) {
 		e.uint(kindUnlock)
 		e.uint(2)
 		e.bytesOf(hx(b.lock))
+	case "Burn":
+		e.mp(2)
+		e.uint(1)
+		e.uint(kindBurn)
+		e.uint(2)
+		e.arr(len(b.objects))
+		for _, o := range b.objects {
+			e.bytesOf(hx(o))
+		}
+	case "Consume":
+		e.mp(2)
+		e.uint(1)
+		e.uint(kindConsume)
+		e.uint(2)
+		e.arr(len(b.objects))
+		for _, o := range b.objects {
+			e.bytesOf(hx(o))
+		}
 	}
 }
 
@@ -1069,6 +1089,10 @@ func apply(s *state, t *tx, auth map[string]bool) (*state, error) {
 		err = doLock(s, n, t, t.body)
 	case "Unlock":
 		err = unlock(s, n, t, t.body)
+	case "Burn":
+		err = burn(s, n, t, t.body)
+	case "Consume":
+		err = consume(s, n, t, t.body)
 	default:
 		err = fmt.Errorf("unknown body kind %q", t.body.kind)
 	}
@@ -1347,6 +1371,94 @@ func unlock(st *state, next *state, t *tx, body *txBody) error {
 	for _, id := range l.objects {
 		if o, ok := next.objects[id]; ok && o.lock != nil && *o.lock == body.lock {
 			o.lock = nil
+		}
+	}
+	return nil
+}
+
+// resolveDestroyable validates the objects a burn or consume covers: each must
+// exist, be unspent, and carry no active lock (a dangling lock is fail-closed).
+func resolveDestroyable(st *state, t *tx, objects []string) ([]*object, error) {
+	if len(objects) == 0 {
+		return nil, rej("ObjectNotFound", "no objects")
+	}
+	resolved := make([]*object, 0, len(objects))
+	for _, id := range objects {
+		obj, ok := st.objects[id]
+		if !ok {
+			return nil, rej("ObjectNotFound", "object "+id+" missing")
+		}
+		if obj.state != 0 {
+			return nil, rej("DoubleSpend", "object "+id+" already spent")
+		}
+		if obj.lock != nil {
+			l, ok := st.locks[*obj.lock]
+			active := !ok || l.expiresAt == nil || t.timestamp < *l.expiresAt
+			if active {
+				return nil, rej("ObjectLocked", "object "+id+" locked")
+			}
+		}
+		resolved = append(resolved, obj)
+	}
+	return resolved, nil
+}
+
+// burn destroys objects of one asset class; only that class's issuer may.
+func burn(st *state, next *state, t *tx, body *txBody) error {
+	resolved, err := resolveDestroyable(st, t, body.objects)
+	if err != nil {
+		return err
+	}
+	asset := ""
+	haveAsset := false
+	for _, obj := range resolved {
+		if !haveAsset {
+			asset = obj.asset
+			haveAsset = true
+		} else if asset != obj.asset {
+			return rej("AssetClassMismatch", "a burn may only cover one asset class")
+		}
+	}
+	cls, ok := st.assets[asset]
+	if !ok {
+		return rej("UnknownAsset", "asset "+asset+" unknown")
+	}
+	if cls.issuer == nil {
+		return rej("UnauthorizedBurn", "asset has no issuer")
+	}
+	if !identityAuthorised(st, *cls.issuer, t.signers) {
+		return rej("UnauthorizedBurn", "not the issuer")
+	}
+	for _, id := range body.objects {
+		if o, ok := next.objects[id]; ok {
+			o.state = 1
+		}
+	}
+	return nil
+}
+
+// consume extinguishes objects owned by one identity; only that owner may.
+func consume(st *state, next *state, t *tx, body *txBody) error {
+	resolved, err := resolveDestroyable(st, t, body.objects)
+	if err != nil {
+		return err
+	}
+	owner := ""
+	haveOwner := false
+	for _, obj := range resolved {
+		if !haveOwner {
+			owner = obj.owner
+			haveOwner = true
+		} else if owner != obj.owner {
+			return rej("NoAuthority", "a consume may only cover one owner")
+		}
+	}
+	if !identityAuthorised(st, owner, t.signers) {
+		return rej("NoAuthority", "only the owner may consume")
+	}
+	for _, id := range body.objects {
+		if o, ok := next.objects[id]; ok {
+			o.state = 1
 		}
 	}
 	return nil
@@ -1732,6 +1844,21 @@ func runScenario(raw []byte) *outcome {
 					reason = "lock"
 				}
 				body = &txBody{kind: "Lock", objects: objects, lockReason: reason, lockExpires: nil}
+			case "burn", "consume":
+				objects := make([]string, 0, len(op.Objects))
+				for _, ref := range op.Objects {
+					r, ok := refs[ref.Op]
+					if !ok {
+						return fmt.Errorf("unknown op ref %s", ref.Op)
+					}
+					ro := r.outs[ref.Index]
+					objects = append(objects, objectID(r.asset, ro.amount, ro.to, r.txID, uint64(ref.Index)))
+				}
+				kind := "Burn"
+				if op.Op == "consume" {
+					kind = "Consume"
+				}
+				body = &txBody{kind: kind, objects: objects}
 			default:
 				return fmt.Errorf("unknown op %s", op.Op)
 			}

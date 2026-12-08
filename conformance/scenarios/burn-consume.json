@@ -1,0 +1,33 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "scenario",
+  "id": "burn-consume",
+  "note": "BURN (issuer-authorised supply destruction) and CONSUME (owner-authorised extinction) exercised across every acceptance and refusal: the issuer fires a burn, a non-issuer may not; the owner consumes, a non-owner may not; a burn mixes no classes, covers no empty set, and refuses a spent or a locked object. Supply falls by exactly the destroyed amount (INV-01: Q_out = Q_in + I - B).",
+  "assets": [
+    { "name": "test", "symbol": "TEST", "decimals": 0, "issuer": "emitter" },
+    { "name": "other", "symbol": "OTHER", "decimals": 0, "issuer": "emitter" }
+  ],
+  "ops": [
+    { "id": "bind_emitter", "op": "identity", "name": "emitter", "devices": ["emitter_p"], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "bind_alice", "op": "identity", "name": "alice", "devices": ["alice_p"], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "bind_bob", "op": "identity", "name": "bob", "devices": ["bob_p"], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "issue_t1", "op": "issue", "asset": "test", "to": "alice", "amount": "1000", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_o1", "op": "issue", "asset": "other", "to": "alice", "amount": "500", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t2", "op": "issue", "asset": "test", "to": "alice", "amount": "700", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "burn_ok", "op": "burn", "objects": [{ "op": "issue_t1", "index": 0 }], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "burn_nonissuer", "op": "burn", "objects": [{ "op": "issue_o1", "index": 0 }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "UnauthorizedBurn" } },
+    { "id": "burn_spent", "op": "burn", "objects": [{ "op": "issue_t1", "index": 0 }], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": false, "code": "DoubleSpend" } },
+    { "id": "consume_ok", "op": "consume", "objects": [{ "op": "issue_o1", "index": 0 }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "consume_nonowner", "op": "consume", "objects": [{ "op": "issue_t2", "index": 0 }], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "NoAuthority" } },
+    { "id": "lock_t2", "op": "lock", "objects": [{ "op": "issue_t2", "index": 0 }], "reason": "escrow", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "burn_locked", "op": "burn", "objects": [{ "op": "issue_t2", "index": 0 }], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": false, "code": "ObjectLocked" } },
+    { "id": "issue_o2", "op": "issue", "asset": "other", "to": "alice", "amount": "300", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t3", "op": "issue", "asset": "test", "to": "alice", "amount": "200", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "burn_mixed", "op": "burn", "objects": [{ "op": "issue_t3", "index": 0 }, { "op": "issue_o2", "index": 0 }], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": false, "code": "AssetClassMismatch" } },
+    { "id": "burn_empty", "op": "burn", "objects": [], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": false, "code": "ObjectNotFound" } }
+  ],
+  "expect": {
+    "final": { "alice": "1200", "bob": "0" },
+    "total": "1200"
+  }
+}
