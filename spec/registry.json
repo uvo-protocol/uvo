@@ -63,7 +63,7 @@
       "title": "The economic instruction set (one registry)",
       "file": "execution/instructions.md",
       "status": "implemented",
-      "build": "partial"
+      "build": "implemented"
     },
     {
       "id": "UVO-0005b",

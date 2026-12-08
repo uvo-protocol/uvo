@@ -216,9 +216,10 @@ Any other code is `Malformed("unknown Right")`.
 A right is held by an **identity** (the object's `owner`) or exercised by a
 **delegate** acting under a signed `Mandate` (UVO-0009); it is never implicit
 and never granted to a model. In the Genesis phase the engine enforces the
-rights it implements — `Transfer` and `Encumber` over an owned object, and
-`Issue` gated on the asset-class issuer (INV-04). `Consume` and `Redeem` are in
-the registry but not implemented in this phase (see `docs/limitations.md`).
+rights it implements — `Transfer` and `Encumber` over an owned object, `Consume`
+(the `CONSUME` instruction, authorised by the owner, GD-0004), and `Issue` gated
+on the asset-class issuer (INV-04). `Redeem` is in the registry but not
+implemented in this phase (see `docs/limitations.md`).
 
 ## 7. Lock and encumbrance model
 

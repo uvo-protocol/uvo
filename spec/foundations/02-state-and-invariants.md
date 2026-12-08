@@ -111,9 +111,9 @@ $$
 - $I$ — quantity **issued** by the transition (`Issue`, INV-04);
 - $B$ — quantity **burned / consumed** by the transition.
 
-The reference engine implements `Issue` ($I > 0$) and every transfer with
-$I = B = 0$; `BURN` and `CONSUME` ($B > 0$) are **specified and not built**
-(`docs/limitations.md`). Special cases:
+The reference engine implements `Issue` ($I > 0$), every transfer with
+$I = B = 0$, and `BURN`/`CONSUME` with $B > 0$ (GD-0004; both destroy the
+covered objects and so lower the class's supply by their sum). Special cases:
 
 - **Transfer** ($I = B = 0$): $Q_{out} = Q_{in}$ — this is INV-01.
 - **Issue** ($I > 0$, $B = 0$): $Q_{out} = Q_{in} + I$, only by the asset's

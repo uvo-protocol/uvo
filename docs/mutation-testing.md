@@ -81,26 +81,26 @@ Note on cargo-mutants 27.1.0: the configuration file has **no `timeout` key** --
 per-mutant wall-clock bound is the `--timeout` CLI flag, which the wrapper and
 the documented commands pass explicitly.
 
-## Latest measured result -- 2026-12-07 (green)
+## Latest measured result -- 2026-12-08 (green)
 
 Command -- the gate, exactly as CI runs it:
 
   node scripts/check-mutants.mjs
 
 Environment: cargo-mutants 27.1.0, rustc/cargo 1.99.0, Windows,
-`stable-x86_64-pc-windows-msvc`. Runtime: **30m for the whole 14-file scope**.
+`stable-x86_64-pc-windows-msvc`. Runtime: **34m for the whole 14-file scope**.
 
 Summary line (verbatim):
 
-  643 mutants tested in 30m: 573 caught, 70 unviable
+  665 mutants tested in 34m: 594 caught, 71 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 643
-    caught    : 573
+    generated : 665
+    caught    : 594
     missed    : 0
-    unviable  : 70
+    unviable  : 71
     timeout   : 0
 
   check-mutants: PASS - every generated mutant was caught.
@@ -108,22 +108,32 @@ The wrapper's own summary (verbatim), and its exit status:
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 643   | mutants the tool created from the 14 files in the scope           |
-| caught    | 573   | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 665   | mutants the tool created from the 14 files in the scope           |
+| caught    | 594   | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
-| unviable  | 70    | the mutated code did not compile (not a test-quality signal)      |
+| unviable  | 71    | the mutated code did not compile (not a test-quality signal)      |
 | timeout   | 0     | no mutant exceeded the 120 s bound                                |
 
-Mutation score (caught / viable mutants) = **573 / 573 = 100 %**. Counting the
-70 unviable mutants as generated code, 573 / 643 = 89.1 % of all mutants were
+Mutation score (caught / viable mutants) = **594 / 594 = 100 %**. Counting the
+71 unviable mutants as generated code, 594 / 665 = 89.3 % of all mutants were
 caught.
 
-The 70 unviable mutants are all the same mutator -- "replace the body with
-`Default::default()`" -- applied to a function whose return type has no
-`Default` (`Device`, `Identity`, `Signature`, `VerifyingIdentity`, `TxBody`,
-`Decision`, and the id newtypes, none of which derive it). They are not a
-test-quality signal: there is no behaviour to pin, because the mutant does not
-compile.
+The 71 unviable mutants are all the same mutator family -- "replace the body
+with a `Default::default()`-based value" -- applied to a function whose return
+type has no `Default` (`Device`, `Identity`, `Signature`, `VerifyingIdentity`,
+`TxBody`, `&ValueObject`, and the id newtypes, none of which derive it). They
+are not a test-quality signal: there is no behaviour to pin, because the mutant
+does not compile. The one added by the BURN/CONSUME wave is
+`resolve_destroyable -> Ok(vec![Box::leak(Box::new(Default::default()))])`, which
+cannot compile because `&ValueObject` has no `Default`.
+
+The 665 generated mutants include the **22 the BURN/CONSUME wave added**
+(GD-0004): `apply_burn`, `apply_consume`, `resolve_destroyable`, the
+`UnauthorizedBurn` code, the two new `TxBody` variants and the two new
+`Instruction` discriminants. Every one is caught by the tests added in
+`crates/uvo-execution/tests/invariants.rs` and
+`crates/uvo-transaction/tests/mutation_coverage.rs`; nothing is excluded to make
+the gate pass.
 
 ## Programme history: how the scope was widened crate by crate
 
@@ -140,10 +150,13 @@ totals, each from its own run:
 | 3 | + `uvo-authority`, `uvo-transaction` | 361 | 318 | 43 | 0 |
 | 4 | + `uvo-format` | 173 | 167 | 6 | 0 |
 | 5 | + `uvo-hide`, the CLI | 109 | 88 | 21 | 0 |
-| all | the 14 files, the gate itself | 643 | 573 | 70 | 0 |
+| all | the 14 files, the gate itself | 665 | 594 | 71 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
-"all" row is the gate over the union of every slice.
+"all" row is the gate over the union of every slice. It is re-measured whenever
+the covered code changes; the value above is the 2026-12-08 run, re-measured
+after the BURN/CONSUME wave (GD-0004) added code to `uvo-execution` and
+`uvo-transaction`.
 
 The kinds of survivor that turned up, and what now pins each:
 
@@ -179,33 +192,40 @@ what the suite was not checking. Every one of those 30 is caught now; the table
 names the test added to `tests/invariants.rs` for it. Nothing in the engine was
 changed to make a mutant "unreachable" -- only tests were added.
 
+The mutants are identified by their cargo-mutants **description**, which is the
+durable identifier. The earlier revision of this table also carried a
+`line:col` for each row; the BURN/CONSUME wave (GD-0004) added code to
+`crates/uvo-execution/src/lib.rs` (`resolve_destroyable`, `apply_burn`,
+`apply_consume`, the `UnauthorizedBurn` code) and moved those positions, so they
+are not reprinted rather than reprinted wrong.
+
 | Mutant (all in `crates/uvo-execution/src/lib.rs`) | Killed by |
 | --- | --- |
-| `115:9` `Display for RejectionCode::fmt` -> `Ok(default)` | `a_rejection_renders_as_code_and_detail` |
-| `139:9` `Display for Rejection::fmt` -> `Ok(default)` | `a_rejection_renders_as_code_and_detail` |
-| `162:51` `&& -> \|\|` in `identity_authorised` | `a_device_alone_does_not_authorise_a_signer` |
-| `242:14` `+= -> *=` in `apply` | `the_sequence_number_advances_on_every_applied_transaction` |
-| `248:5` `validate` -> `Ok(())` | `validate_rejects_exactly_what_apply_rejects` |
-| `252:5` `require_known` -> `Ok(())` | `an_output_to_an_unknown_identity_is_refused` |
-| `359:24` `a != object.asset` -> `true` | `two_inputs_of_the_same_asset_may_be_transferred_together` |
-| `409:17`, `410:17`, `411:17` `&& -> \|\|` in the mandate `find` | `a_mandate_authorises_only_its_principals_objects` |
-| `543:5` `apply_revoke_mandate` -> `Ok(())` | `revoking_a_mandate_stops_the_delegate` |
-| `546:8` `delete !` in `apply_revoke_mandate` | `revoking_a_mandate_stops_the_delegate` |
-| `576:33` `== -> !=` in `apply_bind_identity` | `a_founding_bind_must_be_signed_by_its_own_device` |
-| `576:45` `&& -> \|\|` in `apply_bind_identity` | `a_founding_bind_must_be_signed_by_its_own_device` |
-| `578:16` `delete !` in `apply_bind_identity` | `a_founding_bind_must_be_signed_by_its_own_device` |
-| `606:63` `&& -> \|\|` in `apply_bind_identity` (recovery branch) | `an_identity_update_needs_a_device_of_that_identity` |
-| `610:49` `&& -> \|\|` in `apply_bind_identity` (ordinary branch) | `an_identity_update_needs_a_device_of_that_identity` |
-| `624:43` `+ -> *` in `apply_bind_identity` | `an_accepted_identity_update_advances_the_epoch` |
-| `655:31` guard `existing != object.owner` -> `true` | `a_lock_may_cover_two_objects_of_one_owner` |
-| `655:31` guard -> `false` | `a_lock_may_not_cover_objects_of_different_owners` |
-| `655:40` `!= -> ==` in `apply_lock` | `a_lock_may_cover_two_objects_of_one_owner` |
-| `697:5` `apply_unlock` -> `Ok(())` | `unlock_by_the_holder_frees_the_object` |
-| `700:8` `delete !` in `apply_unlock` | `unlock_by_the_holder_frees_the_object` |
-| `710:28` `== -> !=` in `apply_unlock` | `unlock_by_the_holder_frees_the_object` |
-| `720:5` `delta` -> `0`, `1`, `-1` (three mutants) | `delta_and_total_supply_all_report_the_movement` |
-| `722:7` `- -> +`, `- -> /` in `delta` | `delta_and_total_supply_all_report_the_movement` |
-| `727:5` `total_supply_all` -> `Default` | `delta_and_total_supply_all_report_the_movement` |
+| `Display for RejectionCode::fmt` -> `Ok(default)` | `a_rejection_renders_as_code_and_detail` |
+| `Display for Rejection::fmt` -> `Ok(default)` | `a_rejection_renders_as_code_and_detail` |
+| `&& -> \|\|` in `identity_authorised` | `a_device_alone_does_not_authorise_a_signer` |
+| `+= -> *=` in `apply` | `the_sequence_number_advances_on_every_applied_transaction` |
+| `validate` -> `Ok(())` | `validate_rejects_exactly_what_apply_rejects` |
+| `require_known` -> `Ok(())` | `an_output_to_an_unknown_identity_is_refused` |
+| `a != object.asset` -> `true` | `two_inputs_of_the_same_asset_may_be_transferred_together` |
+| `&& -> \|\|` in the mandate `find` (three mutants) | `a_mandate_authorises_only_its_principals_objects` |
+| `apply_revoke_mandate` -> `Ok(())` | `revoking_a_mandate_stops_the_delegate` |
+| `delete !` in `apply_revoke_mandate` | `revoking_a_mandate_stops_the_delegate` |
+| `== -> !=` in `apply_bind_identity` (founding branch) | `a_founding_bind_must_be_signed_by_its_own_device` |
+| `&& -> \|\|` in `apply_bind_identity` (founding branch) | `a_founding_bind_must_be_signed_by_its_own_device` |
+| `delete !` in `apply_bind_identity` (founding branch) | `a_founding_bind_must_be_signed_by_its_own_device` |
+| `&& -> \|\|` in `apply_bind_identity` (recovery branch) | `an_identity_update_needs_a_device_of_that_identity` |
+| `&& -> \|\|` in `apply_bind_identity` (ordinary branch) | `an_identity_update_needs_a_device_of_that_identity` |
+| `+ -> *` in `apply_bind_identity` | `an_accepted_identity_update_advances_the_epoch` |
+| guard `existing != object.owner` -> `true` | `a_lock_may_cover_two_objects_of_one_owner` |
+| guard `existing != object.owner` -> `false` | `a_lock_may_not_cover_objects_of_different_owners` |
+| `!= -> ==` in `apply_lock` | `a_lock_may_cover_two_objects_of_one_owner` |
+| `apply_unlock` -> `Ok(())` | `unlock_by_the_holder_frees_the_object` |
+| `delete !` in `apply_unlock` | `unlock_by_the_holder_frees_the_object` |
+| `== -> !=` in `apply_unlock` | `unlock_by_the_holder_frees_the_object` |
+| `delta` -> `0`, `1`, `-1` (three mutants) | `delta_and_total_supply_all_report_the_movement` |
+| `- -> +`, `- -> /` in `delta` | `delta_and_total_supply_all_report_the_movement` |
+| `total_supply_all` -> `Default` | `delta_and_total_supply_all_report_the_movement` |
 
 Three of these were correctness gaps rather than coverage gaps, and they are the
 reason this work mattered: a `&& -> ||` in the mandate `find` or in

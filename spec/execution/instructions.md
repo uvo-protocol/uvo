@@ -1,6 +1,6 @@
 # UVO-0005 — The Economic Instruction Set (one registry)
 
-**Status:** implemented (the seven instructions marked *implemented* below exist in
+**Status:** implemented (the nine instructions marked *implemented* below exist in
 `crates/uvo-transaction` and are enforced by `crates/uvo-execution`).
 **Depends on:** UVO-0001b (state and invariants), UVO-0002 (`value/binary.md`,
 the canonical encoding), UVO-0006 (objects and encumbrance), UVO-0009 (mandates),
@@ -37,8 +37,9 @@ protocol described twice, not two protocols.
 transition with its own authorization rule and its own body shape*. Names that
 describe the **same** transition are aliases, not new entries; names that describe
 a **pattern** of a general instruction are that instruction, not new entries.
-Applying this rule to the union of A and B yields **seven** instructions, of
-which **seven** are implemented (see §4).
+Applying this rule to the union of A and B yields **nine** instructions, of
+which **nine** are implemented (see §4). Two of them — `BURN` and `CONSUME` —
+were reserved by the first version of this registry and are now built (§4.6).
 
 ### 1.1 How the seed names collapse
 
@@ -52,11 +53,12 @@ which **seven** are implemented (see §4).
   **`BIND_IDENTITY`**; asset-class definition is a domain-registry act
   (§3.2), not a transaction instruction.
 - **Distinct transitions that are named but not built.** `LEASE`, `LEND`,
-  `PLEDGE`, `CONSUME`, `REDEEM`, `BURN`, `PROVE`, `ATTEST`, `SETTLE`, `EXCHANGE`
-  (= `SWAP`) are recognised names reserved for later specifications
-  (`UVO-0012` settlement, `UVO-0009` mandates). They are **specified-not-built**:
-  no `TxBody` variant and no applier exists for them, and a registry entry here
-  is a reservation, not a capability.
+  `PLEDGE`, `REDEEM`, `PROVE`, `ATTEST`, `SETTLE`, `EXCHANGE` (= `SWAP`) are
+  recognised names reserved for later specifications (`UVO-0012` settlement,
+  `UVO-0009` mandates). They are **specified-not-built**: no `TxBody` variant and
+  no applier exists for them, and a registry entry here is a reservation, not a
+  capability. `CONSUME` and `BURN` were reserved here too and are now built
+  (§4.6): each has a body variant, an applier and frozen vectors.
 - **One instruction is new (in neither seed list).** `BIND_IDENTITY` — the
   operational form of identity continuity (`INV-18`). `HIDE` fixes identity; UVO
   records *which device set of an identity is trusted now*. `CREATE`, read as
@@ -66,7 +68,7 @@ which **seven** are implemented (see §4).
 
 ## 2. The registry
 
-The registry has exactly seven entries. Each is a distinct transition with a
+The registry has exactly nine entries. Each is a distinct transition with a
 distinct authorization rule.
 
 | # | Instruction | Meaning | Implemented | Authorization required |
@@ -78,6 +80,8 @@ distinct authorization rule.
 | 4 | **BIND_IDENTITY** | Register a new identity's device set, or replace/update an existing identity's trusted device set (ordinary update or recovery). | **yes** | A founding bind (unknown identity) MUST declare a device that both appears in `devices` and signed. An update MUST be signed by a currently-trusted device, **or**, on the recovery path (`via_recovery = true`), by a device in the new `devices` set; `root` MUST NOT change; `devices` MUST be non-empty. Exempt from the untrusted-device gate (§4.1). |
 | 5 | **LOCK** | Suspend the transfer right over one or more objects owned by a single holder (encumbrance). | **yes** | A signer that **is the common owner** of the covered objects; every object MUST exist and share one owner. |
 | 6 | **UNLOCK** | Remove a lock, restoring the transfer right. | **yes** | A signer that **is the lock's `holder`**. |
+| 7 | **BURN** | Destroy value objects, reducing the total supply of their asset class (`Q_out = Q_in − B`). | **yes** | A signer that **is the asset-class issuer** (the mirror of ISSUE, and the debit side of accounting rule R5); every covered object MUST be unspent, unlocked and of one asset class. |
+| 8 | **CONSUME** | Extinguish owned value objects, exercising the `Consume` right over each. | **yes** | A signer that **is the common owner** of the covered objects (UVO-0006 §6); every covered object MUST be unspent and unlocked. |
 | — | `SPLIT` | *(alias — not an instruction)*: a `TRANSFER` with ≥ 1 input and ≥ 2 outputs. | via TRANSFER | as TRANSFER |
 | — | `MERGE` | *(alias — not an instruction)*: a `TRANSFER` with ≥ 2 inputs and ≥ 1 output. | via TRANSFER | as TRANSFER |
 | — | `CREATE` | *(reclassified)*: identity creation → `BIND_IDENTITY`; asset-class definition → domain-registry act (§3.2). | via BIND_IDENTITY | as BIND_IDENTITY |
@@ -85,8 +89,7 @@ distinct authorization rule.
 | — | `RESERVE`, `ENCUMBER` | *(alias)* = `LOCK`. | via LOCK | as LOCK |
 | — | `SWAP`, `EXCHANGE` | Atomic exchange of value between two parties/asset classes. | **no** (specified-not-built) | reserved for `UVO-0012` settlement |
 | — | `LEASE`, `LEND`, `PLEDGE` | Time-scoped transfer of use / loan / collateral. | **no** (specified-not-built) | reserved (would build on `LOCK` + mandates) |
-| — | `CONSUME`, `REDEEM` | Extinguish value against a right or a service. | **no** (specified-not-built) | reserved |
-| — | `BURN` | Destroy value (reduce total supply). | **no** (specified-not-built) | reserved |
+| — | `REDEEM` | Redeem a claim the object represents. | **no** (specified-not-built) | reserved |
 | — | `PROVE`, `ATTEST` | Present or issue a cryptographic attestation about value/identity. | **no** (specified-not-built) | reserved (`HIDE` transparency + `UVO-0009`) |
 | — | `SETTLE` | Reach economic finality across parties/domains. | **no** (specified-not-built) | reserved for `UVO-0012` / `UVO-0015` |
 
@@ -238,6 +241,31 @@ A **locked input** MAY NOT be consumed: `apply_transfer` refuses an input whose
 active unless it has an `expires_at` and `tx.timestamp >= expires_at`
 (`Lock::is_active(tx.timestamp)`; `INV-16`).
 
+### 4.6 BURN and CONSUME
+
+Both appliers first run one shared precondition over the covered objects
+(`resolve_destroyable`): `objects` MUST be non-empty (`ObjectNotFound`); every
+object MUST exist (`ObjectNotFound`), belong to this domain (`DomainMismatch`,
+INV-20), be `Unspent` (`DoubleSpend`, INV-02), and carry no **active** lock
+(`ObjectLocked`, INV-13; a lock reference that names a lock absent from the state
+counts as active, matching `apply_transfer`).
+
+`apply_burn` then requires every covered object to share **one** asset class
+(`AssetClassMismatch` otherwise, INV-14), the class to be known (`UnknownAsset`),
+the class to declare an issuer, and a signer that **is** that issuer
+(`UnauthorizedBurn` otherwise; INV-04). It is the mirror of `apply_issue`: the
+issuer owns the supply, and burning debits the issuer's liability (UVO-0018b rule
+R5).
+
+`apply_consume` then requires every covered object to share **one** owner
+(`NoAuthority` otherwise) and a signer that **is** that owner (`NoAuthority`
+otherwise; the `Consume` right of UVO-0006 §6). It does **not** require one asset
+class: an owner extinguishes value it holds, whatever the class.
+
+Neither applier creates an output: every covered object is marked `Spent`, so the
+class's `total_supply` falls by the covered sum — the `B > 0` case of the
+quantity law (`Q_out = Q_in + I − B`, INV-01; UVO-0011 §2.4).
+
 ---
 
 ## 5. `TxBody` field layout per variant
@@ -259,6 +287,8 @@ The discriminant of `Instruction` (the value at key `1`) is:
 | 4 | `BindIdentity` |
 | 5 | `Lock` |
 | 6 | `Unlock` |
+| 7 | `Burn` |
+| 8 | `Consume` |
 
 Any other value at key `1` is `Malformed("unknown TxBody kind")`.
 
@@ -342,6 +372,23 @@ A `Transaction` is a 6-entry canonical map; its SHA-256 is the transaction id
 `SignedTransaction` (map key `1` = `tx`, key `2` = `signatures`) are **outside**
 the hashed body: the identifier never depends on the crypto layer.
 
+### 5.9 `Burn` — kind 7, map length 2
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `7` |
+| 2 | `objects` | array of `ObjectId` |
+
+### 5.10 `Consume` — kind 8, map length 2
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `8` |
+| 2 | `objects` | array of `ObjectId` |
+
+Both bodies carry exactly one field (key `2`), so a body of kind `7` or `8` with
+any other key is `Malformed`.
+
 ---
 
 ## 6. Derived `Instruction` mapping
@@ -357,6 +404,8 @@ Transaction::instruction()  ==  TxBody::instruction()  ==  match body {
     BindIdentity{..}  => Instruction::BindIdentity
     Lock{..}          => Instruction::Lock
     Unlock{..}        => Instruction::Unlock
+    Burn{..}          => Instruction::Burn
+    Consume{..}       => Instruction::Consume
 }
 ```
 

@@ -13,7 +13,7 @@ The normative documents. A specification that contradicts
 | UVO-0003 | `identity/identity-and-ownership.md` | Identity and ownership: identity, not device, owns value | implemented | implemented |
 | UVO-0004 | `identity/hide-profile.md` | The HIDE integration profile: crate list, pin 0.10.0, the boundary | implemented | implemented |
 | UVO-0009 | `identity/mandates.md` | AI mandates: fields, scoping, expiry, revocation, comparison to AP2/4337 | implemented | implemented |
-| UVO-0005 | `execution/instructions.md` | The economic instruction set (one registry) | implemented | partial |
+| UVO-0005 | `execution/instructions.md` | The economic instruction set (one registry) | implemented | implemented |
 | UVO-0005b | `execution/determinism.md` | `F(S,T)=S'`, no float, no external reads, time as a field | implemented | implemented |
 | UVO-0007 | `consensus/finality.md` | Finality and conflict resolution (not built in Genesis) | specified | not built |
 | UVO-0010 | `consensus/domains.md` | Economic domains and separation | implemented | implemented |

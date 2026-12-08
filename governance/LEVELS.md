@@ -154,10 +154,13 @@ economic simulation runs.
 policy chosen"), `UVO-0018` (simulation) = `not built`; `docs/limitations.md`
 ("Economic engine").
 
-**Why not met.** "`BURN` and `CONSUME` are not implemented" — the engine
-implements `Issue`, `Transfer`, `Delegate`, `RevokeMandate`, `BindIdentity`,
-`Lock` and `Unlock` only. Mandate evaluation is single-hop, and there is no compute
-market, order book or escrow/dispute flow.
+**Why not met.** A monetary policy is not chosen (`UVO-0011` = "no policy
+chosen"), metered settlement does not exist (`UVO-0012` settlement = `partial`)
+and the economic simulation does not run (`UVO-0018` = `not built`). The
+instruction registry itself is now complete — `BURN` and `CONSUME` were built
+(GD-0004) — but three other criteria of this level still do not hold. Mandate
+evaluation is single-hop, and there is no compute market, order book or
+escrow/dispute flow.
 
 ## 9. Legal Ready — Not met
 

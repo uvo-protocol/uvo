@@ -52,9 +52,10 @@ is a "TODO" — these are facts about the current state.**
 
 ## Economic engine
 
-- **`BURN` and `CONSUME` are not implemented.** The instruction registry lists them;
-  the engine implements `Issue`, `Transfer`, `Delegate`, `RevokeMandate`,
-  `BindIdentity`, `Lock`, `Unlock`. The others are specified, not built.
+- **The engine implements nine instructions** -- `Issue`, `Transfer`, `Delegate`,
+  `RevokeMandate`, `BindIdentity`, `Lock`, `Unlock`, `Burn`, `Consume` (GD-0004).
+  `REDEEM`, `LEASE`, `LEND`, `PLEDGE`, `EXCHANGE`/`SWAP`, `PROVE`, `ATTEST` and
+  `SETTLE` remain specified, not built.
 - **Split and merge are expressed as multi-input/multi-output transfers**, not as
   separate instructions.
 - **Mandate evaluation is single-hop.** A sub-mandate is checked against its direct
