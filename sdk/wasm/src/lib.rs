@@ -194,6 +194,8 @@ fn instruction_name(body: &TxBody) -> &'static str {
         TxBody::BindIdentity { .. } => "bind_identity",
         TxBody::Lock { .. } => "lock",
         TxBody::Unlock { .. } => "unlock",
+        TxBody::Burn { .. } => "burn",
+        TxBody::Consume { .. } => "consume",
     }
 }
 
@@ -276,6 +278,22 @@ fn body_json(body: &TxBody) -> String {
             )
         }
         TxBody::Unlock { lock } => format!("{{\"kind\":\"unlock\",\"lock\":\"{lock}\"}}"),
+        TxBody::Burn { objects } => {
+            let objects_json = objects
+                .iter()
+                .map(|object| format!("\"{object}\""))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("{{\"kind\":\"burn\",\"objects\":[{objects_json}]}}")
+        }
+        TxBody::Consume { objects } => {
+            let objects_json = objects
+                .iter()
+                .map(|object| format!("\"{object}\""))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("{{\"kind\":\"consume\",\"objects\":[{objects_json}]}}")
+        }
     }
 }
 
@@ -582,6 +600,18 @@ mod tests {
                 lock: LockId::from_bytes([0u8; 32])
             }),
             "unlock"
+        );
+        assert_eq!(
+            instruction_name(&TxBody::Burn {
+                objects: vec![ObjectId::from_bytes([1u8; 32])]
+            }),
+            "burn"
+        );
+        assert_eq!(
+            instruction_name(&TxBody::Consume {
+                objects: vec![ObjectId::from_bytes([1u8; 32])]
+            }),
+            "consume"
         );
     }
 

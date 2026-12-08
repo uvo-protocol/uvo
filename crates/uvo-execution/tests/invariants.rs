@@ -1123,3 +1123,257 @@ fn delta_and_total_supply_all_report_the_movement() {
     assert_eq!(delta(&before, &after, eid(3), asset()), 300);
     assert_eq!(total_supply_all(&after), Quantity::new(1000));
 }
+
+// ---------------------------------------------------------------------------
+// BURN (kind 7) and CONSUME (kind 8) -- the two instructions added in this
+// wave. Each has a positive test (the transition is applied, supply falls) and
+// a negative test (a broken rule is refused), named after the mutant it kills.
+// ---------------------------------------------------------------------------
+
+/// Positive: the asset class's issuer burns its objects, the supply falls, and
+/// the burned objects are spent. Kills `replace apply_burn -> Result<(),
+/// Rejection> with Ok(())` and any mutant that leaves an object unspent.
+#[test]
+fn burn_by_the_issuer_reduces_the_supply() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = ctx.issue(3, 400);
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1400));
+    ctx.submit(TxBody::Burn { objects: vec![a, b] }, &[(1, 1)]).unwrap();
+    assert_eq!(ctx.state.objects[&a].state, ObjectState::Spent);
+    assert_eq!(ctx.state.objects[&b].state, ObjectState::Spent);
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::ZERO);
+    assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::ZERO);
+}
+
+/// Negative: only the issuer may burn. Kills `delete ! in apply_burn` and any
+/// mutant of the issuer gate.
+#[test]
+fn a_burn_not_signed_by_the_issuer_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.submit(TxBody::Burn { objects: vec![o] }, &[(2, 2)]),
+        Err(RejectionCode::UnauthorizedBurn),
+    );
+    // Atomicity: the object is untouched and the supply is unchanged.
+    assert_eq!(ctx.state.objects[&o].state, ObjectState::Unspent);
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1000));
+}
+
+/// Negative: a burn covers one asset class. Kills `replace != with ==` and the
+/// match guards in `apply_burn`'s asset loop.
+#[test]
+fn a_burn_may_not_mix_asset_classes() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let other = AssetClass::new("OTHER", 0, Some(eid(1)), domain()).id;
+    ctx.state.register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
+    let b = derive_object_id(other, Quantity::new(7), eid(2), TxId::from_bytes([1u8; 32]), 3);
+    ctx.state.objects.insert(
+        b,
+        ValueObject {
+            id: b,
+            asset: other,
+            amount: Quantity::new(7),
+            owner: eid(2),
+            domain: domain(),
+            lock: None,
+            state: ObjectState::Unspent,
+            created_by: TxId::from_bytes([1u8; 32]),
+            index: 3,
+        },
+    );
+    assert_eq!(
+        ctx.submit(TxBody::Burn { objects: vec![a, b] }, &[(1, 1)]),
+        Err(RejectionCode::AssetClassMismatch),
+    );
+}
+
+/// Negative: an empty set is refused. Kills `if objects.is_empty()` -> false.
+#[test]
+fn a_burn_of_nothing_is_refused() {
+    let mut ctx = Ctx::new();
+    assert_eq!(
+        ctx.submit(TxBody::Burn { objects: vec![] }, &[(1, 1)]),
+        Err(RejectionCode::ObjectNotFound),
+    );
+}
+
+/// Negative: an object that does not exist is refused.
+#[test]
+fn a_burn_of_an_unknown_object_is_refused() {
+    let mut ctx = Ctx::new();
+    assert_eq!(
+        ctx.submit(TxBody::Burn { objects: vec![ObjectId::from_bytes([42u8; 32])] }, &[(1, 1)]),
+        Err(RejectionCode::ObjectNotFound),
+    );
+}
+
+/// Negative: an already-spent object is refused. Kills `replace != with ==` on
+/// the unspent gate.
+#[test]
+fn a_burn_of_a_spent_object_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
+    assert_eq!(
+        ctx.submit(TxBody::Burn { objects: vec![o] }, &[(1, 1)]),
+        Err(RejectionCode::DoubleSpend),
+    );
+}
+
+/// Negative: a locked object is refused.
+#[test]
+fn a_burn_of_a_locked_object_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(
+        TxBody::Lock { objects: vec![o], reason: "escrow".to_owned(), expires_at: None },
+        &[(2, 2)],
+    )
+    .unwrap();
+    assert_eq!(
+        ctx.submit(TxBody::Burn { objects: vec![o] }, &[(1, 1)]),
+        Err(RejectionCode::ObjectLocked),
+    );
+}
+
+/// Negative: an object of another domain is refused. Kills `replace != with ==`
+/// on the domain gate.
+#[test]
+fn a_burn_of_a_foreign_domain_object_is_refused() {
+    let mut ctx = Ctx::new();
+    let foreign = ObjectId::from_bytes([77u8; 32]);
+    ctx.state.objects.insert(
+        foreign,
+        ValueObject {
+            id: foreign,
+            asset: asset(),
+            amount: Quantity::new(5),
+            owner: eid(2),
+            domain: DomainId::from_bytes([8u8; 32]),
+            lock: None,
+            state: ObjectState::Unspent,
+            created_by: TxId::from_bytes([1u8; 32]),
+            index: 0,
+        },
+    );
+    assert_eq!(
+        ctx.submit(TxBody::Burn { objects: vec![foreign] }, &[(1, 1)]),
+        Err(RejectionCode::DomainMismatch),
+    );
+}
+
+/// Negative: a class with no issuer can never be burned (its supply is fixed at
+/// zero). Kills the `class.issuer.ok_or_else` arm of `apply_burn`.
+#[test]
+fn a_burn_on_a_class_without_an_issuer_is_refused() {
+    let mut ctx = Ctx::new();
+    let klass = AssetClass::new("NONE", 0, None, domain());
+    let none = klass.id;
+    ctx.state.register_asset(klass);
+    let o = derive_object_id(none, Quantity::new(9), eid(2), TxId::from_bytes([1u8; 32]), 1);
+    ctx.state.objects.insert(
+        o,
+        ValueObject {
+            id: o,
+            asset: none,
+            amount: Quantity::new(9),
+            owner: eid(2),
+            domain: domain(),
+            lock: None,
+            state: ObjectState::Unspent,
+            created_by: TxId::from_bytes([1u8; 32]),
+            index: 1,
+        },
+    );
+    assert_eq!(
+        ctx.submit(TxBody::Burn { objects: vec![o] }, &[(1, 1)]),
+        Err(RejectionCode::UnauthorizedBurn),
+    );
+}
+
+/// Negative (fail-closed): an object whose `lock` names a lock absent from the
+/// state is treated as locked. Kills `replace map_or(true, ...) with
+/// map_or(false, ...)`.
+#[test]
+fn a_burn_of_an_object_with_a_dangling_lock_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.state.objects.get_mut(&o).unwrap().lock = Some(uvo_types::LockId::from_bytes([9u8; 32]));
+    assert_eq!(
+        ctx.submit(TxBody::Burn { objects: vec![o] }, &[(1, 1)]),
+        Err(RejectionCode::ObjectLocked),
+    );
+}
+
+/// Positive: the owner consumes its objects (exercising `Right::Consume`), the
+/// supply falls, and the objects are spent. Kills `apply_consume -> Ok(())`.
+#[test]
+fn consume_by_the_owner_reduces_the_supply() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(TxBody::Consume { objects: vec![o] }, &[(2, 2)]).unwrap();
+    assert_eq!(ctx.state.objects[&o].state, ObjectState::Spent);
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::ZERO);
+}
+
+/// Positive: a consume may span asset classes (unlike a burn), because the owner
+/// extinguishes its own value whatever its class. Also kills the `with true`
+/// mutant of `apply_consume`'s owner guard (two objects, one owner).
+#[test]
+fn a_consume_may_span_asset_classes() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let other = AssetClass::new("OTHER", 0, Some(eid(1)), domain()).id;
+    ctx.state.register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
+    let b = derive_object_id(other, Quantity::new(7), eid(2), TxId::from_bytes([1u8; 32]), 3);
+    ctx.state.objects.insert(
+        b,
+        ValueObject {
+            id: b,
+            asset: other,
+            amount: Quantity::new(7),
+            owner: eid(2),
+            domain: domain(),
+            lock: None,
+            state: ObjectState::Unspent,
+            created_by: TxId::from_bytes([1u8; 32]),
+            index: 3,
+        },
+    );
+    ctx.submit(TxBody::Consume { objects: vec![a, b] }, &[(2, 2)]).unwrap();
+    assert_eq!(ctx.state.objects[&a].state, ObjectState::Spent);
+    assert_eq!(ctx.state.objects[&b].state, ObjectState::Spent);
+}
+
+/// Negative: only the owner may consume. Kills `delete ! in apply_consume`.
+/// The issuer may not consume either -- BURN is that authority, not this one.
+#[test]
+fn a_consume_by_a_non_owner_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.submit(TxBody::Consume { objects: vec![o] }, &[(3, 3)]),
+        Err(RejectionCode::NoAuthority),
+    );
+    assert_eq!(
+        ctx.submit(TxBody::Consume { objects: vec![o] }, &[(1, 1)]),
+        Err(RejectionCode::NoAuthority),
+    );
+    assert_eq!(ctx.state.objects[&o].state, ObjectState::Unspent);
+}
+
+/// Negative: a consume covers objects of one owner. Kills the match guards in
+/// `apply_consume`'s owner loop.
+#[test]
+fn a_consume_may_not_mix_owners() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = ctx.issue(3, 500);
+    assert_eq!(
+        ctx.submit(TxBody::Consume { objects: vec![a, b] }, &[(2, 2)]),
+        Err(RejectionCode::NoAuthority),
+    );
+}

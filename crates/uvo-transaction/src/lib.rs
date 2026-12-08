@@ -39,6 +39,10 @@ pub enum Instruction {
     Lock,
     /// Remove a lock.
     Unlock,
+    /// Destroy value objects, reducing the total supply of their asset class.
+    Burn,
+    /// Extinguish owned value objects by exercising their consume right.
+    Consume,
 }
 
 impl Encode for Instruction {
@@ -57,6 +61,8 @@ impl Decode for Instruction {
             4 => Ok(Instruction::BindIdentity),
             5 => Ok(Instruction::Lock),
             6 => Ok(Instruction::Unlock),
+            7 => Ok(Instruction::Burn),
+            8 => Ok(Instruction::Consume),
             _ => Err(UvoError::Malformed("unknown Instruction")),
         }
     }
@@ -160,6 +166,18 @@ pub enum TxBody {
         /// The lock to remove.
         lock: LockId,
     },
+    /// Destroy owned value objects, reducing the total supply of their asset
+    /// class. Authorised by the asset class's issuer -- the mirror of `Issue`.
+    Burn {
+        /// The objects destroyed.
+        objects: Vec<ObjectId>,
+    },
+    /// Extinguish owned value objects, exercising the consume right over each.
+    /// Authorised by the common owner of the objects.
+    Consume {
+        /// The objects extinguished.
+        objects: Vec<ObjectId>,
+    },
 }
 
 impl TxBody {
@@ -173,6 +191,8 @@ impl TxBody {
             TxBody::BindIdentity { .. } => Instruction::BindIdentity,
             TxBody::Lock { .. } => Instruction::Lock,
             TxBody::Unlock { .. } => Instruction::Unlock,
+            TxBody::Burn { .. } => Instruction::Burn,
+            TxBody::Consume { .. } => Instruction::Consume,
         }
     }
 
@@ -243,6 +263,10 @@ impl TxBody {
                 encoder.uint(2);
                 lock.encode(encoder);
             }
+            TxBody::Burn { objects } | TxBody::Consume { objects } => {
+                encoder.uint(2);
+                objects.encode(encoder);
+            }
         }
     }
 
@@ -255,6 +279,8 @@ impl TxBody {
             TxBody::BindIdentity { .. } => 4,
             TxBody::Lock { .. } => 3,
             TxBody::Unlock { .. } => 1,
+            TxBody::Burn { .. } => 1,
+            TxBody::Consume { .. } => 1,
         }
     }
 }
@@ -305,6 +331,7 @@ impl Decode for TxBody {
                         4 => identity = Some(EntityId::decode(decoder)?),
                         5 => objects = Some(Vec::<ObjectId>::decode(decoder)?),
                         6 => lock = Some(LockId::decode(decoder)?),
+                        7 | 8 => objects = Some(Vec::<ObjectId>::decode(decoder)?),
                         _ => return Err(UvoError::Malformed("unknown TxBody kind")),
                     }
                 }
@@ -366,6 +393,12 @@ impl Decode for TxBody {
             }),
             6 => Ok(TxBody::Unlock {
                 lock: lock.ok_or(UvoError::MissingField("Unlock.lock"))?,
+            }),
+            7 => Ok(TxBody::Burn {
+                objects: objects.ok_or(UvoError::MissingField("Burn.objects"))?,
+            }),
+            8 => Ok(TxBody::Consume {
+                objects: objects.ok_or(UvoError::MissingField("Consume.objects"))?,
             }),
             _ => Err(UvoError::Malformed("unknown TxBody kind")),
         }

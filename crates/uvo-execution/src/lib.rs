@@ -108,6 +108,8 @@ pub enum RejectionCode {
     NotLockOwner,
     /// A quantity was zero where a positive amount is required.
     ZeroAmount,
+    /// A burn is not authorised by the asset class's issuer (INV-04).
+    UnauthorizedBurn,
 }
 
 impl core::fmt::Display for RejectionCode {
@@ -236,6 +238,8 @@ pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State
             expires_at,
         } => apply_lock(state, &mut next, tx, auth, objects, reason, *expires_at)?,
         TxBody::Unlock { lock } => apply_unlock(state, &mut next, tx, auth, *lock)?,
+        TxBody::Burn { objects } => apply_burn(state, &mut next, tx, objects)?,
+        TxBody::Consume { objects } => apply_consume(state, &mut next, tx, objects)?,
     }
 
     next.applied.insert(tx_id);
@@ -710,6 +714,144 @@ fn apply_unlock(
             if object.lock == Some(lock_id) {
                 object.lock = None;
             }
+        }
+    }
+    Ok(())
+}
+
+/// Resolve the objects a burn or consume covers. Each MUST exist, belong to
+/// this domain, be unspent and carry no active lock (INV-13). An empty vector
+/// is refused (`ObjectNotFound`, mirroring `LOCK`).
+fn resolve_destroyable<'a>(
+    state: &'a State,
+    tx: &Transaction,
+    objects: &[ObjectId],
+) -> Result<Vec<&'a ValueObject>, Rejection> {
+    if objects.is_empty() {
+        return Err(Rejection::new(
+            RejectionCode::ObjectNotFound,
+            "a burn or consume must cover at least one object",
+        ));
+    }
+    let mut resolved = Vec::with_capacity(objects.len());
+    for id in objects {
+        let object = state.objects.get(id).ok_or_else(|| {
+            Rejection::new(RejectionCode::ObjectNotFound, format!("object {id} does not exist"))
+        })?;
+        if object.domain != state.domain {
+            return Err(Rejection::new(
+                RejectionCode::DomainMismatch,
+                format!("object {id} belongs to another domain"),
+            ));
+        }
+        if object.state != ObjectState::Unspent {
+            return Err(Rejection::new(
+                RejectionCode::DoubleSpend,
+                format!("object {id} is already spent"),
+            ));
+        }
+        if let Some(lock_id) = object.lock {
+            let active = state
+                .locks
+                .get(&lock_id)
+                .map_or(true, |lock| lock.is_active(tx.timestamp));
+            if active {
+                return Err(Rejection::new(
+                    RejectionCode::ObjectLocked,
+                    format!("object {id} is locked"),
+                ));
+            }
+        }
+        resolved.push(object);
+    }
+    Ok(resolved)
+}
+
+/// BURN: destroy objects of one asset class, reducing its total supply.
+///
+/// Authorised by the asset class's issuer -- the mirror of `Issue` (INV-04).
+/// Burning debits the issuer's liability in the accounting profile (UVO-0018b
+/// R5); the engine only destroys the objects and so lowers `total_supply`.
+/// Every object MUST be of one class (INV-14).
+fn apply_burn(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    objects: &[ObjectId],
+) -> Result<(), Rejection> {
+    let resolved = resolve_destroyable(state, tx, objects)?;
+    let mut asset: Option<AssetClassId> = None;
+    for object in &resolved {
+        match asset {
+            None => asset = Some(object.asset),
+            Some(class) if class != object.asset => {
+                return Err(Rejection::new(
+                    RejectionCode::AssetClassMismatch,
+                    "a burn may only cover one asset class",
+                ))
+            }
+            _ => {}
+        }
+    }
+    let asset = asset.expect("resolved is non-empty");
+    let class = state.assets.get(&asset).ok_or_else(|| {
+        Rejection::new(RejectionCode::UnknownAsset, format!("asset class {asset} is not known"))
+    })?;
+    let issuer = class.issuer.ok_or_else(|| {
+        Rejection::new(
+            RejectionCode::UnauthorizedBurn,
+            "asset class declares no issuer, so nothing may burn",
+        )
+    })?;
+    if !identity_authorised(state, issuer, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::UnauthorizedBurn,
+            format!("only the issuer {issuer} may burn this asset"),
+        ));
+    }
+    for id in objects {
+        if let Some(object) = next.objects.get_mut(id) {
+            object.state = ObjectState::Spent;
+        }
+    }
+    Ok(())
+}
+
+/// CONSUME: extinguish owned objects by exercising the consume right over each.
+///
+/// Authorised by the common owner of the objects (`Right::Consume` over an owned
+/// object, UVO-0006 §6). The objects are destroyed and the supply falls; the
+/// accounting profile pairs the reduction against a right or a service.
+fn apply_consume(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    objects: &[ObjectId],
+) -> Result<(), Rejection> {
+    let resolved = resolve_destroyable(state, tx, objects)?;
+    let mut owner: Option<EntityId> = None;
+    for object in &resolved {
+        match owner {
+            None => owner = Some(object.owner),
+            Some(existing) if existing != object.owner => {
+                return Err(Rejection::new(
+                    RejectionCode::NoAuthority,
+                    "a consume may only cover objects with one owner",
+                ))
+            }
+            _ => {}
+        }
+    }
+    let owner = owner.expect("resolved is non-empty");
+    if !identity_authorised(state, owner, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::NoAuthority,
+            "only the owner may consume its objects",
+        ));
+    }
+    for id in objects {
+        if let Some(object) = next.objects.get_mut(id) {
+            object.state = ObjectState::Spent;
         }
     }
     Ok(())
