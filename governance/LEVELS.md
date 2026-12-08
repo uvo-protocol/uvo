@@ -11,10 +11,11 @@ Two rules apply throughout (`../GOVERNANCE.md`):
   own artefacts, which concern the *local deterministic engine* only.
 - **A level is met only if a command shows it.** A written claim is not a level.
 
-State as of **2026-12-07**, the date of the build. The repository has **no commits
-yet**: every artefact named below is present in the working tree, not in history.
-Where this document did not run the command itself, it says so and tags the claim
-**EXPECTED**; a claim backed by a file that exists is **VERIFIED** by reading it.
+State as of **2026-12-08**. The repository has commits on `main`, four green CI
+gates (`conformance`, `mutation`, `mutation-surfaces`, `codwen`), and `main`
+requires the two mutation jobs before a merge. Where this document did not run the
+command itself, it says so and tags the claim **EXPECTED**; a claim backed by a
+file that exists is **VERIFIED** by reading it.
 
 Legend: **Met** = the exit criteria hold today · **Partial** = some hold · **Not
 met** = the criteria do not hold.
@@ -22,7 +23,7 @@ met** = the criteria do not hold.
 | # | Level | Current state |
 |---|---|---|
 | 1 | Concept Ready | **Met** |
-| 2 | Specification Ready | **Partial** |
+| 2 | Specification Ready | **Met** |
 | 3 | Prototype Ready | **Partial** — met for the local Genesis engine; no networked prototype |
 | 4 | Research Ready | **Met** |
 | 5 | Distributed Ready | **Not met** |
@@ -33,7 +34,7 @@ met** = the criteria do not hold.
 | 10 | Production Ready | **Not met** |
 | 11 | Standard Ready | **Partial** — met for the frozen vector set only |
 
-**Met today: 1, 4. Partial: 2, 3, 11. Not met: 5, 6, 7, 8, 9, 10.**
+**Met today: 1, 2, 4. Partial: 3, 11. Not met: 5, 6, 7, 8, 9, 10.**
 
 ---
 
@@ -47,23 +48,31 @@ is stated; the licensing and governance intent is stated.
 
 **Why met.** Those documents exist and agree with each other.
 
-## 2. Specification Ready — Partial
+## 2. Specification Ready — Met
 
 **Exit criteria.** Every document in `spec/registry.json` is at least `specified`
 (normative text written); the canonical encoding is frozen with acceptance **and**
 rejection vectors.
 
-**Evidence.** `spec/registry.json`; `conformance/vectors/encoding.json` and
-`conformance/vectors/rejections.json` (the frozen vector set).
+**Evidence.** `spec/registry.json` (now carrying two independent axes — document
+maturity and build state, `docs/decisions/0003-registry-status-axes.md`);
+`conformance/vectors/encoding.json` and `conformance/vectors/rejections.json` (the
+frozen vector set); and the command that shows the level:
+`node scripts/check-spec-status.mjs`.
 
-**Why not met.** `spec/registry.json` still carries rows that are neither
-`implemented` nor `specified`: `UVO-0000`, `UVO-0001`, `UVO-0001b` and `UVO-0011`
-are `draft`; `UVO-0018` (simulation), `UVO-0015` (cross-domain finality) and
-`UVO-0008` (network) are `not built`; `UVO-0012` is `partial`. The **core** —
-canonical binary (UVO-0002), objects (UVO-0006), identity (UVO-0003), HIDE profile
-(UVO-0004), mandates (UVO-0009), instructions (UVO-0005), determinism (UVO-0005b)
-and domains (UVO-0010) — is `implemented`. So the criteria hold for the core and
-not for the whole registry.
+**Why met (VERIFIED 2026-12-08).** `node scripts/check-spec-status.mjs` exits 0 and
+prints `PASS — 19 document(s), none draft` and
+`Level 2 (Specification Ready): MET — every document in spec/registry.json is at
+least \`specified\``. The documents that were below the bar were completed to full
+normative text — each now has Definitions, Normative rules (MUST/MUST NOT),
+Refusals, a worked example and a Testability note — and carry no placeholder text:
+`UVO-0000/0001/0001b/0011/0018b` were `draft`, `UVO-0008/0015/0018` were `not
+built`, `UVO-0012` was `partial`. Their **build** axis stays honest
+(`docs/limitations.md`): the network (UVO-0008), cross-domain finality (UVO-0015),
+the simulation (UVO-0018), the monetary model (UVO-0011) and accounting
+(UVO-0018b) are **not built**, the instruction set (UVO-0005) and settlement
+(UVO-0012) are **partial** — but build state is a separate axis and does not hold
+back Specification Ready.
 
 ## 3. Prototype Ready — Partial
 
