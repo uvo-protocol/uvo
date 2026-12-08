@@ -1,243 +1,320 @@
 # UVO-0011 — Monetary models
 
-> **Status: draft.** This document is normative for what UVO *does not* decide,
-> and descriptive of the shape UVO *does* enforce. A specification that
-> contradicts `docs/invariants-status.md` is wrong; the invariants decide.
+- **ID:** UVO-0011
+- **Status:** specified
+- **Crate(s):** `uvo-value` (`AssetClass`, `AssetClass::derive_id`),
+  `uvo-state` (`balance_of`, `total_supply`), `uvo-execution`
+  (`apply_issue`, `apply_transfer`, `delta`, `RejectionCode`)
+- **Depends on:** UVO-0001, UVO-0001b, UVO-0002, UVO-0005, UVO-0010, UVO-0018b
+- **Invariants:** INV-01, INV-04, INV-10, INV-14, INV-19
 
-UVO is **not a currency** and defines none (`docs/00-master-plan.md` §1). A
+**Normative.** This document is normative **for what UVO does not decide** — the
+monetary policy of a deployment — and descriptive of the shape UVO **does**
+enforce: authorised creation and per-class conservation. The key words **MUST**,
+**MUST NOT**, **SHOULD** and **MAY** are to be interpreted as described in RFC
+2119. A specification that contradicts `docs/invariants-status.md` is wrong; the
+invariants decide.
+
+UVO is **not a currency** and names none (`docs/00-master-plan.md` §1). A
 protocol that fixed a monetary policy would stop being implementation-neutral:
-"how money behaves" is the thing different deployments disagree about. UVO
-therefore specifies the *substrate* on which a deployment may build any monetary
+"how money behaves" is exactly what different deployments disagree about. UVO
+therefore specifies the *substrate* on which a deployment MAY build any monetary
 model — or none — and refuses to pick the model for it.
 
----
-
-## 1. What UVO decides, and what it leaves to the deployment
-
-| Question | Decided by | UVO's role |
-|---|---|---|
-| Is there a native token? | the deployment / the owner | none — UVO privileges no asset class and ships no built-in one |
-| How much is issued, when, and by whom? | the issuer of an asset class and its rule set | enforces only **authorization** (INV-04) and **conservation** (INV-01) |
-| What a unit *is* (a claim, a metered credit, a right, a token)? | the deployment's legal and economic design | treats every class uniformly; the protocol never reads the meaning |
-| Price, peg, interest, FX, yield, collateral? | outside UVO | not modelled; the engine performs no external reads |
-| Regulatory perimeter of a real monetary asset? | the owner, with counsel | records it as a **governance input** (§6), never an engineering default |
-
-The single sentence that governs this document: **UVO provides the mechanism for
-authorized creation, ownership and movement of value; it does not provide a
+The one sentence that governs this document: **UVO provides the mechanism for
+authorised creation, ownership and movement of value; it does NOT provide a
 monetary policy, a unit of account, or a currency.**
 
-A deployment therefore *may* issue a coin, and this specification neither privileges nor forbids
-one. That is a design property of the standard, not a statement of intent by this project: the
-project's own monetary scope is a recorded governance decision (`../../governance/DECISIONS.md`
-GD-0002, with the record at `../../docs/decisions/0002-native-asset-profile.md`), and the reference
+---
+
+## 1. Definitions
+
+Every term this document uses has one meaning. Where a term maps onto code, the
+crate and symbol are named.
+
+- **Asset class** (`uvo_value::AssetClass`) — the namespace that decides which
+  quantities are comparable. Two objects of different asset classes are never
+  fungible, even under one issuer (INV-14). Its fields are
+  `AssetClass { id, symbol, decimals, issuer, domain }`.
+- **AssetClassId** — the identity of an asset class, **derived, not chosen**:
+  `AssetClass::derive_id(symbol, decimals, issuer, domain)` is the
+  domain-separated tagged hash `"UVO/1.0 asset-class"` over those four inputs
+  (VERIFIED, `uvo-value`). The `id`, not the `symbol`, **is** the identity.
+- **symbol** — a short human label (e.g. `TEST`, `EUR`). It is **not** the
+  identity: two classes that share a symbol but differ in issuer or domain are
+  **different** classes with different ids.
+- **decimals** — display precision only (`u8`). **The engine never reads it**
+  (VERIFIED, `uvo-value`); it changes no comparison and no arithmetic.
+- **issuer** — `Option<EntityId>`, the only identity permitted to create units
+  of the class (INV-04). `None` means an **issuerless class** (§2.3), whose
+  supply is permanently zero.
+- **domain** — the `DomainId` the class lives in; part of the class's derived
+  identity, and the only space in which its units are spendable (INV-10).
+- **Quantity** — an exact unsigned 128-bit integer (`uvo_types::Quantity`,
+  wrapping `u128`). **No float exists in any economic field** (UVO-0005b §2).
+- **supply of class `a` in state `S`** — the unspent quantity of that class:
+
+  ```
+  supply(a, S) = Σ { o.amount | o ∈ S.objects, o.asset = a, o.state = Unspent }
+  ```
+
+  This is exactly `uvo_state::State::total_supply(a)` (VERIFIED).
+- **issuance `I_a(T)`** — the total quantity of class `a` **created** by
+  transaction `T`. Non-zero only for an `Issue`.
+- **burn `B_a(T)`** — the total quantity of class `a` **destroyed** by `T`.
+  Non-zero only for a `Burn`/`Consume`, which are **specified, not built**
+  (`docs/limitations.md`); until then `B_a(T) = 0` for every class.
+- **quantity law** — `Q_out(a) = Q_in(a) + I_a(T) − B_a(T)` (§2.4), the
+  per-class conservation statement.
+- **unit of account** — a single common measure in which all prices are
+  expressed. **UVO names none and MUST NOT.**
+- **monetary-neutral** — a property of UVO: the protocol attaches no monetary
+  semantics to any asset class; a class is a namespace, not a promise of money
+  (UVO-0001 §5).
+- **monetary policy** — the deployment-chosen rules: **issuance policy** (who
+  issues, when, how much), **supply cap** (a maximum, or none), **decimals**
+  (display scale), and **issuer model** (single issuer, multi-issuer, or
+  issuerless). UVO decides none of these (§2.1).
+- **conservation** — INV-01: for every applied transaction and every class, the
+  quantity law holds.
+- **double-entry identity** — `Assets = Liabilities + Equity`, read per asset
+  class from the state (UVO-0018b); the accounting face of INV-19 (§2.5).
+
+---
+
+## 2. Normative rules
+
+### 2.1 The axes a deployment decides, and UVO's role on each
+
+UVO is monetary-neutral, so every monetary question is answered by the
+deployment, with counsel where the law requires it. The table is the whole
+contract: for each axis it names who decides, what UVO does, and what UVO
+nevertheless enforces.
+
+| Axis | Decided by | UVO's role | What UVO enforces regardless |
+|---|---|---|---|
+| **Unit of account** | the deployment | names none | nothing — UVO never equates two classes |
+| **Issuance policy** (who, when, how much) | the class issuer and its rule set | models no schedule | authorisation (INV-04) and conservation (INV-01) |
+| **Supply cap** (a maximum, or none) | the deployment | imposes none | only that supply changes by exactly `I_a − B_a` (INV-01) |
+| **Decimals** (display scale) | the deployment | stores `decimals`, never reads it | the engine works in exact `Quantity` only |
+| **Issuer model** (single / multi / issuerless) | the deployment | distinguishes none | an `Issue` requires the class's declared issuer (INV-04) |
+| **Meaning of a unit** (claim, credit, right, token) | the deployment's legal/economic design | reads no meaning | uniform treatment; the protocol never interprets |
+| **Price, peg, interest, FX, yield, collateral** | outside UVO | not modelled | no external read; determinism `F(S,T)=S'` (INV-05) |
+| **Regulatory perimeter of a real monetary asset** | the owner, with counsel | records it as a governance input (§2.6) | never an engineering default |
+
+A deployment therefore MAY issue a coin, and this specification neither
+privileges nor forbids one. The project's own monetary scope is a recorded
+governance decision (`../../governance/DECISIONS.md` GD-0002, record at
+`../../docs/decisions/0002-native-asset-profile.md`), and the reference
 implementation in this repository issues nothing.
 
----
+### 2.2 What UVO MUST NOT decide
 
-## 2. The unit UVO reasons about: the asset class
+- UVO **MUST NOT** name, require or privilege a unit of account.
+- UVO **MUST NOT** ship, privilege or reserve a "native" asset class, a genesis
+  allocation, or a privileged symbol.
+- UVO **MUST NOT** impose a supply cap, an issuance schedule, or any issuance
+  rule beyond the authorisation of INV-04.
+- UVO **MUST NOT** model a price, peg, interest rate, yield, collateral,
+  liquidation, or FX, and **MUST NOT** consult an oracle. The transition
+  performs no external read (INV-05; UVO-0005b §3).
 
-An **asset class** (`uvo-value::AssetClass`) is the namespace that decides which
-quantities are comparable. Two objects of different asset classes are never
-fungible, even if their issuer is the same (INV-14). Its fields are:
+### 2.3 What UVO MUST enforce
 
-| Field | Role |
-|---|---|
-| `id: AssetClassId` | the identity of the class (derived, not chosen) |
-| `symbol: String` | a short human label (e.g. `TEST`, `EUR`); **not** the identity |
-| `decimals: u8` | display precision only — "the engine never sees this" |
-| `issuer: Option<EntityId>` | the identity permitted to issue, when there is one |
-| `domain: DomainId` | the economic domain the class lives in (INV-10) |
+- An `AssetClass` **MUST** be monetary-neutral: no field of it encodes moneyness
+  or a policy. `symbol`, `decimals`, `issuer` and `domain` are its whole content.
+- The engine **MUST NOT** read `decimals` for any decision.
+- An `Issue` **MUST** be signed by the class's declared issuer and **MUST**
+  declare `amount > 0`; otherwise it is refused (INV-04, §3).
+- An issuerless class (`issuer == None`) **MUST** have permanently zero supply:
+  because only `Issue` creates objects and every other instruction consumes
+  existing ones, `apply_issue` refuses an issue on it (VERIFIED, `uvo-execution`).
+  It is a nameable namespace with no monetary semantics.
+- A `Transfer` **MUST** conserve quantity per class (`Σ inputs = Σ outputs`,
+  INV-01) and **MUST NOT** span more than one class (INV-14).
+- Quantities **MUST** be exact integers; no float field is permitted anywhere
+  normative (UVO-0005b §2).
+- An implementation **MUST NOT** sum, compare or convert quantities across asset
+  classes. `balance_of` and `total_supply` are read **per class**.
 
-The identifier is **derived** (VERIFIED, `uvo-value::AssetClass::derive_id`): a
-domain-separated tagged hash `"UVO/1.0 asset-class"` over
-`(symbol, decimals, issuer-or-zero, domain)`. Consequences an implementer must
-hold onto:
+### 2.4 The quantity law, stated per asset class
 
-- The `id`, not the `symbol`, is the identity. Two classes that share a symbol
-  but differ in issuer or domain are **different** classes.
-- Changing any input changes the id; there is no "the same class, renamed".
-
-### 2.1 An asset class carries an issuer and a domain
-
-The issuer is the only identity that may create units of the class (INV-04), and
-the domain is the only space in which those units are spendable (INV-10). Both
-are part of the class's derived identity, so a class is inseparable from *who
-may create it* and *where it lives*.
-
-### 2.2 The issuer field is optional, and an issuerless class cannot be issued
-
-`apply_issue` refuses an issue when `class.issuer == None`, with
-`RejectionCode::UnauthorizedIssuance` and the detail "asset class declares no
-issuer, so nothing may be issued" (VERIFIED, `uvo-execution`). Because only
-`Issue` creates objects and every other instruction consumes existing ones, an
-issuerless class has a **permanently zero supply** under the implemented
-instruction set. It is a nameable namespace with no monetary semantics — useful
-as a schema placeholder or a test fixture, never as a unit of value.
-
-### 2.3 No native token is required
-
-There is:
-
-- **no built-in asset class**, no genesis allocation and no privileged symbol;
-- **no rule** that elevates one class over another;
-- **no requirement** that any class be issued at all.
-
-A conforming deployment satisfies UVO with classes it chooses. The Genesis
-experiment issues exactly one class — `TEST`, `decimals = 0`, `issuer =` the
-emitter identity — and demonstrates the conservation proof `660 + 300 + 40 =
-1000` (VERIFIED, `docs/limitations.md` § *What is demonstrated*). Value in UVO
-is whatever a deployment issues and its participants accept; the protocol
-contributes ownership, authorization and conservation, not a coin.
-
----
-
-## 3. The quantity law, stated per asset class
-
-Define the supply of a class `a` in a state `S`:
-
-```
-supply(a, S) = Σ { o.amount | o ∈ S.objects, o.asset = a, o.state = Unspent }
-```
-
-This is exactly `uvo-state::State::total_supply(a)` (VERIFIED). For a transaction
-`T` applied to `S`, yielding `S'`, the **quantity law** is:
+Define supply as in §1. For a transaction `T` applied to `S`, yielding `S'`:
 
 ```
 Q_out(a) = Q_in(a) + I_a(T) − B_a(T)
 ```
 
-where
-
-- `Q_in(a) = supply(a, S)` — unspent supply before the transaction,
-- `Q_out(a) = supply(a, S')` — unspent supply after it,
-- `I_a(T)` — the total **issued** of class `a` by `T` (non-zero only for an
-  `Issue`; INV-04 decides who may),
-- `B_a(T)` — the total **burned** of class `a` by `T` (non-zero only for a
-  `Burn`/`Consume`, which are specified but **not built** — `docs/limitations.md`).
-
-The law is **per asset class** and is **never global**: quantities of different
-classes do not combine (INV-14).
+where `Q_in(a) = supply(a, S)`, `Q_out(a) = supply(a, S')`, `I_a(T)` is issued
+(non-zero only for `Issue`; INV-04 decides who may), and `B_a(T)` is burned
+(non-zero only for `Burn`/`Consume`, specified but **not built**). The law is
+**per asset class** and is **never global**: quantities of different classes do
+not combine (INV-14).
 
 | Instruction | `I_a` | `B_a` | Effect on supply | Gate |
 |---|---|---|---|---|
-| `Transfer` | 0 | 0 | unchanged: `Q_out(a) = Q_in(a)` | INV-01 (Σ inputs = Σ outputs), INV-03, INV-10 |
+| `Transfer` | 0 | 0 | unchanged: `Q_out(a) = Q_in(a)` | INV-01, INV-03, INV-10 |
 | `Issue` | `amount` | 0 | increases by `amount` | INV-04 (issuer only), `amount > 0` |
 | `Burn` / `Consume` | 0 | `amount` | decreases by `amount` | **specified, not built** |
 
-For a `Transfer` the engine enforces `Σ inputs = Σ outputs` and otherwise returns
-`RejectionCode::ConservationViolation` (VERIFIED, `uvo-execution::apply_transfer`).
-That is INV-01 in code. `I_a` is gated by INV-04: an issue signed by anyone other
-than the class's issuer is refused. Until `Burn`/`Consume` are implemented,
-`B_a(T) = 0` for every class and every transaction.
+For a `Transfer` the engine enforces `Σ inputs = Σ outputs` and otherwise
+returns `RejectionCode::ConservationViolation` (VERIFIED,
+`uvo-execution::apply_transfer`). That is INV-01 in code. Until `Burn`/`Consume`
+are implemented, `B_a(T) = 0` for every class and every transaction.
 
-### 3.1 Why not the quantity equation `MV = PY`
+UVO does **not** model money supply as a lever (the endogenous-money critique,
+`research/web-research.md` §8.1). Supply is an **output of issuance rules and
+authority**, not a dial a central actor turns in isolation. Any study of the
+supply those rules produce belongs to the **simulation harness (UVO-0018)**, and
+even there it studies issuance, not price, demand or stability.
 
-UVO does not model money supply as a lever. Supply is an **output of issuance
-rules and authority**, not a dial a central actor turns in isolation (the
-endogenous-money critique in `research/web-research.md` §8.1). Any "monetary"
-study therefore belongs to the **simulation harness (UVO-0018)**, and even there
-it studies *issuance and credit rules* and the supply they produce — **not**
-price, demand or stability.
+### 2.5 The accounting relationship UVO MUST NOT violate
 
----
+Read per asset class, the state satisfies the double-entry identity
 
-## 4. What counts as "monetary" is a deployment property
+```
+Assets = Liabilities + Equity
+```
 
-The following all have **identical representation** in UVO — they are asset
-classes with an issuer and a domain — and UVO distinguishes none of them:
+equivalently `Σ (signed deltas over all accounts) = 0` for each class after each
+transaction. Because the engine refuses any transaction that does not conserve
+quantity per class (INV-01, `RejectionCode::ConservationViolation`), UVO cannot
+reach a state in which the identity fails. This is **INV-19**, *Accounting
+obligations conserved*; the full posting rules and the mapping live in
+**UVO-0018b** (`spec/economy/accounting.md`). This document states only the
+obligation: a monetary model a deployment builds above UVO **MUST NOT** require
+the protocol to violate `Assets = Liabilities + Equity`.
 
-- a **fiat claim** (a redeemable obligation of the issuer);
-- a **metered service credit** (e.g. compute units; the codai
-  `usage_events` → `wallet_ledger` pipeline is prior art for this shape,
-  `docs/01-research-synthesis.md` §2);
-- a **mutual-credit** or clearing unit between parties;
-- a **security or utility token**;
-- **points**, a loyalty unit, or any other internal accounting token;
-- a **non-monetary right** represented as a transferable object;
-- a claim on a physical commodity.
+### 2.6 Governance recording (SHOULD)
 
-Which of these is "money", and what obligations attach, is a **legal and
-economic** question the deployment answers — not the protocol. This neutrality
-across value types is the niche the research identifies
-(`docs/01-research-synthesis.md` §5).
-
----
-
-## 5. What UVO deliberately does not implement
-
-Stated so an implementer does not build it into the protocol by accident:
-
-- **No reference rate, oracle, peg or price.** The engine performs no external
-  reads; determinism `F(S,T)=S'` forbids it (INV-05).
-- **No interest, yield, collateral or liquidation.**
-- **No monetary-policy rule of any kind** and no privileged issuance schedule.
-- **No unit of account.** UVO never equates two classes; a "conversion" is an
-  application's business, done by exchanging objects, never by arithmetic inside
-  the engine.
-
-A deployment may build any of the above *above* UVO. None of it is part of the
-standard, and none of it changes the canonical wire format (UVO-0002).
+A deployment **SHOULD** record each monetary choice of §2.1 — issuance policy,
+supply cap, decimals, issuer model, and any regulatory classification — as a
+**governance input** with its rationale, not as an engineering default. This is a
+RECOMMENDED practice, not an enforced rule; the protocol enforces only what the
+invariants say.
 
 ---
 
-## 6. The EU regulatory perimeter — a governance decision, with counsel
+## 3. Refusals
 
-Any asset class that is *transferable and references value* may fall inside a
-regulatory perimeter. UVO chooses **none** of that, and an engineer must not
-choose it implicitly.
+Every condition below is one a conforming implementation **MUST** reject. The
+`RejectionCode` is the machine-readable value (`crates/uvo-execution/src/lib.rs`);
+the invariant column names the law protected.
 
-- **MiCA — Regulation (EU) 2023/1114** (*Markets in Crypto-Assets*). Its
-  taxonomy distinguishes **asset-referenced tokens (ART)**, **e-money tokens
-  (EMT**, referencing a single official currency**)**, and **"other
-  crypto-assets"**, alongside the **CASP** authorization regime.
-- **TFR — Regulation (EU) 2023/1113** (the "transfer of funds" / travel rule)
-  extends originator/beneficiary information requirements to crypto-asset
-  transfers.
+| Condition | `RejectionCode` | Invariant |
+|---|---|---|
+| an `Issue` whose signer is not the class's issuer | `UnauthorizedIssuance` | INV-04 |
+| an `Issue` of a class whose `issuer == None` | `UnauthorizedIssuance` | INV-04 |
+| an `Issue` of a class not known in the domain | `UnknownAsset` | INV-04 |
+| an `Issue` with `amount == 0` | `ZeroAmount` | INV-01 / INV-04 |
+| a `Transfer` with `Σ inputs ≠ Σ outputs` | `ConservationViolation` | INV-01 |
+| a `Transfer` whose inputs span more than one asset class | `AssetClassMismatch` | INV-14 |
+| a transaction whose `domain` differs from the state's | `DomainMismatch` | INV-10 |
+| a `Transfer` output with `amount == 0` | `ZeroAmount` | INV-01 |
 
-Citations and the honest caveat that the exact application dates must be
-confirmed on EUR-Lex are in `research/web-research.md` §8.3.
-
-Stated as facts, not as choices this document makes:
-
-- **The Genesis phase launches no token** — no issuance of a real monetary asset,
-  no mainnet, no custody. That keeps UVO outside the perimeter by construction
-  (`docs/00-master-plan.md` D9; `docs/limitations.md` § *Legal and naming*).
-- **A deployment that issues a real monetary asset must decide its perimeter
-  with counsel before it launches**: is the class an EMT, an ART, an "other
-  crypto-asset", or a MiFID instrument? Who is the CASP? What
-  originator/beneficiary data does TFR require on every transfer?
-- **This is a governance decision, recorded as such** — the transcript's
-  UVO-0016 *Governance* and UVO-0019 *Conformance*, and the process in
-  `GOVERNANCE.md`. UVO provides the mechanism (domains, mandates, provenance,
-  conservation); it does **not** assert compliance, and this document is not
-  legal advice.
+No refusal may be defined in terms of a monetary policy: there is no
+`SupplyCapExceeded`, no `ScheduleViolation`, no `PriceOutOfBand`. A monetary rule
+a deployment wants is enforced **above** UVO, by choosing the transactions it
+submits — never by the transition function.
 
 ---
 
-## 7. Consequences for an implementer
+## 4. Worked example
 
-- Do not add a special "native" class. There is none; adding one is a profile
-  decision, not a protocol change.
-- Do not compare, sum or convert across asset classes. Use `balance_of` and
-  `total_supply` **per class** (INV-14).
-- Do not assume an issue exists. A conforming deployment may run with zero
-  issuance for its whole life.
-- If a class your deployment registers represents money, treat §6 as a blocking
-  legal question **before** launch — not a documentation footnote.
-- Enforcement map: **INV-01** per-class conservation, **INV-04** authorized
-  issuance, **INV-10** domain separation, **INV-14** distinct issuers/classes.
+The frozen Genesis scenario (`docs/limitations.md` § *What is demonstrated*),
+seen through this document's lens. One asset class and three instructions:
+
+- **Asset class** — `symbol = "TEST"`, `decimals = 0`, `issuer = E`, one domain
+  `D`. Its id is `AssetClass::derive_id("TEST", 0, E, D)` (a derived value; the
+  id, not the symbol, is its identity).
+- **Actors** — `E` (emitter / issuer), `alice`, `bob`, `provider` (identities).
+
+| # | Instruction | Detail | `I_TEST` | `B_TEST` | `supply(TEST)` after |
+|---|---|---|---|---|---|
+| 0 | (genesis state) | empty domain | — | — | `0` |
+| 1 | `Issue` | `E` → `alice`, `1000 TEST` | `1000` | `0` | `1000` |
+| 2 | `Transfer` | `alice` → `bob`, `300 TEST` | `0` | `0` | `1000` |
+| 3 | `Transfer` | `alice` → `provider`, `40 TEST` (under a delegate mandate) | `0` | `0` | `1000` |
+
+Applying the quantity law `Q_out = Q_in + I − B` per step, class `TEST`:
+
+- step 1: `Q_out = 0 + 1000 − 0 = 1000` ✔
+- step 2: `Q_out = 1000 + 0 − 0 = 1000` ✔
+- step 3: `Q_out = 1000 + 0 − 0 = 1000` ✔
+
+Final positions (VERIFIED, the CLI prints this): **alice `660`**, **bob `300`**,
+**provider `40`**, summing to `1000`; the issuer's liability is `1000`. The
+conservation proof the CLI prints is `660 + 300 + 40 = 1000`.
+
+**Ledger line** (accounting face, UVO-0018b), per class `TEST`:
+
+```
+Issue  1000 TEST → alice          issuer liability +1000 (credit)
+Transfer  300 TEST  alice → bob   alice asset −300, bob asset +300
+Transfer   40 TEST  alice → provider   alice asset −40, provider asset +40
+```
+
+Reading assets and liabilities at the end: `Assets = 1000`,
+`Liabilities = 1000`, `Equity = 0`, so `1000 = 1000 + 0` — the identity of §2.5
+holds, because the engine never accepted a non-conserving step.
 
 ---
 
-## References
+## 5. Testability
+
+This document is falsifiable, and its claims are already pinned by tests. To
+verify that UVO enforces exactly what §2.3 claims (and nothing monetary in
+addition), run:
+
+```
+cargo test -p uvo-execution --test invariants
+```
+
+The assertions that MUST hold, each with its named test
+(`docs/invariants-status.md`):
+
+- **Per-class conservation (INV-01):** `inv01_conservation_positive` accepts a
+  transfer with `Σ inputs = Σ outputs`; `inv01_conservation_negative` refuses one
+  with `Σ inputs ≠ Σ outputs` and `RejectionCode::ConservationViolation`.
+  **Falsifier:** any accepted transfer where `supply(a, S') ≠ supply(a, S)`.
+- **Authorised issuance (INV-04):** `inv04_issuance_positive` accepts an issue by
+  the class issuer; `inv04_issuance_negative` refuses one by any other signer, or
+  one on an issuerless class, with `RejectionCode::UnauthorizedIssuance`.
+  **Falsifier:** a successful issue whose signer is not `class.issuer`.
+- **Class distinctness (INV-14):** `inv14_asset_distinct_positive` /
+  `inv14_asset_distinct_negative` show that two classes with the same symbol but
+  different issuers are distinct and that a cross-class transfer is refused with
+  `AssetClassMismatch`. **Falsifier:** any sum or comparison across two classes
+  that the engine accepts.
+- **Monetary neutrality (INV-05):** `inv05_determinism_negative` holds inputs
+  fixed while varying the process environment and requires the result not to
+  move — there is no external read, and therefore no price, oracle or clock.
+  **Falsifier:** a transition whose result depends on anything but `(S, T, auth)`.
+
+An independent implementation reproduces the same accept/reject verdicts by
+supplying the same `AuthReport` (UVO-0005b §1.3); the frozen vectors are
+`conformance/vectors/rejections.json` for the refusals of §3.
+
+---
+
+## 6. References
 
 - `docs/00-master-plan.md` §1 (what UVO is and is not), §4 (the invariants and
   the quantity law `Q_out = Q_in + I − B`).
-- `docs/invariants-status.md` — INV-01, INV-04, INV-10, INV-14 and their tests.
+- `docs/invariants-status.md` — INV-01, INV-04, INV-10, INV-14, INV-19 and their
+  tests.
 - `docs/limitations.md` — the implemented instruction subset; the no-token,
-  no-mainnet, no-custody position.
-- `docs/glossary.md` — *Asset class*, *Issue*, *Quantity*, *Domain*.
+  no-mainnet, no-custody position; the Genesis conservation proof.
+- `docs/glossary.md` — *Asset class*, *Issue*, *Quantity*, *Domain*, *Commitment*.
+- `spec/foundations/01-value-model.md` (UVO-0001) — the value object and the
+  derived asset-class id.
+- `spec/execution/determinism.md` (UVO-0005b) — no float, no external read.
+- `spec/economy/accounting.md` (UVO-0018b) — the posting rules and INV-19.
+- `spec/economy/simulation.md` (UVO-0018) — the harness that studies the supply
+  an issuance rule set produces.
+- `../../governance/DECISIONS.md` GD-0002, `../../docs/decisions/0002-native-asset-profile.md`
+  — the recorded monetary-scope decision.
 - `research/web-research.md` §8.1 (endogenous money), §8.3 (MiCA, TFR).
-- `docs/01-research-synthesis.md` §2 (metered value prior art), §5 (the niche).
-- `uvo-value::AssetClass`, `uvo-state::{balance_of, total_supply}`,
-  `uvo-execution::{apply_issue, apply_transfer}`.
+- `uvo-value::{AssetClass, AssetClass::derive_id}`,
+  `uvo-state::{balance_of, total_supply}`,
+  `uvo-execution::{apply_issue, apply_transfer, delta, RejectionCode}`.
