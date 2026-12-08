@@ -6,9 +6,11 @@
 //!   and real hybrid signatures — issue, transfer, a revoked device refused, a
 //!   bounded mandate, a double-spend refused, recovery, and the conservation
 //!   proof `660 + 300 + 40 = 1000`.
-//! * `uvo conformance run --file <path>` is the adapter the differential
-//!   harness drives. It reads a vector file and prints a JSON verdict, so an
-//!   independent implementation can be checked against the same frozen bytes.
+//! * `uvo conformance run [--file <path>]` runs the frozen vectors and prints a
+//!   JSON verdict: one file with `--file <file>`, every vector under a directory
+//!   with `--file <dir>`, or the whole `conformance/` corpus with no argument. It
+//!   is also the adapter the differential harness drives, so an independent
+//!   implementation can be checked against the same frozen bytes.
 
 #![forbid(unsafe_code)]
 
@@ -43,11 +45,12 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ConformanceCommand {
-    /// Run one vector file and print a JSON verdict.
+    /// Run vector files and print a JSON verdict.
     Run {
-        /// Path to the vector file (encoding, rejections or scenario).
+        /// A vector file, or a directory of them. Defaults to the whole frozen
+        /// corpus, `conformance/`, so `uvo conformance run` works from the root.
         #[arg(long)]
-        file: String,
+        file: Option<String>,
     },
     /// Run every vector file in a directory tree.
     Verify {
@@ -81,20 +84,26 @@ fn main() -> ExitCode {
             }
         },
         Command::Conformance { what } => match what {
-            ConformanceCommand::Run { file } => match conformance::run_file(&file) {
-                Ok(report) => {
-                    println!("{report}");
-                    if report.contains("\"passed\":false") {
+            ConformanceCommand::Run { file } => {
+                let outcome = match &file {
+                    Some(path) => conformance::run_path(path),
+                    None => conformance::run_default(),
+                };
+                match outcome {
+                    Ok(report) => {
+                        println!("{report}");
+                        if report.contains("\"passed\":false") {
+                            ExitCode::FAILURE
+                        } else {
+                            ExitCode::SUCCESS
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("conformance run failed: {error}");
                         ExitCode::FAILURE
-                    } else {
-                        ExitCode::SUCCESS
                     }
                 }
-                Err(error) => {
-                    eprintln!("conformance run failed: {error}");
-                    ExitCode::FAILURE
-                }
-            },
+            }
             ConformanceCommand::Verify { dir } => match conformance::verify_dir(&dir) {
                 Ok(report) => {
                     println!("{report}");

@@ -102,6 +102,38 @@ fn conformance_refusals_exit_non_zero() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// The bare `conformance run` documented in `AGENTS.md` runs the frozen corpus
+/// from the repository root, and `--file` accepts a directory as well as a file.
+#[test]
+fn conformance_run_defaults_to_the_frozen_corpus() {
+    let root = repo_root();
+    let bare = Command::new(env!("CARGO_BIN_EXE_uvo"))
+        .args(["conformance", "run"])
+        .current_dir(&root)
+        .output()
+        .expect("the CLI runs");
+    assert!(
+        bare.status.success(),
+        "a bare run exited {:?}: {}",
+        bare.status.code(),
+        stderr(&bare)
+    );
+    assert!(stdout(&bare).contains("\"passed\":true"), "{}", stdout(&bare));
+
+    let by_dir = Command::new(env!("CARGO_BIN_EXE_uvo"))
+        .args(["conformance", "run", "--file", "conformance/vectors"])
+        .current_dir(&root)
+        .output()
+        .expect("the CLI runs");
+    assert!(
+        by_dir.status.success(),
+        "a directory run exited {:?}: {}",
+        by_dir.status.code(),
+        stderr(&by_dir)
+    );
+    assert!(stdout(&by_dir).contains("\"passed\":true"), "{}", stdout(&by_dir));
+}
+
 /// `uvo state commitment` prints the commitment of a real snapshot and refuses
 /// a file that is not one.
 #[test]

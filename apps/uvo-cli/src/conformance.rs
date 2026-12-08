@@ -67,11 +67,34 @@ pub fn run_file(path: &str) -> Result<String, String> {
     .to_string())
 }
 
-/// Run every `.json` vector file under `dir`.
+/// Run the vector file, or the directory of them, that `path` names.
+///
+/// A file is run directly; a directory is walked and every vector file under it
+/// is run (a well-formed JSON file that is not a vector is ignored). This is what
+/// makes `uvo conformance run --file conformance/vectors` work as well as
+/// `--file conformance/vectors/encoding.json`.
+pub fn run_path(path: &str) -> Result<String, String> {
+    if Path::new(path).is_dir() {
+        verify_dir(path)
+    } else {
+        run_file(path)
+    }
+}
+
+/// Run the whole frozen corpus, `conformance/`, relative to the current
+/// directory (the repository root, as `AGENTS.md` states).
+///
+/// This is the no-argument form documented in `AGENTS.md`:
+/// `cargo run -p uvo-cli -- conformance run`.
+pub fn run_default() -> Result<String, String> {
+    run_path("conformance")
+}
+
+/// Run every vector file under `dir`.
 pub fn verify_dir(dir: &str) -> Result<String, String> {
     let root = Path::new(dir);
     let mut files = Vec::new();
-    collect_json(root, &mut files)?;
+    collect_vectors(root, &mut files)?;
     files.sort();
     let mut all_passed = true;
     let mut entries = Vec::new();
@@ -96,14 +119,28 @@ pub fn verify_dir(dir: &str) -> Result<String, String> {
     .to_string())
 }
 
-fn collect_json(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+/// Collect the vector files under `dir`: every `.json` that parses to an object
+/// carrying a string `kind`.
+///
+/// A well-formed JSON file with **no** `kind` is not a vector (the harness
+/// manifest `conformance/harness/implementations.json`, for instance) and is
+/// ignored, so the whole `conformance/` tree can be walked. A file that does not
+/// parse, or that carries a `kind` the runner does not know, is still an error:
+/// the rule ignores *non-vectors*, never broken vectors.
+fn collect_vectors(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in fs::read_dir(dir).map_err(|error| format!("read {}: {error}", dir.display()))? {
         let entry = entry.map_err(|error| error.to_string())?;
         let path = entry.path();
         if path.is_dir() {
-            collect_json(&path, out)?;
+            collect_vectors(&path, out)?;
         } else if path.extension().and_then(|e| e.to_str()) == Some("json") {
-            out.push(path);
+            let text = fs::read_to_string(&path)
+                .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let root: Value = serde_json::from_str(&text)
+                .map_err(|error| format!("parse {}: {error}", path.display()))?;
+            if root.get("kind").and_then(Value::as_str).is_some() {
+                out.push(path);
+            }
         }
     }
     Ok(())
@@ -863,6 +900,74 @@ mod tests {
         assert!(error.starts_with("read "), "got {error}");
 
         let _ = fs::remove_dir_all(&scratch);
+    }
+
+    /// Walking the whole corpus runs the vector files and ignores the non-vector
+    /// JSON (the harness manifest). Six frozen vector files, and the manifest is
+    /// not one of them. (`run_default` itself is covered end to end by
+    /// `tests/cli.rs`, which runs the binary with the repository root as cwd.)
+    #[test]
+    fn the_corpus_walk_runs_every_vector_file() {
+        let corpus = repo_root().join("conformance");
+        let report = verify_dir(&corpus.to_string_lossy()).expect("verify_dir succeeds");
+        let verdict: Value = serde_json::from_str(&report).expect("report is JSON");
+        assert_eq!(verdict["passed"].as_bool(), Some(true), "{report}");
+        let files = verdict["files"].as_array().expect("files is an array");
+        assert_eq!(files.len(), 6, "{report}");
+        assert!(
+            !report.contains("implementations.json"),
+            "a non-vector file was run: {report}"
+        );
+    }
+
+    /// `run_path` accepts a single vector file and a directory of them.
+    #[test]
+    fn run_path_accepts_a_file_and_a_directory() {
+        let root = repo_root();
+        let file = root.join("conformance/vectors/encoding.json");
+        let by_file = run_path(&file.to_string_lossy()).expect("a vector file runs");
+        assert!(by_file.contains("\"passed\":true"), "{by_file}");
+
+        let dir = root.join("conformance/vectors");
+        let by_dir = run_path(&dir.to_string_lossy()).expect("a directory runs");
+        let verdict: Value = serde_json::from_str(&by_dir).expect("report is JSON");
+        assert_eq!(verdict["passed"].as_bool(), Some(true), "{by_dir}");
+        assert_eq!(verdict["files"].as_array().map(Vec::len), Some(3), "{by_dir}");
+    }
+
+    /// A directory walk runs the vector files and ignores a well-formed JSON file
+    /// that is not a vector.
+    #[test]
+    fn a_directory_walk_ignores_non_vector_json() {
+        let scratch = repo_root().join("target/conformance-tests/walk");
+        let _ = fs::remove_dir_all(&scratch);
+        fs::create_dir_all(&scratch).expect("scratch dir");
+        fs::write(
+            scratch.join("manifest.json"),
+            r#"{"apiVersion":"uvo.conformance/v1","note":"not a vector"}"#,
+        )
+        .expect("write the manifest");
+        fs::write(
+            scratch.join("vector.json"),
+            r#"{"kind":"encoding","cases":[{"id":"u0","value":{"t":"uint","v":0},"canonical_hex":"00"}]}"#,
+        )
+        .expect("write the vector");
+        let report = verify_dir(&scratch.to_string_lossy()).expect("verify_dir succeeds");
+        let verdict: Value = serde_json::from_str(&report).expect("report is JSON");
+        assert_eq!(verdict["passed"].as_bool(), Some(true), "{report}");
+        assert_eq!(verdict["files"].as_array().map(Vec::len), Some(1), "{report}");
+        let _ = fs::remove_dir_all(&scratch);
+    }
+
+    /// Pointing `--file` at a well-formed JSON file that is not a vector is an
+    /// error, not a silent skip: the skip rule belongs to the directory walk.
+    #[test]
+    fn run_file_on_a_non_vector_is_an_error() {
+        let scratch = repo_root().join("target/conformance-tests/not-a-vector.json");
+        fs::create_dir_all(scratch.parent().expect("a parent")).expect("scratch dir");
+        fs::write(&scratch, r#"{"apiVersion":"uvo.conformance/v1"}"#).expect("write");
+        let error = run_file(&scratch.to_string_lossy()).unwrap_err();
+        assert!(error.contains("unknown vector kind"), "got {error}");
     }
 
     /// Every permission name maps to its own variant; an unknown name is refused
