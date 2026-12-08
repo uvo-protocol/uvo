@@ -6,3 +6,4 @@
 | UVO-0002 | Differential conformance: two independent implementations | done   |       |       |          | 2026-12-07T10:58:42.083Z |       |
 | UVO-0003 | Land UVO notes/ADRs in HIDE, axiom, standard, codai       | done   |       |       |          | 2026-12-07T10:58:44.312Z |       |
 | UVO-0004 | Mutation gate over the library crates and the CLI         | done   |       |       |          | 2026-12-07T19:35:07.607Z |       |
+| UVO-0005 | Mutation gate over the out-of-workspace surfaces          | done   |       |       |          | 2026-12-08T04:16:36.722Z |       |
