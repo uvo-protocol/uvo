@@ -42,6 +42,11 @@ from the repository root) and commit what it emits. The generator is
 deterministic, so a page that changes on every run is a defect in the generator,
 not a reason to edit the output.
 
+CI enforces both halves of this: the `conformance` job regenerates the two pages
+into a temporary directory and fails if they differ from the committed ones, and
+the `site` job runs `pnpm install --frozen-lockfile` and `pnpm build`, so a page
+that no longer builds cannot be merged.
+
 ## Layout
 
 ```
