@@ -1,20 +1,160 @@
 # UVO-0012 — Settlement and atomic exchange
 
-**Status: partial.** The replay binding to `(domain, chain, entrypoint)` is
-implemented and covered by a test. Real **cross-party settlement is not
-implemented**: there is no escrow, no conditional transfer between independent
-parties, no atomic swap and no settlement into external rails. This document
-specifies what exists, profiles the closest transport prior art, and states
-plainly what is missing.
-
-Related: `spec/consensus/domains.md` (UVO-0010, the domain boundary),
-`spec/interoperability/cross-domain-finality.md` (UVO-0015, the finality proof a
-settlement would need), `docs/invariants-status.md` (INV-06, INV-07, INV-10,
-INV-12), `docs/limitations.md`.
+- **Identifier:** UVO-0012
+- **Status:** specified, partial — the replay binding to `(domain, chain, entrypoint)` is implemented and covered by a test; real **cross-party settlement is not implemented**. There is no escrow, no conditional transfer between independent parties, no atomic swap and no settlement into external rails. The normative text below is complete; the build column stays honest where the proof layer is not built.
+- **Normative:** yes — normative for the parts marked *built*; the parts marked *not built* are requirements on a future settlement layer, not descriptions of code.
+- **Scope:** what "settlement" means; atomic local settlement (all-or-nothing); the replay binding to `(domain, chain, entrypoint)`; the settlement finality predicate; what cross-party and cross-domain settlement still lack.
+- **Invariants:** INV-06 (atomicity), INV-07 (history integrity), INV-10 (domain separation), INV-12 (no reuse of finalized transactions); touching INV-01, INV-02, INV-20.
+- **Code:** `uvo-execution` (`apply`, `apply_transfer`, `RejectionCode`), `uvo-transaction` (`Transaction`, `Transaction::id`, `TxBody::instruction`), `uvo-state` (`State::applied`, `State::commitment`), `uvo-storage` (`Store::save_state`, `Store::load_commitment`).
+- **Related:** `spec/consensus/domains.md` (UVO-0010, the domain boundary), `spec/consensus/finality.md` (UVO-0007), `spec/interoperability/cross-domain-finality.md` (UVO-0015, the finality proof a settlement would need), `docs/invariants-status.md`, `docs/limitations.md`.
 
 ---
 
-## 1. What "settlement" means here
+## 1. Definitions
+
+Every term used normatively below.
+
+- **Economic domain** — a separately-finalised economic space (`uvo_types::DomainId`); value and authority do not silently cross between domains (INV-10, INV-20). See UVO-0010.
+- **Chain** — a ledger instance *inside* a domain (`uvo_types::ChainId`).
+- **Settlement** — the point at which a value object has *moved irrevocably*
+  from one party to another and both parties agree the move happened.
+- **Atomicity** — a transfer either happens entirely or not at all; no partial
+  state is observable.
+- **Atomic exchange** — two or more coupled transfers that all commit or all
+  fail; there is no intermediate state in which only one side has moved.
+- **Finality (of a settlement)** — the move cannot be reversed or duplicated
+  afterwards. *Final* is defined per profile in UVO-0007 §1; the local profile's
+  rule is §2.3 below.
+- **Replay binding** — the property that a transaction signed for one
+  `(domain, chain, entrypoint)` cannot be replayed successfully in another,
+  because all three are inside the bytes that are hashed and signed.
+- **Entrypoint** — the instruction variant of a transaction: `TxBody::instruction()`
+  ∈ {`Issue`, `Transfer`, `Delegate`, `RevokeMandate`, `BindIdentity`, `Lock`,
+  `Unlock`} (`crates/uvo-transaction/src/lib.rs`).
+- **TxId** — `Transaction::id`: the SHA-256 over the canonical body.
+- **Transaction log** — the append-only record of transactions
+  (`transactions.log`, `uvo_storage::Store::read_log`).
+- **External rail** — a payment or settlement system outside UVO (the research
+  notes ISO 20022 as the settlement-domain vocabulary such a profile would map to).
+- **Built / partial / not built** — status vocabulary used on every rule in §2.
+
+## 2. Normative rules
+
+The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be interpreted
+as described in RFC 2119. Each rule names its **build status**.
+
+### 2.1 Atomic exchange: all-or-nothing (built, one domain)
+
+- **SR-1** A transaction **MUST** apply as one transition: `apply` **MUST** build
+  the whole successor state `S'` before committing it, and a rejected transaction
+  **MUST** leave `S` unchanged (INV-06). **Built.**
+- **SR-2** A transfer that would change the total of any asset class **MUST** be
+  refused; conservation holds per asset class (INV-01). **Built.**
+- **SR-3** A finalized object **MUST** be consumed at most once; a second spend of
+  the same object **MUST** be refused (INV-02, spent tombstone). **Built.**
+- **SR-4** A multi-input / multi-output transfer **MUST** be all-or-nothing across
+  every input and output; no partially-applied transfer **MAY** be observable
+  (INV-06 — the inputs and outputs are one `apply`). **Built.**
+- **SR-5** An atomic exchange between two *independent principals* (escrow, an
+  atomic swap, a conditional transfer) **MUST** be expressible as transitions that
+  either all commit or none commit, and **MUST** carry the replay binding of §2.2.
+  **Not built** — no escrow, no conditional transfer, no swap exists.
+
+### 2.2 The replay binding to `(domain, chain, entrypoint)` (built)
+
+- **SR-6** A transaction **MUST** declare `domain` and `chain`, and both **MUST**
+  be inside the hashed body; the `entrypoint` **MUST** likewise be inside the
+  hashed body. **Built** — fields 1, 2 and 5 of the six-field map hashed by
+  `Transaction::id` (`crates/uvo-transaction/src/lib.rs`).
+- **SR-7** A signature **MUST** be taken over `Transaction::id`; a signature over
+  the id of a transaction for one domain **MUST NOT** verify against the id of the
+  same transaction addressed to another domain (or carrying another body).
+  **Built.**
+- **SR-8** A consumer **MUST** refuse a transaction whose `domain` differs from the
+  target state's domain (INV-10, `RejectionCode::DomainMismatch`) and a transaction
+  whose `TxId` is already in `State::applied` (INV-12, `RejectionCode::Replay`).
+  **Built.**
+- **SR-9** The id derivation **MUST** be SHA-256 over the canonical encoding of the
+  whole body; a settlement layer **MUST** consume this `TxId` and **MUST NOT**
+  redefine it. **Built** (frozen vector, §5).
+
+### 2.3 The settlement finality predicate (built locally; not built cross-party)
+
+- **SR-10** A move is *settled* for a party only when it is **final** under the
+  party's profile rule (UVO-0007 §1) **and** the party holds evidence the move
+  cannot be duplicated. **Built** for the local profile only (one durable write;
+  `State::applied`; INV-12).
+- **SR-11** A cross-party settlement **MUST** be finalised under a rule the
+  *counterparty* can verify, not one the operator merely asserts. **Not built** —
+  no such rule, proof or verifier exists.
+- **SR-12** A settlement into an external rail **MUST** name its mapping (e.g. the
+  ISO 20022 vocabulary) and **MUST** be a separate profile; the Genesis engine
+  **MUST NOT** be assumed to reach any rail. **Not built.**
+- **SR-13** Time **MUST** be the transaction's `timestamp` field — a value carried
+  in the transaction — never a clock read; the engine has no clock and **MUST NOT**
+  acquire one (INV-05).
+
+## 3. Refusals
+
+A conforming engine **MUST** refuse each row below with a typed rejection, and
+**MUST NOT** partially apply it.
+
+| # | Refused | Reason |
+|---|---|---|
+| R-1 | a transaction whose `domain` differs from the state domain | INV-10 (SR-8) |
+| R-2 | a transaction whose `TxId` is already in `State::applied` | INV-12 (SR-8) |
+| R-3 | a transaction that changes an asset class's total | INV-01 (SR-2) |
+| R-4 | a second spend of a finalized object | INV-02 (SR-3) |
+| R-5 | a transfer that cannot apply in full | INV-06 (SR-1, SR-4) |
+| R-6 | a "settlement" asserted final on the operator's word alone | not a proof (SR-11) |
+| R-7 | a settlement claiming an external rail without a named mapping | SR-12 |
+
+## 4. Worked example
+
+**A replay-bound transaction id over `(domain, chain, entrypoint)`.** The base
+transaction is the UVO-0008 §4 fixture: `domain = [0x01;32]`, `chain = [0x01;32]`,
+`timestamp = 0`, `nonce = 0`, `body = Unlock { lock = [0x01;32] }`, `signers = []`.
+Its 116-byte canonical body and full hex are in UVO-0008 §4.
+
+| transaction | change vs base | `Transaction::id` |
+|---|---|---|
+| base | — | `211e0b6e479a584c280a20eda1dc4b49fdf013cf196874852221e2263e80cbbd` |
+| domain variant | `domain = [0x02;32]` only | `2206e6ece6e61631b40e8262db455e2c0985ae5087c8f459f9f618372041b8fc` |
+| entrypoint variant | body = `Lock { objects = [ObjectId([0x05;32])], reason = "hold", expires_at = None }` only | `54feef9ed0d56edd7c8582d392caeb162b82f915763cbc6549fb13fd18b84ade` |
+
+Both variants produce a **different** id: the domain (field 1) and the entrypoint
+(the body, field 5) are inside the hashed bytes, so a signature over the base id
+does not verify against either variant (SR-6, SR-7). This is the replay binding in
+one table.
+
+**The settlement finality predicate (local profile).** After `Store::save_state`
+returns `Ok`, the state's commitment is the predicate value: a party that holds a
+commitment `H` from `Store::load_commitment` treats a move as settled **iff**
+`state.commitment() == H` (and, in Genesis, exactly one writer exists). This is the
+only predicate that holds today; the cross-party predicate of SR-11 is not built.
+
+## 5. Testability
+
+- **Replay binding, runnable today.** `crates/uvo-transaction/src/lib.rs`
+  (`different_domains_change_the_id`) mutates `domain` and asserts `id_a != a.id()`.
+  A settlement test **MUST** extend this to the entrypoint: build two transactions
+  that differ only in `TxBody` and assert their `id`s differ.
+- **Id vectors.** The three ids in §4 **MUST** be reproducible by any implementation
+  that follows `Transaction::id`; the conformance harness
+  (`node conformance/harness/run.mjs --require-complete`) **MUST** keep the
+  independent implementation in agreement. A settlement layer **MUST** consume this
+  `TxId` derivation, not redefine it.
+- **Atomicity.** `inv06_atomicity_positive` / `inv06_atomicity_negative`
+  (`crates/uvo-execution/tests/invariants.rs`) **MUST** fail if `apply` mutates `S`
+  before validating; any exchange committer **MUST** reuse that all-or-nothing
+  property (SR-1, SR-4).
+- **No-reuse.** `inv12_replay_positive` / `inv12_replay_negative` pin SR-8.
+- **Replay across domains (future).** A test **MUST** present a transaction signed
+  for domain A to a state in domain B and assert `RejectionCode::DomainMismatch`.
+
+---
+
+## 6. What "settlement" means here
 
 In UVO an **economic domain** is a separately-finalised economic space
 (`docs/glossary.md`: *Domain* — value and authority do not silently cross between
@@ -32,7 +172,7 @@ In the Genesis phase UVO demonstrates **atomicity inside one domain** and
 **replay protection**, and it does **not** demonstrate cross-party settlement or
 cross-domain finality.
 
-## 2. What is implemented: atomic local settlement
+## 7. What is implemented: atomic local settlement
 
 - **Atomicity of a local transaction** is INV-06: `apply` builds `S'` completely
   before committing it to `S`, so an accepted transaction is all-or-nothing and a
@@ -50,7 +190,7 @@ This is *local* settlement: one writer, one domain, deterministic. It is the
 foundation a cross-domain settlement would be built on, not the settlement
 itself.
 
-## 3. The replay binding to `(domain, chain, entrypoint)`
+## 8. The replay binding to `(domain, chain, entrypoint)`
 
 The threat is **replay across domains**: a transaction correctly signed for one
 domain being replayed in another, or re-invoked under a different instruction.
@@ -120,7 +260,7 @@ in a different domain or entrypoint*. It does **not** by itself tell a domain
 that value on another domain is gone — that is the cross-domain duplication
 problem (UVO-0015), and it is not solved by the binding alone.
 
-## 4. Prior art: Interledger / ILPv4
+## 9. Prior art: Interledger / ILPv4
 
 **Interledger is the closest existing prior art for "economic domains connected
 by an interoperability protocol".** UVO profiles it as the *transport* it would
@@ -165,7 +305,7 @@ given value object is final on the source ledger and cannot be duplicated on the
 destination. UVO's differentiation is exactly that guarantee, and it is specified
 in UVO-0015 and **not built** (see below).
 
-## 5. What is NOT implemented
+## 10. What is NOT implemented
 
 Stated plainly, so no reader assumes more than the code provides:
 
@@ -181,7 +321,7 @@ Stated plainly, so no reader assumes more than the code provides:
   (INV-20, `apply_transfer` object-domain gate); the engine has no instruction
   that moves an object's value from one domain to another, and so no settlement
   between domains.
-- **No finality proof between domains.** The binding in §3 is local and
+- **No finality proof between domains.** The binding in §8 is local and
   structural. The *proof of finality* that a cross-domain settlement would
   require is specified in UVO-0015 and not implemented.
 - **No time source.** A trustworthy settlement timestamp is the caller's problem;
@@ -190,11 +330,3 @@ Stated plainly, so no reader assumes more than the code provides:
 
 The replay binding is the one part of this specification that is real today; keep
 the two apart when reading the status line.
-
-## 6. Conformance
-
-The id derivation (SHA-256 over the canonical six-field transaction map) and the
-replay-binding behaviour are frozen as vectors under `conformance/` and
-reproduced by the independent implementation
-(`node conformance/harness/run.mjs --require-complete`). A settlement layer built
-on top must consume the same `TxId` derivation, not redefine it.

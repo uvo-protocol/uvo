@@ -1,14 +1,233 @@
 # UVO-0008 — Network foundation
 
 - **Identifier:** UVO-0008
-- **Status:** **not built.** This is a research note. There is no transport, no discovery, no synchronisation and no partition protection. `apps/uvo-node` does not exist; the only application is `apps/uvo-cli`.
+- **Status:** specified, not built — this document is a complete normative specification of the network layer; **none of it is built**. There is no transport, no discovery, no synchronisation and no partition protection. `apps/uvo-node` does not exist; the only application is `apps/uvo-cli`. Every MUST / MUST NOT below is a requirement on a *future conforming peer* (RFC 2119), not a description of running code.
+- **Normative:** yes — normative for any peer that claims UVO network conformance. No such peer exists today.
 - **Scope:** the network layer the protocol will need — node identities, authenticated peer-to-peer transport, discovery, synchronisation, partition protection — written down now so the requirements are explicit, with each part marked built or not built.
 - **Invariants it must preserve once built:** INV-05 (determinism), INV-07 (history integrity), INV-10 (domain separation), INV-12 (no reuse of finalized transactions).
 - **Related:** UVO-0007 (`finality.md`), UVO-0010 (`domains.md`), `docs/00-master-plan.md` §5 (G7 "Network foundation") and §9, `docs/limitations.md`.
 
 ---
 
-## 1. Scope and honest status
+## 1. Definitions
+
+Every term used normatively below. Where a term is fixed elsewhere, this is a
+pointer, not a second source of truth.
+
+- **Node** — a process that participates in a UVO network: it holds a node
+   identity, runs an authenticated transport, and applies UVO transitions to a
+   state it stores. A node is a *role*, not an economic identity (see below). No
+   node exists in Genesis.
+- **Node identity** — the identity a node authenticates with: the **log root** of
+   a HIDE identity (`hide-identity`, pinned `0.10.0`), a hash-linked log of signed
+   device events whose root is a 32-byte value — the same construction that names
+   an economic `EntityId` (UVO-0004; glossary *Identity*, *Entity*).
+- **Peer** — another node a given node is connected to.
+- **Peer authentication** — a challenge–response in which each side proves
+   possession of a device key whose HIDE log root equals the node identity it
+   claims. The proof signature is the HIDE **hybrid suite 1**: Ed25519 + ML-DSA-65,
+   both halves required (glossary *Signature suite*).
+- **Frame** — one application message on the wire: a single canonical CBOR value
+   (UVO-0002, `uvo_format::to_canonical`). The bytes on the wire are byte-identical
+   to the bytes that are hashed and signed.
+- **Message** — the decoded content of a frame.
+- **Synchronisation** — the process by which a joining or recovering peer rebuilds
+   its view of a domain's state, from a transaction-log replay or a snapshot plus
+   commitment.
+- **Partition** — a network condition in which two subsets of nodes cannot
+   communicate; its safety hazard is two conflicting successors of one parent both
+   being finalised.
+- **Commitment** — `uvo_state::State::commitment`, the SHA-256 of the canonical
+   state encoding; the 32-byte value two peers compare to prove they agree on a
+   whole state (glossary *Commitment*).
+- **Built / not built** — *built* means the primitive exists and is tested in the
+   local engine; *not built* means nothing implements it. Every network-layer item
+   below is **not built**.
+
+## 2. Normative rules
+
+The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be interpreted
+as described in RFC 2119. Every rule is a requirement on a **future conforming
+peer**; none is enforced today, because no peer exists. Each rule names the
+primitive it reuses and its build status.
+
+### 2.1 Node identity (not built)
+
+- **NR-1** A node **MUST** authenticate as a HIDE identity log root (a 32-byte
+   `EntityId`-shaped value); it **MUST NOT** present a bare raw key as its identity.
+- **NR-2** A node **MUST** hold its key material as the HIDE hybrid suite (Ed25519
+   **and** ML-DSA-65, suite 1); a node offering only one half is refused (R-2).
+- **NR-3** A node identity **SHOULD** be dedicated to the node role. Where a node
+   identity and an economic identity coincide, the operator **MUST** treat node
+   compromise as value-identity compromise — the blast radius widens. The standard
+   neither requires nor forbids coincidence; it requires the consequence be stated
+   per deployment.
+- **NR-4** A node's identity root **MUST** be stable across device recovery (a
+   recovered node keeps its root; INV-18 is the same property at the identity
+   layer).
+
+### 2.2 Peer authentication (not built)
+
+- **NR-5** Two peers **MUST** perform a mutual challenge–response before any
+   application message; each side **MUST** prove possession of a device key whose
+   log root equals the claimed node identity.
+- **NR-6** A peer **MUST** be dropped — not degraded, not queued — if
+   authentication fails; no unauthenticated application message **MAY** be applied
+   to any state.
+- **NR-7** The challenge **MUST** be bound to the session and **MUST** be
+   single-use; a replayed authentication message **MUST** be refused — INV-12's
+   principle at the transport layer (no reuse of a consumed authenticator).
+- **NR-8** A transport key exchange **SHOULD** be hybrid (X25519 + ML-KEM-768, as
+   HIDE uses); a classical-only key exchange **MUST** be treated as a downgrade
+   relative to the signature layer.
+
+### 2.3 Framing (not built)
+
+- **NR-9** Every application message **MUST** be a single canonical CBOR frame
+   (`uvo_format::to_canonical`); the bytes a peer verifies **MUST** be the bytes it
+   hashed and signed.
+- **NR-10** A frame that is not canonical **MUST** be refused exactly as the local
+   codec refuses non-canonical input (UVO-0002 §4): non-shortest integers,
+   indefinite lengths, unsorted or duplicate keys, floats, forbidden tags, trailing
+   bytes — each a refusal, never a normalisation.
+- **NR-11** A frame **MUST** be bounded: declared string lengths **MUST** be
+   bounded by `MAX_BYTES` and collection item counts by `MAX_ITEMS` (UVO-0002 §8),
+   and nesting depth **MUST** be bounded at the transport boundary; a peer **MUST**
+   refuse a frame that exceeds a bound rather than allocate it.
+- **NR-12** Exactly one message **MUST** occupy one frame; a frame carrying more
+   than one top-level CBOR value **MUST** be refused (UVO-0002 §4.6, C-9).
+
+### 2.4 Synchronisation (not built)
+
+- **NR-13** A peer that replays a transaction log **MUST** verify each
+   transaction's signature and authority and re-apply it with the pure transition
+   (`uvo_storage::Store::read_log` → `apply`); a transaction whose signature does
+   not verify **MUST** be refused, and the log **MUST NOT** be accepted past it.
+- **NR-14** A peer that accepts a snapshot **MUST** recompute its commitment
+   (`State::commitment`) and **MUST** accept it only if the commitment equals a
+   value it already trusts (`uvo_storage::Store::load_commitment`); a snapshot
+   whose commitment does not match **MUST** be refused.
+- **NR-15** A peer that has applied a transaction **MUST** record its `TxId` in
+   `State::applied` and **MUST** refuse a second application (INV-12);
+   synchronisation **MUST NOT** be a path that bypasses the `applied` set.
+- **NR-16** Two peers that have applied the same ordered transactions **MUST**
+   reach the same `State` and the same `State::commitment` (INV-05); a divergence
+   **MUST** be treated as a protocol fault, never reconciled silently.
+
+### 2.5 Partition protection (not built)
+
+- **NR-17** A domain that permits more than one writer **MUST** run an ordering
+   layer whose safety guarantee holds under partition — no two conflicting
+   successors of one parent **MAY** both be final (the per-domain finality rule of
+   UVO-0007, not a property of the transport).
+- **NR-18** A transport **MUST NOT** present two conflicting finalised histories
+   as both acceptable; where a partition heals, the domain's finality rule — not
+   the transport — decides which history survives.
+- **NR-19** Time **MUST** be a value carried in a message (a `timestamp` field),
+   never a clock read; no rule in this document **MAY** consult a wall clock, and no
+   state transition **MAY** read the network (INV-05).
+
+## 3. Refusals
+
+A conforming peer **MUST** refuse each row below with a typed refusal, and **MUST
+NOT** degrade, queue or partially accept it.
+
+| # | Refused input | Reason |
+|---|---|---|
+| R-1 | an application message from an unauthenticated peer | mutual authentication is a precondition (NR-5, NR-6) |
+| R-2 | an authentication proof carrying only one half of the hybrid suite | suite 1 requires Ed25519 **and** ML-DSA-65 (NR-2) |
+| R-3 | a replayed authentication message (challenge reused) | authenticators are single-use (NR-7) |
+| R-4 | a frame that is not canonical CBOR | the wire bytes must equal the hashed bytes (NR-9, UVO-0002) |
+| R-5 | a frame with non-shortest integers, indefinite lengths, unsorted/duplicate keys, floats, a forbidden tag, or trailing bytes | each is a codec refusal (NR-10) |
+| R-6 | a frame exceeding `MAX_BYTES`, `MAX_ITEMS`, or the declared nesting bound | resource-exhaustion guard (NR-11) |
+| R-7 | a frame carrying more than one top-level value | one message per frame (NR-12) |
+| R-8 | a replayed transaction already in `State::applied` | INV-12 (NR-15) |
+| R-9 | a snapshot whose commitment does not match a trusted value | the trust anchor is the commitment (NR-14) |
+| R-10 | a transaction signed for another domain or chain | replay binding (INV-10, INV-12; UVO-0012 §8) |
+| R-11 | a node whose claimed identity root does not match its device keys | NR-1, NR-5 |
+
+## 4. Worked example
+
+**A framed message and its identifier.** The message carries a UVO transaction —
+here an `Unlock`. Because the frame is canonical CBOR, the bytes below are
+simultaneously the wire bytes and the hashed bytes; the transaction id is SHA-256
+over them.
+
+Transaction (the exact fixture of the test `different_domains_change_the_id`,
+`crates/uvo-transaction/src/lib.rs`):
+
+```
+domain    = DomainId([0x01; 32])
+chain     = ChainId([0x01; 32])
+timestamp = 0
+nonce     = 0
+body      = TxBody::Unlock { lock = LockId([0x01; 32]) }
+signers   = []
+```
+
+Canonical encoding (`uvo_format::to_canonical`), 116 bytes, field by field:
+
+```
+a6                          map(6)
+   01 5820 01…(32×01)        field 1: domain
+   02 5820 01…(32×01)        field 2: chain
+   0300                      field 3: timestamp 0
+   0400                      field 4: nonce 0
+   05 a2 0106 02 5820 01…(32×01)
+                                          field 5: body = map(2){1: kind=6 (Unlock), 2: lock}
+   0680                      field 6: signers = [] (array(0))
+```
+
+The full hex (concatenated, no newlines; each `5820` is followed by the 32 bytes
+shown as `01…`):
+
+```
+a6015820010101010101010101010101010101010101010101010101010101010101010102582001010101010101010101010101010101010101010101010101010101010101010300040005a2010602582001010101010101010101010101010101010101010101010101010101010101010680
+```
+
+`Transaction::id` = SHA-256 of those 116 bytes:
+
+```
+211e0b6e479a584c280a20eda1dc4b49fdf013cf196874852221e2263e80cbbd
+```
+
+A conforming peer that receives this frame in a domain other than `[0x01;32]`
+**MUST** refuse it (R-10), because the domain is inside the hashed body.
+
+## 5. Testability
+
+None of this is built, so the falsifier is stated as the **exact assertion a
+future network test MUST make**, using primitives that already exist. The
+network-layer suite is falsified (fails) if any of these does not hold:
+
+- **Frame equality** — the bytes a peer signs and the bytes it sends are
+   byte-identical: `to_canonical(msg) == wire_bytes`. Falsifier: mutate one byte of
+   a valid frame and assert the peer refuses it (the codec already pins this with
+   `single_byte_mutation_is_never_the_same_value`,
+   `crates/uvo-format/tests/properties.rs`).
+- **Message identity** — the id a peer computes over a received transaction equals
+   `Transaction::id` of the sender's transaction. Falsifier: replay the §4 frame
+   and assert the id is `211e0b6e…3e80cbbd`.
+- **Refusal set** — each of R-1 … R-11 is refused with the named typed refusal; a
+   peer that accepts any is non-conforming. R-4/R-5/R-6 reuse the frozen codec
+   vectors in `conformance/vectors/rejections.json`.
+- **Determinism across peers** — after applying the same ordered transactions, two
+   peers report equal `State::commitment` (`crates/uvo-state/src/lib.rs`).
+   Falsifier: apply two different orders and assert the commitments differ.
+- **Log replay** — a peer that replays `Store::read_log`
+   (`crates/uvo-storage/src/lib.rs`) reaches the same state as the writer.
+   Falsifier: tamper with one transaction's signature and assert replay stops there
+   (NR-13).
+
+Until a network exists, the only runnable checks today are the local half —
+`cargo run -p uvo-cli -- genesis` and
+`node conformance/harness/run.mjs --require-complete` — which prove the primitives
+(canonical encoding, ids, commitments, replay) every rule above relies on. They
+prove nothing about a peer, because there is no peer.
+
+---
+
+## 6. Scope and honest status
 
 `docs/00-master-plan.md` §5 places the network layer at **G7 — Network
 foundation**: *"node identities, authenticated P2P, discovery, sync, partition
@@ -26,11 +245,11 @@ protection. *(Bring in consensus only AFTER G1–G6 are solid.)*"*
 > *No network. No P2P transport, no discovery, no synchronisation, no partition
 > protection. `apps/uvo-node` is not implemented in this phase.*
 
-Everything in §§3–7 below is therefore **specified, not built**. Nothing here is
-a "TODO" item hidden in prose; each section names the building blocks that exist
-in the local engine and the parts that do not.
+Everything in §§8–12 below is therefore **specified, not built**. Nothing here is
+an unfinished-work item hidden in prose; each section names the building blocks
+that exist in the local engine and the parts that do not.
 
-## 2. What the local engine already provides to a future network
+## 7. What the local engine already provides to a future network
 
 The network layer is not written from nothing — the local engine already has the
 primitives a synchronising peer needs, and they are the only ones:
@@ -46,7 +265,7 @@ primitives a synchronising peer needs, and they are the only ones:
 What is missing is the layer that carries these between machines. The primitives
 are necessary and not sufficient.
 
-## 3. Node identities (specified, not built)
+## 8. Node identities (specified, not built)
 
 A network node is itself an identity. The intended construction is to **reuse HIDE**
 (`hide-identity`, pinned `0.10.0`, UVO-0004) rather than invent a node key scheme:
@@ -64,7 +283,7 @@ from any economic identity, or may coincide with one (the security consequences
 differ — a node key that is also a value-owning identity widens the blast radius
 of a node compromise).
 
-## 4. Authenticated peer-to-peer transport (specified, not built)
+## 9. Authenticated peer-to-peer transport (specified, not built)
 
 Requirements such a transport must meet:
 
@@ -86,7 +305,7 @@ Requirements such a transport must meet:
 handshake exists. A candidate direction (QUIC with a hybrid TLS 1.3 group) is a
 research note, not a decision.
 
-## 5. Discovery (specified, not built)
+## 10. Discovery (specified, not built)
 
 Three families exist; UVO commits to none:
 
@@ -102,7 +321,7 @@ Three families exist; UVO commits to none:
 coupled to the admission model: an open discovery method without Sybil resistance
 is an open invitation to eclipse.
 
-## 6. Synchronisation (specified, not built)
+## 11. Synchronisation (specified, not built)
 
 A joining or recovering peer must rebuild its view of a domain's state. The
 existing design offers two mechanisms, neither of which is wired to a network:
@@ -121,7 +340,7 @@ existing design offers two mechanisms, neither of which is wired to a network:
 no fork-choice or gap-filling rule. What exists is only the ability to encode,
 commit and replay a state *locally*.
 
-## 7. Partition protection (specified, not built)
+## 12. Partition protection (specified, not built)
 
 Under a network partition, the danger is that the two sides each finalise a
 conflicting successor of the same parent, and the conflict must later be resolved
@@ -131,7 +350,7 @@ being final. There is no ordering layer, so there is nothing to protect against
 today; the requirement is recorded here so that no future network is built without
 it. **Not built.**
 
-## 8. Why consensus and network are deliberately deferred
+## 13. Why consensus and network are deliberately deferred
 
 The master plan is explicit (`docs/00-master-plan.md` §5): *"Bring in consensus only
 AFTER G1–G6 are solid."* The reasoning, stated as the project holds it:
@@ -146,13 +365,13 @@ AFTER G1–G6 are solid."* The reasoning, stated as the project holds it:
    same transitions* (`docs/00-master-plan.md` §11). That gate is met — or not — on
    frozen conformance vectors, not over a network.
 3. **The local registry is a legitimate, complete profile.** A bank, a device or a
-   single operator may run UVO as a local service with the guarantees of §2 and
+single operator may run UVO as a local service with the guarantees of §7 and
    `finality.md` §2, and never need a network at all.
 
 A network multiplies the failure surface; it must be added to a proven core, not
 used to discover one.
 
-## 9. Requirements the network layer must preserve (the acceptance test for G7)
+## 14. Requirements the network layer must preserve (the acceptance test for G7)
 
 When the network layer is built, it is correct only if all of the following still
 hold across peers, verified by tests, not asserted:
@@ -172,7 +391,7 @@ hold across peers, verified by tests, not asserted:
 
 None of these is enforced over a network today, because there is no network.
 
-## 10. Code map
+## 15. Code map
 
 | Concept | Symbol | State |
 |---|---|---|
