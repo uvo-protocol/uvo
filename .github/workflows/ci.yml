@@ -87,6 +87,12 @@ jobs:
           UVO_CLI_BIN: ${{ github.workspace }}/target/release/uvo
         run: node conformance/harness/run.mjs --require-complete
 
+      - name: Specification-Ready gate
+        # Level 2 of docs/00-master-plan.md §11 / governance/LEVELS.md: every
+        # document in spec/registry.json is at least `specified`, with no placeholders.
+        # A level holds only if a command shows it — this is that command.
+        run: node scripts/check-spec-status.mjs
+
   mutation:
     name: mutation testing (blocking)
     runs-on: ubuntu-latest
