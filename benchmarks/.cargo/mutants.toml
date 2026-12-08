@@ -1,0 +1,29 @@
+examine_globs = ["src/main.rs"]
+output = "target"
+minimum_test_timeout = 60.0
+
+# Mutants that are PROVABLY EQUIVALENT -- swapping the code cannot change any
+# value this harness returns or prints, so no test can ever kill them.
+#
+#   * `replace < with <= in run_state_growth`: the guard is
+#         if next_target < targets.len() && step == targets[next_target]
+#     and the second operand indexes `targets[next_target]`. So `<` and `<=` can
+#     only differ on an iteration whose body is reached with
+#     `next_target == targets.len()`: there `<=` would evaluate
+#     `targets[targets.len()]` and panic. That state is unreachable. `next_target`
+#     only advances when `step == targets[next_target]`, and `step` strictly
+#     increases, so it reaches `targets.len()` only if
+#     `targets[0] < targets[1] < ... < targets[len-1]`; in that case
+#     `targets[len-1]` is the maximum, the final increment happens on the last
+#     iteration (`step == max`), and the loop then ends -- the guard is never
+#     evaluated with `next_target == len`. Hence `<` and `<=` are the same
+#     function. Verified by brute force over every target array of length 0..=5
+#     with values 1..=6 (9 331 arrays): zero output differences, zero panics.
+#
+# The nonce-arithmetic mutants (`1_000_000 + i`, `2_000_000 + i`,
+# `3_000_000 + step`) are deliberately NOT listed here: they are not equivalent
+# (they change the transaction's nonce, hence its id), they simply cannot be
+# observed by this harness -- reported as survivors instead of excluded.
+exclude_re = [
+	'replace < with <= in run_state_growth',
+]

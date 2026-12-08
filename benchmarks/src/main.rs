@@ -136,6 +136,27 @@ fn state_with_objects(n: usize) -> (State, Vec<ObjectId>) {
 // Transaction builders.
 // ---------------------------------------------------------------------------
 
+// The nonce policy: every benchmark transaction must be distinct (a repeated id
+// is refused as a replay) and must never collide with a nonce a real scenario
+// uses. One fixed base per section plus the iteration index. It is a named
+// function so the offset arithmetic is pinned by a test instead of being buried
+// inside a timing loop that no assertion could reach.
+
+/// Nonce for iteration `i` of the `Issue` throughput run.
+fn issue_nonce(i: usize) -> u64 {
+    1_000_000 + i as u64
+}
+
+/// Nonce for iteration `i` of the `Transfer` throughput run.
+fn transfer_nonce(i: usize) -> u64 {
+    2_000_000 + i as u64
+}
+
+/// Nonce for `step` of the state-growth chain.
+fn growth_nonce(step: usize) -> u64 {
+    3_000_000 + step as u64
+}
+
 /// An `Issue` transaction: the issuer mints `AMOUNT` of the asset to the
 /// recipient. `nonce` keeps successive transactions distinct (no replay).
 fn issue_tx(nonce: u64) -> Transaction {
@@ -222,7 +243,7 @@ fn bench_apply_issue(n: usize, iters: usize) -> f64 {
     let (state, _ids) = state_with_objects(n);
     let report = auth();
     let txs: Vec<Transaction> = (0..iters)
-        .map(|i| issue_tx(1_000_000 + i as u64))
+        .map(|i| issue_tx(issue_nonce(i)))
         .collect();
 
     let start = Instant::now();
@@ -239,7 +260,7 @@ fn bench_apply_transfer(n: usize, iters: usize) -> f64 {
     let (state, ids) = state_with_objects(n);
     let report = auth();
     let txs: Vec<Transaction> = (0..iters)
-        .map(|i| transfer_tx(2_000_000 + i as u64, ids[i % n]))
+        .map(|i| transfer_tx(transfer_nonce(i), ids[i % n]))
         .collect();
 
     let start = Instant::now();
@@ -304,7 +325,7 @@ fn run_state_growth(targets: &[usize]) -> Vec<(usize, usize)> {
     let mut next_target = 0usize;
 
     for step in 1..=max {
-        let tx = transfer_tx(3_000_000 + step as u64, current);
+        let tx = transfer_tx(growth_nonce(step), current);
         let next = apply(&state, &tx, &report).expect("growth transfer must apply");
         state = next;
         current = derive_object_id(asset().id, AMOUNT, holder_id(), tx.id(), 0);
@@ -387,4 +408,190 @@ fn main() {
     println!("{:<32} {:>12} bytes", "canonical size", quantity_size);
     println!("{:<32} {:>12.3} µs", "to_canonical(quantity)", microseconds(quantity_encode));
     println!("{:<32} {:>12.3} µs", "from_canonical(quantity)", microseconds(quantity_decode));
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests — the mutation-testing oracle for this binary crate.
+//
+// `#[cfg(test)]` code is never mutated, so these tests exist purely to pin the
+// helpers above. They assert exact values (and rely on the panics that a wrong
+// index, a wrong arithmetic operator or an unsigned underflow produce), so a
+// mutant that changes a helper's behaviour fails here. The `main` entry point
+// is covered end to end by `tests/cli.rs`, which spawns the built binary.
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // -- nonce policy ------------------------------------------------------
+
+    #[test]
+    fn benchmark_nonces_are_distinct_and_offset() {
+        // Each section has its own base, and consecutive iterations differ by one.
+        assert_eq!(issue_nonce(0), 1_000_000);
+        assert_eq!(issue_nonce(1), 1_000_001);
+        assert_eq!(issue_nonce(1_000), 1_001_000);
+        assert_eq!(transfer_nonce(0), 2_000_000);
+        assert_eq!(transfer_nonce(1), 2_000_001);
+        assert_eq!(growth_nonce(1), 3_000_001);
+        assert_eq!(growth_nonce(2), 3_000_002);
+        // Successive nonces never repeat within a run.
+        assert_ne!(issue_nonce(1), issue_nonce(2));
+        assert_ne!(transfer_nonce(1), transfer_nonce(2));
+        assert_ne!(growth_nonce(1), growth_nonce(2));
+    }
+
+    // -- median ------------------------------------------------------------
+
+    #[test]
+    fn median_empty_is_zero() {
+        assert_eq!(median(Vec::new()), Duration::ZERO);
+    }
+
+    #[test]
+    fn median_of_single_sample() {
+        assert_eq!(
+            median(vec![Duration::from_micros(7)]),
+            Duration::from_micros(7)
+        );
+    }
+
+    #[test]
+    fn median_odd_count_unsorted() {
+        // n = 3 -> the middle element of the sorted samples (20), not an average.
+        let m = median(vec![
+            Duration::from_micros(30),
+            Duration::from_micros(10),
+            Duration::from_micros(20),
+        ]);
+        assert_eq!(m, Duration::from_micros(20));
+    }
+
+    #[test]
+    fn median_odd_count_five() {
+        // n = 5, so `n % 2 == 1` must pick the middle sample; a mutant that
+        // sends n = 5 down the even branch would average 10 and 20 into 15.
+        let m = median(vec![
+            Duration::from_micros(0),
+            Duration::from_micros(10),
+            Duration::from_micros(20),
+            Duration::from_micros(30),
+            Duration::from_micros(40),
+        ]);
+        assert_eq!(m, Duration::from_micros(20));
+    }
+
+    #[test]
+    fn median_even_count_four() {
+        // n = 4 -> the mean of the two middle samples: (10 + 20) / 2 = 15.
+        // The values are chosen so any wrong index or operator changes 15.
+        let m = median(vec![
+            Duration::from_micros(0),
+            Duration::from_micros(10),
+            Duration::from_micros(20),
+            Duration::from_micros(30),
+        ]);
+        assert_eq!(m, Duration::from_micros(15));
+    }
+
+    #[test]
+    fn median_even_count_two() {
+        let m = median(vec![Duration::from_micros(10), Duration::from_micros(30)]);
+        assert_eq!(m, Duration::from_micros(20));
+    }
+
+    // -- microseconds ------------------------------------------------------
+
+    #[test]
+    fn microseconds_scales_seconds_to_micros() {
+        assert_eq!(microseconds(Duration::from_secs(1)), 1_000_000.0);
+        assert_eq!(microseconds(Duration::from_micros(5)), 5.0);
+        assert_eq!(microseconds(Duration::ZERO), 0.0);
+    }
+
+    // -- throughput_iters --------------------------------------------------
+
+    #[test]
+    fn throughput_iters_steps_down_at_the_boundaries() {
+        assert_eq!(throughput_iters(0), 5_000);
+        assert_eq!(throughput_iters(100), 5_000);
+        assert_eq!(throughput_iters(101), 2_000);
+        assert_eq!(throughput_iters(1_000), 2_000);
+        assert_eq!(throughput_iters(1_001), 500);
+        assert_eq!(throughput_iters(10_000), 500);
+    }
+
+    // -- fixtures ----------------------------------------------------------
+
+    #[test]
+    fn auth_verifies_exactly_the_declared_signers() {
+        let report = auth();
+        assert!(report.is_verified(issuer_id(), issuer_dev()));
+        assert!(report.is_verified(holder_id(), holder_dev()));
+        // The recipient never signs, so its device must not be trusted.
+        assert!(!report.is_verified(recipient_id(), DeviceId::from_bytes([31u8; 32])));
+    }
+
+    // -- apply throughput --------------------------------------------------
+
+    #[test]
+    fn issue_throughput_is_positive() {
+        // A single apply is far faster than one per second, so the real
+        // throughput is well above 1.0. A mutant returning a constant (0/1/-1)
+        // or a bogus ratio (`%` / `*` instead of `/`) lands at or below 1.0.
+        assert!(bench_apply_issue(0, 1) > 1.0);
+    }
+
+    #[test]
+    fn transfer_throughput_is_positive() {
+        assert!(bench_apply_transfer(2, 1) > 1.0);
+    }
+
+    #[test]
+    fn transfer_index_stays_within_bounds() {
+        // `ids[i % n]` must wrap; `% -> /` and `% -> +` index past the end of
+        // the id vector and panic.
+        assert!(bench_apply_transfer(2, 5_000) > 1.0);
+    }
+
+    // -- latency helpers ---------------------------------------------------
+
+    #[test]
+    fn tx_id_latency_is_positive() {
+        let tx = transfer_tx(1, ObjectId::from_bytes([9u8; 32]));
+        assert!(bench_tx_id(&tx, 5) > Duration::ZERO);
+    }
+
+    #[test]
+    fn canonical_latency_is_positive() {
+        let tx = transfer_tx(1, ObjectId::from_bytes([9u8; 32]));
+        let (encode, decode) = bench_canonical(&tx, 5);
+        assert!(encode > Duration::ZERO);
+        assert!(decode > Duration::ZERO);
+    }
+
+    // -- state growth ------------------------------------------------------
+
+    #[test]
+    fn state_growth_reports_each_target() {
+        let out = run_state_growth(&[1, 3]);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].0, 1);
+        assert_eq!(out[1].0, 3);
+        assert!(out[0].1 > 0);
+        // The state grows with every transfer in the chain.
+        assert!(out[1].1 > out[0].1);
+    }
+
+    // -- large quantity codec ----------------------------------------------
+
+    #[test]
+    fn large_quantity_canonical_size() {
+        // u128::MAX needs a CBOR bignum: tag(2) + 1-byte length(16) + 16 bytes
+        // = 18 bytes. A mutant that returns a constant 0 or 1 is caught here.
+        let (size, encode, decode) = bench_large_quantity(1);
+        assert_eq!(size, 18);
+        assert!(encode > Duration::ZERO);
+        assert!(decode > Duration::ZERO);
+    }
 }
