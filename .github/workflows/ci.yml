@@ -198,7 +198,11 @@ jobs:
         run: node scripts/check-mutants-surfaces.mjs
 
   codwen:
-    name: ledger + Codwen checks (skipped when the CLI is absent)
+    # Ledger + Codwen Standard facets. @codwen/standard is a PUBLIC npm package
+    # (published under the @codwen scope with OIDC), so the facets run for real
+    # here. An earlier revision skipped them on the mistaken assumption that the
+    # package lived in a private registry; corrected 2026-12-08.
+    name: ledger + Codwen checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -212,23 +216,18 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Install the Codwen Standard CLI
+        # Pinned so a new release cannot silently change the gate; bump to adopt.
+        # Installed before the ledger gate so that gate also sees the real CLI.
+        run: npm install --global @codwen/standard@1.9.0
+
       - name: Ledger gate
-        # scripts/check-ledger.mjs already exits 0 when @codwen/standard cannot
-        # be found; running it is safe on a runner without the CLI.
         run: node scripts/check-ledger.mjs
 
-      - name: Codwen facet checks (only when @codwen/standard is reachable)
-        # @codwen/standard ships from a private registry, so it is normally NOT
-        # installed on a public runner. We detect it explicitly and report the
-        # skip in the job log: the checks are not run, and that is stated - not
-        # passed silently.
+      - name: Codwen facet checks
+        # The repository must satisfy its own standard. These run for real: a
+        # failure fails the job, and nothing here is skipped or swallowed.
         run: |
           set -euo pipefail
-          CLI="$(node -e "try{const p=require('path');console.log(p.join(p.dirname(require.resolve('@codwen/standard/package.json')),'bin','codwen.mjs'))}catch{process.exit(0)}" 2>/dev/null || true)"
-          if [ -z "${CLI:-}" ] || [ ! -f "$CLI" ]; then
-            echo "::notice title=Codwen facet checks SKIPPED::@codwen/standard is not installed on this runner (it ships from a private registry). The ledger gate already ran above and no-op'd; the Codwen 'validate' and 'check' facets were NOT run. Install @codwen/standard (or set CODWEN_STANDARD to the CLI path) to enable them. This is reported on purpose, not silently passed."
-            exit 0
-          fi
-          echo "Using @codwen/standard at $CLI"
-          node "$CLI" validate --root .
-          node "$CLI" check --root .
+          codwen validate --root .
+          codwen check --root .
