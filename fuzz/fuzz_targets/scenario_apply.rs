@@ -23,29 +23,7 @@ use uvo_transaction::{Output, SignerRef, Transaction, TxBody};
 use uvo_types::{ChainId, DeviceId, DomainId, EntityId, Hash32, Quantity};
 use uvo_value::{derive_object_id, AssetClass};
 
-/// Build a 32-byte identifier whose first byte is `tag` and whose remaining 31
-/// bytes come from the fuzzer. Distinct tags keep the roles separable (so an
-/// issuer can never coincide with a holder), and drawing from the bytes keeps
-/// the scenario input-dependent without ever failing to construct a valid id.
-fn id_bytes(tag: u8, data: &[u8]) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    out[0] = tag;
-    for (slot, byte) in out[1..].iter_mut().zip(data.iter()) {
-        *slot = *byte;
-    }
-    out
-}
-
-/// A strictly positive amount drawn from the fuzzer. Non-zero so `Issue` and
-/// `Transfer` are actually exercised, and bounded to fit in `u64` so the sums
-/// the engine performs can never overflow `u128`.
-fn amount_from(data: &[u8]) -> Quantity {
-    let mut raw = 0u64;
-    for byte in data.iter().take(8) {
-        raw = (raw << 8) | u64::from(*byte);
-    }
-    Quantity::new(u128::from(raw) + 1)
-}
+use uvo_fuzz::{amount_from, id_bytes};
 
 fuzz_target!(|data: &[u8]| {
     let domain = DomainId::from_bytes(id_bytes(1, data));

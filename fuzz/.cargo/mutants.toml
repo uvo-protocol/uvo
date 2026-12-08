@@ -1,0 +1,61 @@
+# cargo-mutants configuration for the `uvo-fuzz` crate.
+#
+# A SURVIVING mutant is behaviour no test pins: the code changed and every test
+# still passed. The fuzz targets themselves are driven by libFuzzer, not by
+# `cargo test` -- every `[[bin]]` is `test = false` and its code sits behind a
+# `#![no_main]` `fuzz_target!` macro -- so before this crate had a library,
+# `cargo test` ran ZERO tests and every mutant survived with no oracle.
+#
+# The crate's testable logic is the three shared helpers in `src/lib.rs`
+# (`id_bytes`, `amount_from`, `scratch_dir`), which the two targets that need
+# them now import instead of copy-pasting. `cargo test` exercises them (see the
+# `#[cfg(test)] mod tests` in that file), so a mutated helper fails a test
+# instead of surviving.
+#
+# The target *bodies* stay inline inside their `fuzz_target!` closures on
+# purpose: as a plain `fn ...()` returning `()`, a body becomes a "replace with
+# `()`" mutation target -- a no-op no test can distinguish -- so moving them here
+# would only add unkillable mutants. They are exercised by the fuzzer itself
+# against the same, separately gated, library crates. The mutation targets are
+# therefore the library sources only -- never the tests, which are the oracle.
+#
+# Run it from this directory:
+#
+#   cargo mutants --timeout 120
+#
+# There is NO `timeout` key (cargo-mutants 27.1.0 rejects it as an unknown
+# field): the per-mutant wall-clock bound is the `--timeout` CLI flag.
+#
+# `test_package` is deliberately NOT set: this is a single-package workspace, so
+# cargo-mutants already runs exactly this package's tests for each mutant.
+examine_globs = [
+  "src/lib.rs",
+]
+
+# Mutants that are PROVABLY EQUIVALENT -- changing the code cannot change any
+# observable behaviour, so no test can ever kill them.
+#
+#   * `replace | with ^ in amount_from`: the expression is
+#     `raw = (raw << 8) | u64::from(*byte)`. `raw << 8` shifts `raw` left by a
+#     whole byte, so the low 8 bits of `(raw << 8)` are always zero, while
+#     `u64::from(*byte)` is at most 0xFF and therefore occupies only the low 8
+#     bits. The two operands' set bits never overlap, and `|` and `^` agree
+#     exactly when the operands are bit-disjoint. So `|` and `^` produce the same
+#     u64 -- hence the same `Quantity` -- for every input, at every loop
+#     iteration. (`| -> &` is a real change and IS caught: ANDing a value whose
+#     low byte is zero with a byte yields 0.)
+#
+# Nothing in `amount_from`'s behaviour is left unpinned by excluding this: every
+# other mutant of the function, and of `id_bytes` and `scratch_dir`, is killed by
+# the tests in `src/lib.rs`.
+exclude_re = [
+  'replace \| with \^ in amount_from',
+]
+
+# Write the generated report under /target/, which the repository already
+# ignores; a bare mutants.out/ in the crate root would not be ignored.
+output = "target"
+
+# A floor on the auto-computed test timeout, so a fast test binary is given a
+# little room before a slow run is called a timeout rather than a hang.
+minimum_test_timeout = 60.0

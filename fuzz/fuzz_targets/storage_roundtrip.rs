@@ -25,44 +25,12 @@
 
 use libfuzzer_sys::fuzz_target;
 use std::fs;
-use std::path::PathBuf;
 use uvo_state::State;
 use uvo_storage::Store;
-use uvo_types::{DomainId, EntityId, ObjectId, Quantity, TxId};
+use uvo_types::{DomainId, EntityId, ObjectId, TxId};
 use uvo_value::{AssetClass, ObjectState, ValueObject};
 
-/// A 32-byte identifier whose first byte is `tag` and whose remaining 31 bytes
-/// come from the fuzzer, so distinct roles never coincide and construction never
-/// fails.
-fn id(tag: u8, data: &[u8]) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    out[0] = tag;
-    for (slot, byte) in out[1..].iter_mut().zip(data.iter()) {
-        *slot = *byte;
-    }
-    out
-}
-
-/// A strictly positive amount drawn from the fuzzer, bounded to fit in `u64` so
-/// the sums the store compares can never overflow `u128`.
-fn amount_from(data: &[u8]) -> Quantity {
-    let mut raw = 0u64;
-    for byte in data.iter().take(8) {
-        raw = (raw << 8) | u64::from(*byte);
-    }
-    Quantity::new(u128::from(raw) + 1)
-}
-
-/// A per-input, per-process scratch directory under the system temp directory.
-/// Deterministic in the input (no clock, no randomness) and unique per process.
-fn scratch_dir(data: &[u8]) -> PathBuf {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in data {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    std::env::temp_dir().join(format!("uvo-fuzz-storage-{}-{hash:016x}", std::process::id()))
-}
+use uvo_fuzz::{amount_from, id_bytes as id, scratch_dir};
 
 fuzz_target!(|data: &[u8]| {
     let dir = scratch_dir(data);

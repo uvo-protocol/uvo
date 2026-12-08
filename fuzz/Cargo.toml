@@ -13,6 +13,16 @@ cargo-fuzz = true
 # reason, so this is its own workspace with its own lockfile.
 [workspace]
 
+# The shared helpers live in a library so `cargo test` (and
+# therefore `cargo mutants`) can run a real oracle over them: a `[[bin]]` with
+# `test = false` whose code sits behind a `#![no_main]` `fuzz_target!` macro is
+# invisible to the test harness. The target bodies stay inline in the binaries
+# (moving them here would turn each into a "replace with `()`" no-op mutant).
+# The library depends on none of `libfuzzer-sys`, so it compiles on stable.
+[lib]
+name = "uvo_fuzz"
+path = "src/lib.rs"
+
 [dependencies]
 # Pinned exactly: the fuzzed dependency set has to be the committed one, or a
 # finding (or its absence) may belong to a transitive version nobody ships.
