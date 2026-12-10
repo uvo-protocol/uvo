@@ -138,11 +138,15 @@ caught.
 The 73 unviable mutants are all the same mutator family -- "replace the body
 with a `Default::default()`-based value" -- applied to a function whose return
 type has no `Default` (`Device`, `Identity`, `Signature`, `VerifyingIdentity`,
-`TxBody`, `&ValueObject`, and the id newtypes, none of which derive it). They
-are not a test-quality signal: there is no behaviour to pin, because the mutant
-does not compile. The one added by the BURN/CONSUME wave is
+`TxBody`, `&ValueObject`, `Leg`, `AssetClassId`, and the id newtypes, none of
+which derive it). They are not a test-quality signal: there is no behaviour to
+pin, because the mutant does not compile. The one added by the BURN/CONSUME wave is
 `resolve_destroyable -> Ok(vec![Box::leak(Box::new(Default::default()))])`, which
-cannot compile because `&ValueObject` has no `Default`.
+cannot compile because `&ValueObject` has no `Default`. The two added by the
+EXCHANGE wave (GD-0006) are `resolve_leg -> Ok(Default::default())` (its
+`AssetClassId` result has no `Default`) and
+`run_scenario::build_exchange_leg -> Ok(Default::default())` (its `Leg` result
+has none either).
 
 The 683 generated mutants include the **22 the BURN/CONSUME wave added**
 (GD-0004): `apply_burn`, `apply_consume`, `resolve_destroyable`, the
