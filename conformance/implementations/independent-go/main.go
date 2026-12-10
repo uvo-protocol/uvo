@@ -551,6 +551,7 @@ const (
 	kindUnlock        = 6
 	kindBurn          = 7
 	kindConsume       = 8
+	kindRedeem        = 9
 )
 
 type recipient struct {
@@ -801,6 +802,15 @@ func encTxBody(e *encoder, b *txBody) {
 		e.mp(2)
 		e.uint(1)
 		e.uint(kindConsume)
+		e.uint(2)
+		e.arr(len(b.objects))
+		for _, o := range b.objects {
+			e.bytesOf(hx(o))
+		}
+	case "Redeem":
+		e.mp(2)
+		e.uint(1)
+		e.uint(kindRedeem)
 		e.uint(2)
 		e.arr(len(b.objects))
 		for _, o := range b.objects {
@@ -1093,6 +1103,8 @@ func apply(s *state, t *tx, auth map[string]bool) (*state, error) {
 		err = burn(s, n, t, t.body)
 	case "Consume":
 		err = consume(s, n, t, t.body)
+	case "Redeem":
+		err = redeem(s, n, t, t.body)
 	default:
 		err = fmt.Errorf("unknown body kind %q", t.body.kind)
 	}
@@ -1455,6 +1467,55 @@ func consume(st *state, next *state, t *tx, body *txBody) error {
 	}
 	if !identityAuthorised(st, owner, t.signers) {
 		return rej("NoAuthority", "only the owner may consume")
+	}
+	for _, id := range body.objects {
+		if o, ok := next.objects[id]; ok {
+			o.state = 1
+		}
+	}
+	return nil
+}
+
+// redeem returns a claim to its issuer. It is a two-sided discharge: the holder
+// surrenders (the Redeem right) and the issuer honours the claim, so BOTH must
+// sign -- the one rule that distinguishes it from BURN (issuer only) and CONSUME
+// (owner only). The class must name an issuer; one class and one owner per
+// redemption; the covered objects become spent, so the supply falls.
+func redeem(st *state, next *state, t *tx, body *txBody) error {
+	resolved, err := resolveDestroyable(st, t, body.objects)
+	if err != nil {
+		return err
+	}
+	asset := ""
+	haveAsset := false
+	owner := ""
+	haveOwner := false
+	for _, obj := range resolved {
+		if !haveAsset {
+			asset = obj.asset
+			haveAsset = true
+		} else if asset != obj.asset {
+			return rej("AssetClassMismatch", "a redemption may only cover one asset class")
+		}
+		if !haveOwner {
+			owner = obj.owner
+			haveOwner = true
+		} else if owner != obj.owner {
+			return rej("UnauthorizedRedemption", "a redemption may only cover one owner")
+		}
+	}
+	cls, ok := st.assets[asset]
+	if !ok {
+		return rej("UnknownAsset", "asset "+asset+" unknown")
+	}
+	if cls.issuer == nil {
+		return rej("UnauthorizedRedemption", "asset has no issuer")
+	}
+	if !identityAuthorised(st, owner, t.signers) {
+		return rej("UnauthorizedRedemption", "only the owner may surrender this claim")
+	}
+	if !identityAuthorised(st, *cls.issuer, t.signers) {
+		return rej("UnauthorizedRedemption", "only the issuer may honour this claim")
 	}
 	for _, id := range body.objects {
 		if o, ok := next.objects[id]; ok {
@@ -1844,7 +1905,7 @@ func runScenario(raw []byte) *outcome {
 					reason = "lock"
 				}
 				body = &txBody{kind: "Lock", objects: objects, lockReason: reason, lockExpires: nil}
-			case "burn", "consume":
+			case "burn", "consume", "redeem":
 				objects := make([]string, 0, len(op.Objects))
 				for _, ref := range op.Objects {
 					r, ok := refs[ref.Op]
@@ -1857,6 +1918,8 @@ func runScenario(raw []byte) *outcome {
 				kind := "Burn"
 				if op.Op == "consume" {
 					kind = "Consume"
+				} else if op.Op == "redeem" {
+					kind = "Redeem"
 				}
 				body = &txBody{kind: kind, objects: objects}
 			default:

@@ -307,7 +307,7 @@ function decodeValueInner(d) {
 // Transaction encoding (must byte-match the Rust reference: the id depends on it)
 // --------------------------------------------------------------------------
 
-const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8 };
+const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8, Redeem: 9 };
 
 function encRecipient(e, r) {
   if (r.kind === 'any') {
@@ -443,9 +443,10 @@ function encTxBody(e, body) {
       break;
     case 'Burn':
     case 'Consume':
+    case 'Redeem':
       e.map(2);
       e.uint(1);
-      e.uint(body.kind === 'Burn' ? KIND.Burn : KIND.Consume);
+      e.uint(KIND[body.kind]);
       e.uint(2);
       e.array(body.objects.length);
       for (const id of body.objects) e.bytesOf(id);
@@ -583,7 +584,7 @@ function apply(state, tx, auth) {
     }
   }
   const next = state.clone();
-  const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock, Burn: burn, Consume: consume };
+  const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock, Burn: burn, Consume: consume, Redeem: redeem };
   handlers[tx.body.kind](state, next, tx, tx.body);
   next.applied.add(id);
   return next;
@@ -789,6 +790,32 @@ function consume(state, next, tx, body) {
   }
 }
 
+// REDEEM returns a claim to its issuer. It is a two-sided discharge: the holder
+// surrenders (the Redeem right) and the issuer honours it, so BOTH must sign --
+// the one rule that distinguishes it from BURN (issuer only) and CONSUME
+// (owner only). The class must name an issuer; one class and one owner per
+// redemption; the covered objects become spent, so the supply falls.
+function redeem(state, next, tx, body) {
+  const resolved = resolveDestroyable(state, tx, body.objects);
+  let asset = null;
+  let owner = null;
+  for (const object of resolved) {
+    if (asset === null) asset = object.asset;
+    else if (asset !== object.asset) reject('AssetClassMismatch', 'a redemption may only cover one asset class');
+    if (owner === null) owner = object.owner;
+    else if (owner !== object.owner) reject('UnauthorizedRedemption', 'a redemption may only cover one owner');
+  }
+  const cls = state.assets.get(asset);
+  if (!cls) reject('UnknownAsset', `asset ${asset} unknown`);
+  if (cls.issuer === null) reject('UnauthorizedRedemption', 'asset has no issuer');
+  if (!identityAuthorised(state, owner, tx.signers)) reject('UnauthorizedRedemption', 'only the owner may surrender this claim');
+  if (!identityAuthorised(state, cls.issuer, tx.signers)) reject('UnauthorizedRedemption', 'only the issuer may honour this claim');
+  for (const id of body.objects) {
+    const object = next.objects.get(id);
+    if (object) object.state = 1;
+  }
+}
+
 // --------------------------------------------------------------------------
 // Vector runners
 // --------------------------------------------------------------------------
@@ -978,13 +1005,14 @@ function runScenario(root) {
           return objectId(r.asset, amount, to, r.txId, ref.index);
         });
         body = { kind: 'Lock', objects, reason: op.reason ?? 'lock', expiresAt: null };
-      } else if (op.op === 'burn' || op.op === 'consume') {
+      } else if (op.op === 'burn' || op.op === 'consume' || op.op === 'redeem') {
         const objects = (op.objects ?? []).map((ref) => {
           const r = refs.get(ref.op);
           const [amount, to] = r.outs[ref.index];
           return objectId(r.asset, amount, to, r.txId, ref.index);
         });
-        body = { kind: op.op === 'burn' ? 'Burn' : 'Consume', objects };
+        const kind = op.op === 'burn' ? 'Burn' : op.op === 'consume' ? 'Consume' : 'Redeem';
+        body = { kind, objects };
       } else {
         throw new Error(`unknown op ${op.op}`);
       }

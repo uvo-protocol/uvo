@@ -114,12 +114,13 @@ a `MUST`; deviations are profile bugs, not choices.
   post **both** sides: `+amount` to the holder's asset account **and** `+amount`
   (credit) to the issuer's liability account. Equity is unchanged. An issue with
   no liability entry is unbalanced and is a defect.
-- **R5 — Burn is symmetric destruction** (the engine instructions are **built**,
-  GD-0004; this profile's journal entries are not). A `Burn`/`Consume` MUST post
-  `−amount` to the holder's asset account and `+amount` (debit) to the issuer's
-  liability account, so the liability shrinks with the asset. `B = amount` in the
-  quantity law (UVO-0011 §2.4). The engine implements the destruction; the two
-  journal entries above are this profile's mapping and remain unbuilt.
+- **R5 — Burn, consume and redeem are symmetric destruction** (the engine
+  instructions are **built**, GD-0004 and GD-0005; this profile's journal entries
+  are not). A `Burn`/`Consume`/`Redeem` MUST post `−amount` to the holder's asset
+  account and `+amount` (debit) to the issuer's liability account, so the
+  liability shrinks with the asset. `B = amount` in the quantity law (UVO-0011
+  §2.4). The engine implements the destruction; the two journal entries above are
+  this profile's mapping and remain unbuilt.
 - **R6 — Balance after every step.** After every applied transaction, for every
   class, `Σ deltas = 0` MUST hold as a **hard** check (INV-19). A non-zero sum is
   a conservation bug upstream, never a tolerated state.

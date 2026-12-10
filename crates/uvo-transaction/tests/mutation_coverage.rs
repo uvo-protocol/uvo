@@ -69,13 +69,14 @@ fn every_instruction_round_trips() {
         (Instruction::Unlock, 6),
         (Instruction::Burn, 7),
         (Instruction::Consume, 8),
+        (Instruction::Redeem, 9),
     ];
     for (instruction, discriminant) in cases {
         let bytes = to_canonical(&instruction);
         assert_eq!(bytes, vec![discriminant]);
         assert_eq!(from_canonical::<Instruction>(&bytes).unwrap(), instruction);
     }
-    assert_eq!(from_canonical::<Instruction>(&[9]), Err(UvoError::Malformed("unknown Instruction")));
+    assert_eq!(from_canonical::<Instruction>(&[10]), Err(UvoError::Malformed("unknown Instruction")));
 }
 
 /// Kills the `Output` codec mutants.
@@ -89,6 +90,7 @@ fn an_output_round_trips() {
 }
 
 /// Kills a `TxBody` codec mutant that drops a field or a variant: all nine
+/// Kills a `TxBody` codec mutant that drops a field or a variant: all ten
 /// bodies round-trip.
 #[test]
 fn every_tx_body_variant_round_trips() {
@@ -117,6 +119,7 @@ fn every_tx_body_variant_round_trips() {
             objects: vec![ObjectId::from_bytes([7u8; 32]), ObjectId::from_bytes([8u8; 32])],
         },
         TxBody::Consume { objects: vec![ObjectId::from_bytes([9u8; 32])] },
+        TxBody::Redeem { objects: vec![ObjectId::from_bytes([10u8; 32])] },
     ];
     for body in bodies {
         let bytes = to_canonical(&body);

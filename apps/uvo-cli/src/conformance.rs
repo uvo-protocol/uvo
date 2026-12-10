@@ -669,7 +669,7 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                     expires_at: None,
                 }
             }
-            "burn" | "consume" => {
+            "burn" | "consume" | "redeem" => {
                 let mut objects = Vec::new();
                 for reference in op.get("objects").and_then(Value::as_array).cloned().unwrap_or_default() {
                     let from = reference.get("op").and_then(Value::as_str).unwrap_or("");
@@ -692,6 +692,8 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                 }
                 if kind == "burn" {
                     TxBody::Burn { objects }
+                } else if kind == "redeem" {
+                    TxBody::Redeem { objects }
                 } else {
                     TxBody::Consume { objects }
                 }
@@ -843,7 +845,7 @@ mod tests {
         serde_json::from_str(&report).expect("report is JSON")
     }
 
-    /// The six frozen vector files each pass, report their own kind, and every
+    /// The seven frozen vector files each pass, report their own kind, and every
     /// case inside them is ok.
     #[test]
     fn every_frozen_vector_passes() {
@@ -855,6 +857,7 @@ mod tests {
             ("conformance/scenarios/genesis.json", "scenario"),
             ("conformance/scenarios/invariants.json", "scenario"),
             ("conformance/scenarios/burn-consume.json", "scenario"),
+            ("conformance/scenarios/redeem.json", "scenario"),
         ] {
             let verdict = verdict_of(&root.join(rel));
             assert_eq!(verdict["kind"].as_str(), Some(kind), "{rel}: kind");
@@ -873,7 +876,7 @@ mod tests {
     #[test]
     fn verify_dir_walks_a_tree() {
         let root = repo_root();
-        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 3)] {
+        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 4)] {
             let report =
                 verify_dir(&root.join(rel).to_string_lossy()).expect("verify_dir succeeds");
             let verdict: Value = serde_json::from_str(&report).expect("report is JSON");
@@ -891,7 +894,7 @@ mod tests {
     /// refused with a message that names the problem.
     #[test]
     fn run_file_refuses_non_vectors_and_unreadable_paths() {
-        let scratch = repo_root().join("target/conformance-tests");
+        let scratch = repo_root().join("target/conformance-tests/refuse-non-vectors");
         fs::create_dir_all(&scratch).expect("scratch dir");
 
         let unknown = scratch.join("unknown.json");

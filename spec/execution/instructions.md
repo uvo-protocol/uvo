@@ -1,6 +1,6 @@
 # UVO-0005 — The Economic Instruction Set (one registry)
 
-**Status:** implemented (the nine instructions marked *implemented* below exist in
+**Status:** implemented (the ten instructions marked *implemented* below exist in
 `crates/uvo-transaction` and are enforced by `crates/uvo-execution`).
 **Depends on:** UVO-0001b (state and invariants), UVO-0002 (`value/binary.md`,
 the canonical encoding), UVO-0006 (objects and encumbrance), UVO-0009 (mandates),
@@ -37,9 +37,10 @@ protocol described twice, not two protocols.
 transition with its own authorization rule and its own body shape*. Names that
 describe the **same** transition are aliases, not new entries; names that describe
 a **pattern** of a general instruction are that instruction, not new entries.
-Applying this rule to the union of A and B yields **nine** instructions, of
-which **nine** are implemented (see §4). Two of them — `BURN` and `CONSUME` —
-were reserved by the first version of this registry and are now built (§4.6).
+Applying this rule to the union of A and B yields **ten** instructions, of
+which **ten** are implemented (see §4). Three of them — `BURN`, `CONSUME` and
+`REDEEM` — were reserved by the first version of this registry and are now built
+(§4.6, §4.7).
 
 ### 1.1 How the seed names collapse
 
@@ -53,12 +54,13 @@ were reserved by the first version of this registry and are now built (§4.6).
   **`BIND_IDENTITY`**; asset-class definition is a domain-registry act
   (§3.2), not a transaction instruction.
 - **Distinct transitions that are named but not built.** `LEASE`, `LEND`,
-  `PLEDGE`, `REDEEM`, `PROVE`, `ATTEST`, `SETTLE`, `EXCHANGE` (= `SWAP`) are
-  recognised names reserved for later specifications (`UVO-0012` settlement,
-  `UVO-0009` mandates). They are **specified-not-built**: no `TxBody` variant and
-  no applier exists for them, and a registry entry here is a reservation, not a
-  capability. `CONSUME` and `BURN` were reserved here too and are now built
-  (§4.6): each has a body variant, an applier and frozen vectors.
+  `PLEDGE`, `PROVE`, `ATTEST`, `SETTLE`, `EXCHANGE` (= `SWAP`) are recognised
+  names reserved for later specifications (`UVO-0012` settlement, `UVO-0009`
+  mandates). They are **specified-not-built**: no `TxBody` variant and no applier
+  exists for them, and a registry entry here is a reservation, not a capability.
+  `BURN` and `CONSUME` were reserved here too and are now built (§4.6); `REDEEM`
+  was reserved and is now built (§4.7). Each has a body variant, an applier and
+  frozen vectors.
 - **One instruction is new (in neither seed list).** `BIND_IDENTITY` — the
   operational form of identity continuity (`INV-18`). `HIDE` fixes identity; UVO
   records *which device set of an identity is trusted now*. `CREATE`, read as
@@ -68,7 +70,7 @@ were reserved by the first version of this registry and are now built (§4.6).
 
 ## 2. The registry
 
-The registry has exactly nine entries. Each is a distinct transition with a
+The registry has exactly ten entries. Each is a distinct transition with a
 distinct authorization rule.
 
 | # | Instruction | Meaning | Implemented | Authorization required |
@@ -82,6 +84,7 @@ distinct authorization rule.
 | 6 | **UNLOCK** | Remove a lock, restoring the transfer right. | **yes** | A signer that **is the lock's `holder`**. |
 | 7 | **BURN** | Destroy value objects, reducing the total supply of their asset class (`Q_out = Q_in − B`). | **yes** | A signer that **is the asset-class issuer** (the mirror of ISSUE, and the debit side of accounting rule R5); every covered object MUST be unspent, unlocked and of one asset class. |
 | 8 | **CONSUME** | Extinguish owned value objects, exercising the `Consume` right over each. | **yes** | A signer that **is the common owner** of the covered objects (UVO-0006 §6); every covered object MUST be unspent and unlocked. |
+| 9 | **REDEEM** | Return a claim to its issuer: the covered objects are spent and the class's supply falls (`Q_out = Q_in − B`). | **yes** | A signer that **is the common owner** of the covered objects (the `Redeem` right, UVO-0006 §6) **and** a signer that **is the asset-class issuer** (who honours the claim); every covered object MUST be unspent, unlocked and of one asset class. |
 | — | `SPLIT` | *(alias — not an instruction)*: a `TRANSFER` with ≥ 1 input and ≥ 2 outputs. | via TRANSFER | as TRANSFER |
 | — | `MERGE` | *(alias — not an instruction)*: a `TRANSFER` with ≥ 2 inputs and ≥ 1 output. | via TRANSFER | as TRANSFER |
 | — | `CREATE` | *(reclassified)*: identity creation → `BIND_IDENTITY`; asset-class definition → domain-registry act (§3.2). | via BIND_IDENTITY | as BIND_IDENTITY |
@@ -89,7 +92,6 @@ distinct authorization rule.
 | — | `RESERVE`, `ENCUMBER` | *(alias)* = `LOCK`. | via LOCK | as LOCK |
 | — | `SWAP`, `EXCHANGE` | Atomic exchange of value between two parties/asset classes. | **no** (specified-not-built) | reserved for `UVO-0012` settlement |
 | — | `LEASE`, `LEND`, `PLEDGE` | Time-scoped transfer of use / loan / collateral. | **no** (specified-not-built) | reserved (would build on `LOCK` + mandates) |
-| — | `REDEEM` | Redeem a claim the object represents. | **no** (specified-not-built) | reserved |
 | — | `PROVE`, `ATTEST` | Present or issue a cryptographic attestation about value/identity. | **no** (specified-not-built) | reserved (`HIDE` transparency + `UVO-0009`) |
 | — | `SETTLE` | Reach economic finality across parties/domains. | **no** (specified-not-built) | reserved for `UVO-0012` / `UVO-0015` |
 
@@ -266,6 +268,30 @@ Neither applier creates an output: every covered object is marked `Spent`, so th
 class's `total_supply` falls by the covered sum — the `B > 0` case of the
 quantity law (`Q_out = Q_in + I − B`, INV-01; UVO-0011 §2.4).
 
+### 4.7 REDEEM
+
+A redemption is a **two-sided discharge of a claim**: the holder surrenders the
+claim and the issuer accepts it back, retiring its liability (the mirror of
+`ISSUE`, and the debit side of accounting rule R5). `apply_redeem` first runs the
+shared destroyable precondition (`resolve_destroyable`, §4.6), then requires:
+
+- every covered object to share **one** asset class (`AssetClassMismatch`
+  otherwise, INV-14);
+- the class to be known (`UnknownAsset`);
+- the class to **declare an issuer** (`UnauthorizedRedemption` otherwise — a
+  claim names a counterparty, so a class with no issuer has nothing to redeem);
+- every covered object to share **one owner** and a signer that **is** that
+  owner — the `Redeem` right of UVO-0006 §6 (`UnauthorizedRedemption`
+  otherwise);
+- **and** a signer that **is** the class's issuer, who honours the claim
+  (`UnauthorizedRedemption` otherwise).
+
+It is the joint owner-and-issuer authority that distinguishes REDEEM from BURN
+(issuer only) and CONSUME (owner only): neither an owner acting alone nor an
+issuer acting alone may discharge a claim. The applier creates no output; every
+covered object is marked `Spent`, so the class's `total_supply` falls by the
+covered sum (the `B > 0` case of the quantity law, INV-01, INV-19).
+
 ---
 
 ## 5. `TxBody` field layout per variant
@@ -289,6 +315,7 @@ The discriminant of `Instruction` (the value at key `1`) is:
 | 6 | `Unlock` |
 | 7 | `Burn` |
 | 8 | `Consume` |
+| 9 | `Redeem` |
 
 Any other value at key `1` is `Malformed("unknown TxBody kind")`.
 
@@ -386,8 +413,15 @@ the hashed body: the identifier never depends on the crypto layer.
 | 1 | kind | uint = `8` |
 | 2 | `objects` | array of `ObjectId` |
 
-Both bodies carry exactly one field (key `2`), so a body of kind `7` or `8` with
-any other key is `Malformed`.
+All three bodies carry exactly one field (key `2`), so a body of kind `7`, `8`
+or `9` with any other key is `Malformed`.
+
+### 5.11 `Redeem` — kind 9, map length 2
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `9` |
+| 2 | `objects` | array of `ObjectId` |
 
 ---
 
@@ -406,6 +440,7 @@ Transaction::instruction()  ==  TxBody::instruction()  ==  match body {
     Unlock{..}        => Instruction::Unlock
     Burn{..}          => Instruction::Burn
     Consume{..}       => Instruction::Consume
+    Redeem{..}        => Instruction::Redeem
 }
 ```
 

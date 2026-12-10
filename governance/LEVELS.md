@@ -147,9 +147,9 @@ suites are "shallow relative to a production system". The 20 invariants are
 
 ## 8. Economic Ready — Not met
 
-**Exit criteria.** The full instruction registry is implemented (including `BURN`
-and `CONSUME`); a monetary policy is chosen; metered settlement exists; the
-economic simulation runs.
+**Exit criteria.** The full instruction registry is implemented (including `BURN`,
+`CONSUME` and `REDEEM`); a monetary policy is chosen; metered settlement exists;
+the economic simulation runs.
 
 **Evidence.** `spec/registry.json`: `UVO-0011` (monetary models) = `draft` ("no
 policy chosen"), `UVO-0018` (simulation) = `not built`; `docs/limitations.md`
@@ -157,10 +157,12 @@ policy chosen"), `UVO-0018` (simulation) = `not built`; `docs/limitations.md`
 
 **Why not met.** A monetary policy is not chosen (`UVO-0011` = "no policy
 chosen"), metered settlement does not exist (`UVO-0012` settlement = `partial`)
-and the economic simulation does not run (`UVO-0018` = `not built`). The
-instruction registry itself is now complete — `BURN` and `CONSUME` were built
-(GD-0004) — but three other criteria of this level still do not hold. Mandate
-evaluation is single-hop, and there is no compute market, order book or
+and the economic simulation does not run (`UVO-0018` = `not built`). All ten
+numbered registry entries are now implemented — `BURN` and `CONSUME` (GD-0004)
+and `REDEEM` (GD-0005) were the last built — but three other criteria of this
+level still do not hold, and the names beyond the ten (`LEASE`, `LEND`, `PLEDGE`,
+`EXCHANGE`/`SWAP`, `PROVE`, `ATTEST`, `SETTLE`) remain specified-not-built.
+Mandate evaluation is single-hop, and there is no compute market, order book or
 escrow/dispute flow.
 
 ## 9. Legal Ready — Not met

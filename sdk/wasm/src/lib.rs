@@ -196,6 +196,7 @@ fn instruction_name(body: &TxBody) -> &'static str {
         TxBody::Unlock { .. } => "unlock",
         TxBody::Burn { .. } => "burn",
         TxBody::Consume { .. } => "consume",
+        TxBody::Redeem { .. } => "redeem",
     }
 }
 
@@ -293,6 +294,14 @@ fn body_json(body: &TxBody) -> String {
                 .collect::<Vec<_>>()
                 .join(",");
             format!("{{\"kind\":\"consume\",\"objects\":[{objects_json}]}}")
+        }
+        TxBody::Redeem { objects } => {
+            let objects_json = objects
+                .iter()
+                .map(|object| format!("\"{object}\""))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("{{\"kind\":\"redeem\",\"objects\":[{objects_json}]}}")
         }
     }
 }
@@ -613,6 +622,12 @@ mod tests {
             }),
             "consume"
         );
+        assert_eq!(
+            instruction_name(&TxBody::Redeem {
+                objects: vec![ObjectId::from_bytes([1u8; 32])]
+            }),
+            "redeem"
+        );
     }
 
     #[test]
@@ -624,6 +639,12 @@ mod tests {
                 AssetClassId::from_bytes([2u8; 32]),
                 entity(3),
             )
+        );
+        assert_eq!(
+            body_json(&TxBody::Redeem {
+                objects: vec![ObjectId::from_bytes([7u8; 32])]
+            }),
+            format!("{{\"kind\":\"redeem\",\"objects\":[\"{}\"]}}", ObjectId::from_bytes([7u8; 32]))
         );
     }
 

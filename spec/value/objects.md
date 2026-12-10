@@ -218,8 +218,10 @@ A right is held by an **identity** (the object's `owner`) or exercised by a
 and never granted to a model. In the Genesis phase the engine enforces the
 rights it implements — `Transfer` and `Encumber` over an owned object, `Consume`
 (the `CONSUME` instruction, authorised by the owner, GD-0004), and `Issue` gated
-on the asset-class issuer (INV-04). `Redeem` is in the registry but not
-implemented in this phase (see `docs/limitations.md`).
+on the asset-class issuer (INV-04). `Redeem` is implemented by the `REDEEM`
+instruction (GD-0005): it is authorised **jointly** by the object's common owner
+(the `Redeem` right) and the asset-class issuer (who honours the claim), and the
+class MUST declare an issuer.
 
 ## 7. Lock and encumbrance model
 
@@ -301,7 +303,8 @@ which the two are applied. Under that test:
 
 - `Transfer`, `Lock`, `Unlock`, `Consume`, `Redeem` **of a value object**. Each
   touches an object with a single owner; validity depends only on that object
-  (owner + `state` + `lock`) and the owner's authority. The only "ordering" that
+  (owner + `state` + `lock`) and the owner's authority — plus, for `Redeem`, the
+  issuer's signature, which is still object-local and needs no total order. The only "ordering" that
   matters is **per-object conflict resolution**: if two transactions try to
   spend the same object, exactly one is valid against the object's current
   version and the other is refused because the tombstone now reads `Spent`. That

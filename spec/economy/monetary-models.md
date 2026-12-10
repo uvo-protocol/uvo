@@ -62,8 +62,9 @@ crate and symbol are named.
 - **issuance `I_a(T)`** — the total quantity of class `a` **created** by
   transaction `T`. Non-zero only for an `Issue`.
 - **burn `B_a(T)`** — the total quantity of class `a` **destroyed** by `T`.
-  Non-zero only for a `Burn`/`Consume`, which are **built** (GD-0004): both mark
-  the covered objects spent and so lower the class's supply by their sum.
+  Non-zero only for a `Burn`/`Consume`/`Redeem`, which are **built** (GD-0004,
+  GD-0005): all three mark the covered objects spent and so lower the class's
+  supply by their sum.
 - **quantity law** — `Q_out(a) = Q_in(a) + I_a(T) − B_a(T)` (§2.4), the
   per-class conservation statement.
 - **unit of account** — a single common measure in which all prices are
@@ -127,10 +128,11 @@ implementation in this repository issues nothing.
 - An `Issue` **MUST** be signed by the class's declared issuer and **MUST**
   declare `amount > 0`; otherwise it is refused (INV-04, §3).
 - An issuerless class (`issuer == None`) **MUST** have permanently zero supply:
-  `apply_issue` refuses an issue on it, and a `Burn` of it is refused too
-  (`UnauthorizedBurn`, GD-0004), because a burn requires a declared issuer
-  (VERIFIED, `uvo-execution`). It is a nameable namespace with no monetary
-  semantics.
+  `apply_issue` refuses an issue on it, a `Burn` of it is refused too
+  (`UnauthorizedBurn`, GD-0004) and a `Redeem` of it is refused
+  (`UnauthorizedRedemption`, GD-0005), because both the burn and the redemption
+  require a declared issuer (VERIFIED, `uvo-execution`). It is a nameable
+  namespace with no monetary semantics.
 - A `Transfer` **MUST** conserve quantity per class (`Σ inputs = Σ outputs`,
   INV-01) and **MUST NOT** span more than one class (INV-14).
 - Quantities **MUST** be exact integers; no float field is permitted anywhere
@@ -148,21 +150,23 @@ Q_out(a) = Q_in(a) + I_a(T) − B_a(T)
 
 where `Q_in(a) = supply(a, S)`, `Q_out(a) = supply(a, S')`, `I_a(T)` is issued
 (non-zero only for `Issue`; INV-04 decides who may), and `B_a(T)` is burned
-(non-zero only for `Burn`/`Consume`, both **built** since GD-0004). The law is
-**per asset class** and is **never global**: quantities of different classes do
-not combine (INV-14).
+(non-zero only for `Burn`/`Consume`/`Redeem`, all **built** since GD-0004 and
+GD-0005). The law is **per asset class** and is **never global**: quantities of
+different classes do not combine (INV-14).
 
 | Instruction | `I_a` | `B_a` | Effect on supply | Gate |
 |---|---|---|---|---|
 | `Transfer` | 0 | 0 | unchanged: `Q_out(a) = Q_in(a)` | INV-01, INV-03, INV-10 |
 | `Issue` | `amount` | 0 | increases by `amount` | INV-04 (issuer only), `amount > 0` |
 | `Burn` / `Consume` | 0 | `amount` | decreases by `amount` | issuer (BURN) / common owner (CONSUME); INV-01 |
+| `Redeem` | 0 | `amount` | decreases by `amount` | common owner **and** class issuer (joint, GD-0005); INV-01 |
 
 For a `Transfer` the engine enforces `Σ inputs = Σ outputs` and otherwise
 returns `RejectionCode::ConservationViolation` (VERIFIED,
-`uvo-execution::apply_transfer`). That is INV-01 in code. `Burn`/`Consume` are
-the `B_a(T) = amount` case: they destroy the covered objects and lower the class's
-supply by their sum, with the authority in the table above (GD-0004).
+`uvo-execution::apply_transfer`). That is INV-01 in code. `Burn`/`Consume`/`Redeem`
+are the `B_a(T) = amount` case: they destroy the covered objects and lower the
+class's supply by their sum, with the authority in the table above (GD-0004,
+GD-0005).
 
 UVO does **not** model money supply as a lever (the endogenous-money critique,
 `research/web-research.md` §8.1). Supply is an **output of issuance rules and

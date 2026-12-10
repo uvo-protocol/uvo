@@ -94,28 +94,28 @@ Note on cargo-mutants 27.1.0: the configuration file has **no `timeout` key** --
 per-mutant wall-clock bound is the `--timeout` CLI flag, which the wrapper and
 the documented commands pass explicitly.
 
-## Latest measured result -- 2026-12-08 (green)
+## Latest measured result -- 2026-12-10 (green)
 
-Command -- the gate, exactly as CI runs it:
+Command -- the gate, with the parallel-jobs option used for this run:
 
-  node scripts/check-mutants.mjs
+  node scripts/check-mutants.mjs --jobs 6
 
-Environment: cargo-mutants 27.1.0, the job's MSRV toolchain (Rust 1.88.0),
-`ubuntu-latest` with a warm cargo cache. Runtime: **16m for the whole 14-file
-scope**. Source: CI run `48088674843`, job `mutation testing (blocking)`, on
-commit `9efeac1` -- the same numbers the machine-readable record
+Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
+`target` directory. Runtime: **13m for the whole 14-file scope** (parallelised
+with `--jobs 6`; the serial run is several times that). Source: a local gate run
+on 2026-12-10 -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
 this section against.
 
 Summary line (verbatim):
 
-  669 mutants tested in 16m: 598 caught, 71 unviable
+  683 mutants tested in 13m: 612 caught, 71 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 669
-    caught    : 598
+    generated : 683
+    caught    : 612
     missed    : 0
     unviable  : 71
     timeout   : 0
@@ -125,14 +125,14 @@ The wrapper's own summary (verbatim), and its exit status:
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 669   | mutants the tool created from the 14 files in the scope           |
-| caught    | 598   | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 683   | mutants the tool created from the 14 files in the scope           |
+| caught    | 612   | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
 | unviable  | 71    | the mutated code did not compile (not a test-quality signal)      |
 | timeout   | 0     | no mutant exceeded the 120 s bound                                |
 
-Mutation score (caught / viable mutants) = **598 / 598 = 100 %**. Counting the
-71 unviable mutants as generated code, 598 / 669 = 89.4 % of all mutants were
+Mutation score (caught / viable mutants) = **612 / 612 = 100 %**. Counting the
+71 unviable mutants as generated code, 612 / 683 = 89.6 % of all mutants were
 caught.
 
 The 71 unviable mutants are all the same mutator family -- "replace the body
@@ -144,7 +144,7 @@ does not compile. The one added by the BURN/CONSUME wave is
 `resolve_destroyable -> Ok(vec![Box::leak(Box::new(Default::default()))])`, which
 cannot compile because `&ValueObject` has no `Default`.
 
-The 669 generated mutants include the **22 the BURN/CONSUME wave added**
+The 683 generated mutants include the **22 the BURN/CONSUME wave added**
 (GD-0004): `apply_burn`, `apply_consume`, `resolve_destroyable`, the
 `UnauthorizedBurn` code, the two new `TxBody` variants and the two new
 `Instruction` discriminants -- every one caught by the tests added in
@@ -153,7 +153,12 @@ The 669 generated mutants include the **22 the BURN/CONSUME wave added**
 the conformance-runner change added** on 2026-12-08 (`run_path`, `run_default`
 and the vector-collecting walk in `apps/uvo-cli/src/conformance.rs`), all four
 caught by `apps/uvo-cli/tests/cli.rs` and the unit tests beside the runner.
-Nothing is excluded to make the gate pass.
+They also include the **14 the REDEEM wave (GD-0005) added** on 2026-12-10:
+`apply_redeem`, the `UnauthorizedRedemption` code, the `TxBody::Redeem` variant,
+the `Redeem` discriminant and its encoder arm -- every one caught by the tests
+added in `crates/uvo-execution/tests/invariants.rs` and
+`crates/uvo-transaction/tests/mutation_coverage.rs`. Nothing is excluded to make
+the gate pass.
 
 ## Programme history: how the scope was widened crate by crate
 
@@ -170,14 +175,13 @@ totals, each from its own run:
 | 3 | + `uvo-authority`, `uvo-transaction` | 361 | 318 | 43 | 0 |
 | 4 | + `uvo-format` | 173 | 167 | 6 | 0 |
 | 5 | + `uvo-hide`, the CLI | 109 | 88 | 21 | 0 |
-| all | the 14 files, the gate itself | 669 | 598 | 71 | 0 |
+| all | the 14 files, the gate itself | 683 | 612 | 71 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever
-the covered code changes; the value above is the 2026-12-08 run, re-measured
-after the BURN/CONSUME wave (GD-0004) added code to `uvo-execution` and
-`uvo-transaction`, and again the same day after the conformance-runner change
-added code to `uvo-cli`. The date, the numbers and the size of the scope are
+the covered code changes; the value above is the 2026-12-10 run, re-measured
+after the REDEEM wave (GD-0005) added code to `uvo-execution` and
+`uvo-transaction`. The date, the numbers and the size of the scope are
 checked against `docs/mutation-latest.json` by `scripts/check-mutation-doc.mjs`
 in CI, so this table cannot drift from the recorded run unnoticed.
 

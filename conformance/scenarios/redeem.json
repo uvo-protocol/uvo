@@ -1,0 +1,36 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "scenario",
+  "id": "redeem",
+  "note": "REDEEM (kind 9) exercised across every acceptance and refusal. A redemption is a two-sided discharge of a claim: the holder surrenders it (the Redeem right) AND the issuer honours it, so a signer that is the common owner AND a signer that is the class's issuer must both sign -- the one rule that distinguishes REDEEM from BURN (issuer only) and CONSUME (owner only). The class must name an issuer; a redemption covers one asset class and one owner; it refuses an empty set, a spent object and a locked object. Supply falls by exactly the redeemed amount (INV-01: Q_out = Q_in + I - B).",
+  "assets": [
+    { "name": "test", "symbol": "TEST", "decimals": 0, "issuer": "emitter" },
+    { "name": "other", "symbol": "OTHER", "decimals": 0, "issuer": "emitter" }
+  ],
+  "ops": [
+    { "id": "bind_emitter", "op": "identity", "name": "emitter", "devices": ["emitter_p"], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "bind_alice", "op": "identity", "name": "alice", "devices": ["alice_p"], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "bind_bob", "op": "identity", "name": "bob", "devices": ["bob_p"], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "issue_t1", "op": "issue", "asset": "test", "to": "alice", "amount": "1000", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t2", "op": "issue", "asset": "test", "to": "alice", "amount": "700", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "redeem_ok", "op": "redeem", "objects": [{ "op": "issue_t2", "index": 0 }], "signers": [{ "identity": "emitter", "device": "emitter_p" }, { "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "redeem_spent", "op": "redeem", "objects": [{ "op": "issue_t2", "index": 0 }], "signers": [{ "identity": "emitter", "device": "emitter_p" }, { "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "DoubleSpend" } },
+    { "id": "redeem_owner_only", "op": "redeem", "objects": [{ "op": "issue_t1", "index": 0 }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "UnauthorizedRedemption" } },
+    { "id": "redeem_issuer_only", "op": "redeem", "objects": [{ "op": "issue_t1", "index": 0 }], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": false, "code": "UnauthorizedRedemption" } },
+    { "id": "issue_t6", "op": "issue", "asset": "test", "to": "bob", "amount": "400", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "redeem_mixed_owners", "op": "redeem", "objects": [{ "op": "issue_t1", "index": 0 }, { "op": "issue_t6", "index": 0 }], "signers": [{ "identity": "emitter", "device": "emitter_p" }, { "identity": "alice", "device": "alice_p" }, { "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "UnauthorizedRedemption" } },
+    { "id": "lock_t1", "op": "lock", "objects": [{ "op": "issue_t1", "index": 0 }], "reason": "escrow", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "redeem_locked", "op": "redeem", "objects": [{ "op": "issue_t1", "index": 0 }], "signers": [{ "identity": "emitter", "device": "emitter_p" }, { "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "ObjectLocked" } },
+    { "id": "issue_t3", "op": "issue", "asset": "test", "to": "alice", "amount": "200", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_o1", "op": "issue", "asset": "other", "to": "alice", "amount": "300", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "redeem_mixed", "op": "redeem", "objects": [{ "op": "issue_t3", "index": 0 }, { "op": "issue_o1", "index": 0 }], "signers": [{ "identity": "emitter", "device": "emitter_p" }, { "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "AssetClassMismatch" } },
+    { "id": "issue_t4", "op": "issue", "asset": "test", "to": "alice", "amount": "100", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t5", "op": "issue", "asset": "test", "to": "alice", "amount": "50", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "redeem_multi", "op": "redeem", "objects": [{ "op": "issue_t4", "index": 0 }, { "op": "issue_t5", "index": 0 }], "signers": [{ "identity": "emitter", "device": "emitter_p" }, { "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "redeem_empty", "op": "redeem", "objects": [], "signers": [{ "identity": "emitter", "device": "emitter_p" }, { "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "ObjectNotFound" } }
+  ],
+  "expect": {
+    "final": { "alice": "1500", "bob": "400" },
+    "total": "1900"
+  }
+}

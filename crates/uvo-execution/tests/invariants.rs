@@ -1377,3 +1377,190 @@ fn a_consume_may_not_mix_owners() {
         Err(RejectionCode::NoAuthority),
     );
 }
+
+// ---------------------------------------------------------------------------
+// REDEEM (kind 9) -- the claim-discharge instruction added in this wave. It is
+// authorised jointly by the common owner (the `Redeem` right) AND the class's
+// issuer; each has a positive test (the transition is applied, supply falls)
+// and a negative test, named after the mutant it kills.
+// ---------------------------------------------------------------------------
+
+/// Positive: the owner surrenders the claim and the issuer honours it, so the
+/// objects are spent and the supply falls. Kills `replace apply_redeem ->
+/// Result<(), Rejection> with Ok(())` and the two-authority mutant (deleting the
+/// issuer gate makes a single-signer redeem pass; deleting the owner gate does
+/// the same for the issuer).
+#[test]
+fn redeem_by_the_owner_and_the_issuer_reduces_the_supply() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = ctx.issue(2, 400);
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1400));
+    ctx.submit(TxBody::Redeem { objects: vec![a, b] }, &[(1, 1), (2, 2)]).unwrap();
+    assert_eq!(ctx.state.objects[&a].state, ObjectState::Spent);
+    assert_eq!(ctx.state.objects[&b].state, ObjectState::Spent);
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::ZERO);
+    assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::ZERO);
+}
+
+/// Negative: a redemption signed only by the issuer (the holder did not
+/// surrender the claim) is refused. Kills `delete ! in apply_redeem`'s owner
+/// gate.
+#[test]
+fn a_redeem_without_the_owner_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.submit(TxBody::Redeem { objects: vec![o] }, &[(1, 1)]),
+        Err(RejectionCode::UnauthorizedRedemption),
+    );
+    assert_eq!(ctx.state.objects[&o].state, ObjectState::Unspent);
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1000));
+}
+
+/// Negative: a redemption signed only by the owner (the issuer did not honour
+/// the claim) is refused. Kills `delete ! in apply_redeem`'s issuer gate.
+#[test]
+fn a_redeem_without_the_issuer_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.submit(TxBody::Redeem { objects: vec![o] }, &[(2, 2)]),
+        Err(RejectionCode::UnauthorizedRedemption),
+    );
+}
+
+/// Negative: a class with no issuer can never be redeemed (a claim needs a
+/// counterparty). Kills the `class.issuer.ok_or_else` arm of `apply_redeem`.
+#[test]
+fn a_redeem_on_a_class_without_an_issuer_is_refused() {
+    let mut ctx = Ctx::new();
+    let klass = AssetClass::new("NONE", 0, None, domain());
+    let none = klass.id;
+    ctx.state.register_asset(klass);
+    let o = derive_object_id(none, Quantity::new(9), eid(2), TxId::from_bytes([1u8; 32]), 1);
+    ctx.state.objects.insert(
+        o,
+        ValueObject {
+            id: o,
+            asset: none,
+            amount: Quantity::new(9),
+            owner: eid(2),
+            domain: domain(),
+            lock: None,
+            state: ObjectState::Unspent,
+            created_by: TxId::from_bytes([1u8; 32]),
+            index: 1,
+        },
+    );
+    assert_eq!(
+        ctx.submit(TxBody::Redeem { objects: vec![o] }, &[(1, 1), (2, 2)]),
+        Err(RejectionCode::UnauthorizedRedemption),
+    );
+}
+
+/// Negative: a redemption covers one asset class. Kills `replace != with ==`
+/// and the match guards in `apply_redeem`'s asset loop.
+#[test]
+fn a_redeem_may_not_mix_asset_classes() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let other = AssetClass::new("OTHER", 0, Some(eid(1)), domain()).id;
+    ctx.state.register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
+    let b = derive_object_id(other, Quantity::new(7), eid(2), TxId::from_bytes([1u8; 32]), 3);
+    ctx.state.objects.insert(
+        b,
+        ValueObject {
+            id: b,
+            asset: other,
+            amount: Quantity::new(7),
+            owner: eid(2),
+            domain: domain(),
+            lock: None,
+            state: ObjectState::Unspent,
+            created_by: TxId::from_bytes([1u8; 32]),
+            index: 3,
+        },
+    );
+    assert_eq!(
+        ctx.submit(TxBody::Redeem { objects: vec![a, b] }, &[(1, 1), (2, 2)]),
+        Err(RejectionCode::AssetClassMismatch),
+    );
+}
+
+/// Negative: a redemption covers objects of one owner. Kills the match guards
+/// in `apply_redeem`'s owner loop.
+#[test]
+fn a_redeem_may_not_mix_owners() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = ctx.issue(3, 400);
+    assert_eq!(
+        ctx.submit(TxBody::Redeem { objects: vec![a, b] }, &[(1, 1), (2, 2), (3, 3)]),
+        Err(RejectionCode::UnauthorizedRedemption),
+    );
+}
+
+/// Negative: an empty set is refused. Kills `if objects.is_empty()` -> false.
+#[test]
+fn a_redeem_of_nothing_is_refused() {
+    let mut ctx = Ctx::new();
+    assert_eq!(
+        ctx.submit(TxBody::Redeem { objects: vec![] }, &[(1, 1), (2, 2)]),
+        Err(RejectionCode::ObjectNotFound),
+    );
+}
+
+/// Negative: an already-spent object is refused.
+#[test]
+fn a_redeem_of_a_spent_object_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
+    assert_eq!(
+        ctx.submit(TxBody::Redeem { objects: vec![o] }, &[(1, 1), (2, 2)]),
+        Err(RejectionCode::DoubleSpend),
+    );
+}
+
+/// Negative: a locked object is refused.
+#[test]
+fn a_redeem_of_a_locked_object_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(
+        TxBody::Lock { objects: vec![o], reason: "escrow".to_owned(), expires_at: None },
+        &[(2, 2)],
+    )
+    .unwrap();
+    assert_eq!(
+        ctx.submit(TxBody::Redeem { objects: vec![o] }, &[(1, 1), (2, 2)]),
+        Err(RejectionCode::ObjectLocked),
+    );
+}
+
+/// Negative: an object of another domain is refused. Kills `replace != with ==`
+/// on the domain gate reached through the redeem path.
+#[test]
+fn a_redeem_of_a_foreign_domain_object_is_refused() {
+    let mut ctx = Ctx::new();
+    let foreign = ObjectId::from_bytes([77u8; 32]);
+    ctx.state.objects.insert(
+        foreign,
+        ValueObject {
+            id: foreign,
+            asset: asset(),
+            amount: Quantity::new(5),
+            owner: eid(2),
+            domain: DomainId::from_bytes([8u8; 32]),
+            lock: None,
+            state: ObjectState::Unspent,
+            created_by: TxId::from_bytes([1u8; 32]),
+            index: 0,
+        },
+    );
+    assert_eq!(
+        ctx.submit(TxBody::Redeem { objects: vec![foreign] }, &[(1, 1), (2, 2)]),
+        Err(RejectionCode::DomainMismatch),
+    );
+}

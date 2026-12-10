@@ -110,6 +110,9 @@ pub enum RejectionCode {
     ZeroAmount,
     /// A burn is not authorised by the asset class's issuer (INV-04).
     UnauthorizedBurn,
+    /// A redemption is not authorised by the common owner (the `Redeem` right)
+    /// or by the asset class's issuer (INV-04).
+    UnauthorizedRedemption,
 }
 
 impl core::fmt::Display for RejectionCode {
@@ -240,6 +243,7 @@ pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State
         TxBody::Unlock { lock } => apply_unlock(state, &mut next, tx, auth, *lock)?,
         TxBody::Burn { objects } => apply_burn(state, &mut next, tx, objects)?,
         TxBody::Consume { objects } => apply_consume(state, &mut next, tx, objects)?,
+        TxBody::Redeem { objects } => apply_redeem(state, &mut next, tx, objects)?,
     }
 
     next.applied.insert(tx_id);
@@ -847,6 +851,82 @@ fn apply_consume(
         return Err(Rejection::new(
             RejectionCode::NoAuthority,
             "only the owner may consume its objects",
+        ));
+    }
+    for id in objects {
+        if let Some(object) = next.objects.get_mut(id) {
+            object.state = ObjectState::Spent;
+        }
+    }
+    Ok(())
+}
+
+/// REDEEM: honour a claim by returning its objects to the class's issuer.
+///
+/// A redemption is a **two-sided discharge of a claim**: the holder surrenders
+/// it (exercising `Right::Redeem`, UVO-0006 §6) and the issuer accepts it back,
+/// retiring its liability (the mirror of `Issue`, UVO-0018b R5). It is therefore
+/// authorised by **both** a signer that is the common owner of the covered
+/// objects **and** a signer that is the asset class's issuer -- the one
+/// authorisation rule that distinguishes it from `BURN` (issuer only) and
+/// `CONSUME` (owner only). The class MUST declare an issuer (a claim names a
+/// counterparty). Every covered object MUST be of one class (INV-14); the
+/// covered objects become `Spent`, so the class's supply falls by their sum
+/// (`B > 0`, INV-01, INV-19).
+fn apply_redeem(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    objects: &[ObjectId],
+) -> Result<(), Rejection> {
+    let resolved = resolve_destroyable(state, tx, objects)?;
+    let mut asset: Option<AssetClassId> = None;
+    let mut owner: Option<EntityId> = None;
+    for object in &resolved {
+        match asset {
+            None => asset = Some(object.asset),
+            Some(class) if class != object.asset => {
+                return Err(Rejection::new(
+                    RejectionCode::AssetClassMismatch,
+                    "a redemption may only cover one asset class",
+                ))
+            }
+            _ => {}
+        }
+        match owner {
+            None => owner = Some(object.owner),
+            Some(existing) if existing != object.owner => {
+                return Err(Rejection::new(
+                    RejectionCode::UnauthorizedRedemption,
+                    "a redemption may only cover objects with one owner",
+                ))
+            }
+            _ => {}
+        }
+    }
+    let asset = asset.expect("resolved is non-empty");
+    let owner = owner.expect("resolved is non-empty");
+    let class = state.assets.get(&asset).ok_or_else(|| {
+        Rejection::new(RejectionCode::UnknownAsset, format!("asset class {asset} is not known"))
+    })?;
+    let issuer = class.issuer.ok_or_else(|| {
+        Rejection::new(
+            RejectionCode::UnauthorizedRedemption,
+            "asset class declares no issuer, so nothing may be redeemed",
+        )
+    })?;
+    // The holder must surrender the claim...
+    if !identity_authorised(state, owner, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::UnauthorizedRedemption,
+            format!("only the owner {owner} may surrender this claim"),
+        ));
+    }
+    // ...and the issuer must honour it.
+    if !identity_authorised(state, issuer, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::UnauthorizedRedemption,
+            format!("only the issuer {issuer} may honour this claim"),
         ));
     }
     for id in objects {
