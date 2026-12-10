@@ -201,6 +201,7 @@ fn instruction_name(body: &TxBody) -> &'static str {
         TxBody::Lease { .. } => "lease",
         TxBody::Pledge { .. } => "pledge",
         TxBody::Lend { .. } => "lend",
+        TxBody::Attest { .. } => "attest",
     }
 }
 
@@ -347,6 +348,13 @@ fn body_json(body: &TxBody) -> String {
             due,
         } => format!(
             "{{\"kind\":\"lend\",\"object\":\"{object}\",\"borrower\":\"{borrower}\",\"due\":{due}}}"
+        ),
+        TxBody::Attest {
+            attester,
+            subject,
+            digest,
+        } => format!(
+            "{{\"kind\":\"attest\",\"attester\":\"{attester}\",\"subject\":\"{subject}\",\"digest\":\"{digest}\"}}"
         ),
     }
 }
@@ -703,6 +711,14 @@ mod tests {
             }),
             "lend"
         );
+        assert_eq!(
+            instruction_name(&TxBody::Attest {
+                attester: entity(1),
+                subject: entity(2),
+                digest: Hash32::from_bytes([3u8; 32])
+            }),
+            "attest"
+        );
     }
 
     #[test]
@@ -768,6 +784,19 @@ mod tests {
                 "{{\"kind\":\"lend\",\"object\":\"{}\",\"borrower\":\"{}\",\"due\":4096}}",
                 ObjectId::from_bytes([9u8; 32]),
                 entity(3),
+            )
+        );
+        assert_eq!(
+            body_json(&TxBody::Attest {
+                attester: entity(1),
+                subject: entity(2),
+                digest: Hash32::from_bytes([4u8; 32])
+            }),
+            format!(
+                "{{\"kind\":\"attest\",\"attester\":\"{}\",\"subject\":\"{}\",\"digest\":\"{}\"}}",
+                entity(1),
+                entity(2),
+                Hash32::from_bytes([4u8; 32]),
             )
         );
     }

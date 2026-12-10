@@ -1,0 +1,27 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "scenario",
+  "id": "attest",
+  "note": "ATTEST (kind 14) exercised across every acceptance and refusal. An attestation is a signed statement an identity publishes about a known identity: it records {attester, subject, digest} under a derived attestation id, and the digest is opaque to the engine. The attester must be a known identity and a signer, the subject must be known, and the same triple may be recorded only once (AttestationExists). Ownership, balances and supply are untouched: an attestation is a statement, not value. The attester may attest about itself.",
+  "assets": [
+    { "name": "test", "symbol": "TEST", "decimals": 0, "issuer": "emitter" }
+  ],
+  "ops": [
+    { "id": "bind_emitter", "op": "identity", "name": "emitter", "devices": ["emitter_p"], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "bind_alice", "op": "identity", "name": "alice", "devices": ["alice_p"], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "bind_bob", "op": "identity", "name": "bob", "devices": ["bob_p"], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "bind_carol", "op": "identity", "name": "carol", "devices": ["carol_p"], "signers": [{ "identity": "carol", "device": "carol_p" }], "expect": { "ok": true } },
+    { "id": "issue_t1", "op": "issue", "asset": "test", "to": "alice", "amount": "1000", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "attest_ok", "op": "attest", "attester": "alice", "subject": "bob", "digest": "1111111111111111111111111111111111111111111111111111111111111111", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "attest_duplicate_refused", "op": "attest", "attester": "alice", "subject": "bob", "digest": "1111111111111111111111111111111111111111111111111111111111111111", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "AttestationExists" } },
+    { "id": "attest_unknown_attester_refused", "op": "attest", "attester": "ghost", "subject": "bob", "digest": "2222222222222222222222222222222222222222222222222222222222222222", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "UnknownIdentity" } },
+    { "id": "attest_unknown_subject_refused", "op": "attest", "attester": "alice", "subject": "ghost", "digest": "3333333333333333333333333333333333333333333333333333333333333333", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "UnknownIdentity" } },
+    { "id": "attest_by_stranger_refused", "op": "attest", "attester": "bob", "subject": "carol", "digest": "4444444444444444444444444444444444444444444444444444444444444444", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "NoAuthority" } },
+    { "id": "attest_about_self_ok", "op": "attest", "attester": "carol", "subject": "carol", "digest": "5555555555555555555555555555555555555555555555555555555555555555", "signers": [{ "identity": "carol", "device": "carol_p" }], "expect": { "ok": true } },
+    { "id": "attest_second_ok", "op": "attest", "attester": "alice", "subject": "carol", "digest": "6666666666666666666666666666666666666666666666666666666666666666", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } }
+  ],
+  "expect": {
+    "final": { "alice": "1000", "bob": "0", "carol": "0" },
+    "total": "1000"
+  }
+}

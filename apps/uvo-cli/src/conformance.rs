@@ -846,6 +846,40 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                     due,
                 }
             }
+            "attest" => {
+                let attester_name = name_of(&op, "attester").unwrap_or_default();
+                let attester = ensure(&ctx, &attester_name);
+                ctx.entities.insert(attester_name, attester);
+                let subject_name = name_of(&op, "subject").unwrap_or_default();
+                let subject = ensure(&ctx, &subject_name);
+                ctx.entities.insert(subject_name, subject);
+                let raw = op.get("digest").and_then(Value::as_str).unwrap_or("");
+                let bytes = match hex_bytes(raw) {
+                    Ok(bytes) if bytes.len() == 32 => {
+                        let mut digest = [0u8; 32];
+                        digest.copy_from_slice(&bytes);
+                        digest
+                    }
+                    Ok(bytes) => {
+                        fail(
+                            &mut results,
+                            &mut all_ok,
+                            &op_id,
+                            format!("attest digest must be 32 bytes, got {}", bytes.len()),
+                        );
+                        continue;
+                    }
+                    Err(error) => {
+                        fail(&mut results, &mut all_ok, &op_id, error);
+                        continue;
+                    }
+                };
+                TxBody::Attest {
+                    attester,
+                    subject,
+                    digest: Hash32::from_bytes(bytes),
+                }
+            }
             other => {
                 fail(
                     &mut results,
@@ -993,7 +1027,7 @@ mod tests {
         serde_json::from_str(&report).expect("report is JSON")
     }
 
-    /// The eleven frozen vector files each pass, report their own kind, and every
+    /// The twelve frozen vector files each pass, report their own kind, and every
     /// case inside them is ok.
     #[test]
     fn every_frozen_vector_passes() {
@@ -1010,6 +1044,7 @@ mod tests {
             ("conformance/scenarios/lease.json", "scenario"),
             ("conformance/scenarios/pledge.json", "scenario"),
             ("conformance/scenarios/lend.json", "scenario"),
+            ("conformance/scenarios/attest.json", "scenario"),
         ] {
             let verdict = verdict_of(&root.join(rel));
             assert_eq!(verdict["kind"].as_str(), Some(kind), "{rel}: kind");
@@ -1028,7 +1063,7 @@ mod tests {
     #[test]
     fn verify_dir_walks_a_tree() {
         let root = repo_root();
-        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 8)] {
+        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 9)] {
             let report =
                 verify_dir(&root.join(rel).to_string_lossy()).expect("verify_dir succeeds");
             let verdict: Value = serde_json::from_str(&report).expect("report is JSON");
@@ -1508,5 +1543,36 @@ mod tests {
         );
         assert_eq!(verdict["passed"].as_bool(), Some(true), "{verdict}");
     }
-}
 
+    /// Kills `replace match guard bytes.len() == 32 with true in run_scenario`:
+    /// an `attest` op whose digest is not 32 bytes must be REPORTED as a failing
+    /// case, not copied into a fixed-size buffer (which would panic and take the
+    /// whole run down). The assertion is on the report, so the test fails either
+    /// way the guard breaks -- a panic is a failure too.
+    #[test]
+    fn a_short_attest_digest_is_reported_not_panicked() {
+        let scratch = repo_root().join("target/conformance-tests/short-attest-digest");
+        fs::create_dir_all(&scratch).expect("scratch dir");
+        let scenario = scratch.join("short-digest.json");
+        fs::write(
+            &scenario,
+            r#"{"kind":"scenario","id":"short-digest","assets":[{"name":"test","symbol":"TEST","decimals":0,"issuer":"emitter"}],"ops":[{"id":"bind_alice","op":"identity","name":"alice","devices":["alice_p"],"signers":[{"identity":"alice","device":"alice_p"}]},{"id":"bad_attest","op":"attest","attester":"alice","subject":"alice","digest":"aabb","signers":[{"identity":"alice","device":"alice_p"}]}]}"#,
+        )
+        .expect("write");
+        let report = run_file(&scenario.to_string_lossy()).expect("run_file succeeds");
+        let verdict: Value = serde_json::from_str(&report).expect("report is JSON");
+        assert_eq!(
+            verdict["passed"].as_bool(),
+            Some(false),
+            "a 2-byte digest must fail the run: {report}"
+        );
+        let results = verdict["results"].as_array().expect("results is an array");
+        let detail = results
+            .iter()
+            .filter_map(|case| case["detail"].as_str())
+            .find(|detail| detail.contains("must be 32 bytes"))
+            .unwrap_or_else(|| panic!("the failure must name the digest length: {report}"));
+        assert!(detail.contains("got 2"), "the detail names the length: {detail}");
+        let _ = fs::remove_dir_all(&scratch);
+    }
+}

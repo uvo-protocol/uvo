@@ -5,7 +5,7 @@
 
 use uvo_authority::{Mandate, Permission, Recipient};
 use uvo_execution::{apply, delta, total_supply_all, validate, AuthReport, RejectionCode};
-use uvo_state::{IdentitySnapshot, State};
+use uvo_state::{Attestation, IdentitySnapshot, State};
 use uvo_transaction::{Leg, Output, SignerRef, Transaction, TxBody};
 use uvo_types::{
     AssetClassId, ChainId, DeviceId, DomainId, EntityId, Hash32, MandateId, ObjectId, Quantity,
@@ -2785,4 +2785,199 @@ fn the_loans_registry_round_trips_and_changes_the_commitment() {
     let back = State::from_bytes(&bytes).expect("the state decodes");
     assert_eq!(back, ctx.state);
     assert_eq!(back.loans[&o].due, 10_000);
+}
+
+// ---------------------------------------------------------------------------
+// ATTEST (INV-03) -- recording a signed statement one identity publishes about
+// another. It is the first instruction whose subject is an IDENTITY rather than
+// an object, and the first that records a statement instead of moving or
+// encumbering value: it creates nothing, spends nothing and leaves ownership,
+// balances and supply untouched. The digest is opaque to the engine. Each test
+// below names the mutant it kills.
+// ---------------------------------------------------------------------------
+
+fn digest(byte: u8) -> Hash32 {
+    Hash32::from_bytes([byte; 32])
+}
+
+/// Positive: the attester's signed statement is recorded under the derived id,
+/// and NOTHING else moves. Kills `replace apply_attest -> Result<(), Rejection>
+/// with Ok(())`, the `next.attestations.insert` and a derive that ignores a field
+/// (the id is asserted against `Attestation::derive_id`).
+#[test]
+fn an_attestation_is_recorded_and_moves_nothing() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let before_supply = ctx.state.total_supply(asset());
+    let before_balance = ctx.state.balance_of(eid(2), asset());
+    let before_applied = ctx.state.applied.len();
+    ctx.submit(
+        TxBody::Attest {
+            attester: eid(2),
+            subject: eid(3),
+            digest: digest(0x11),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    let id = Attestation::derive_id(eid(2), eid(3), digest(0x11));
+    assert_eq!(ctx.state.attestations.len(), 1);
+    let recorded = ctx.state.attestations[&id];
+    assert_eq!(recorded.attester, eid(2));
+    assert_eq!(recorded.subject, eid(3));
+    assert_eq!(recorded.digest, digest(0x11));
+    // A statement is not value: nothing moved.
+    assert_eq!(ctx.state.total_supply(asset()), before_supply);
+    assert_eq!(ctx.state.balance_of(eid(2), asset()), before_balance);
+    assert_eq!(ctx.state.objects[&o].state, ObjectState::Unspent);
+    // It IS a transaction: it entered the applied set.
+    assert_eq!(ctx.state.applied.len(), before_applied + 1);
+}
+
+/// Negative: the same triple may be recorded only once. Kills a guard that
+/// checks the wrong key (or `contains_key` inverted), which would let the
+/// registry hold the same statement twice.
+#[test]
+fn an_identical_attestation_may_not_be_recorded_twice() {
+    let mut ctx = Ctx::new();
+    ctx.submit(
+        TxBody::Attest {
+            attester: eid(2),
+            subject: eid(3),
+            digest: digest(0x22),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Attest {
+                attester: eid(2),
+                subject: eid(3),
+                digest: digest(0x22),
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::AttestationExists)
+    );
+    assert_eq!(ctx.state.attestations.len(), 1);
+}
+
+/// Positive: a different digest is a different statement, so both are recorded.
+/// Kills a derive that drops the digest from the id.
+#[test]
+fn a_different_digest_is_a_different_statement() {
+    let mut ctx = Ctx::new();
+    for byte in [0x31u8, 0x32, 0x33] {
+        ctx.submit(
+            TxBody::Attest {
+                attester: eid(2),
+                subject: eid(3),
+                digest: digest(byte),
+            },
+            &[(2, 2)],
+        )
+        .unwrap();
+    }
+    assert_eq!(ctx.state.attestations.len(), 3);
+}
+
+/// Positive: an identity may attest about ITSELF -- an identity document is the
+/// obvious use, and nothing in the rule forbids it. Kills a guard that requires
+/// the subject to differ from the attester.
+#[test]
+fn an_identity_may_attest_about_itself() {
+    let mut ctx = Ctx::new();
+    ctx.submit(
+        TxBody::Attest {
+            attester: eid(4),
+            subject: eid(4),
+            digest: digest(0x44),
+        },
+        &[(4, 4)],
+    )
+    .unwrap();
+    assert_eq!(ctx.state.attestations.len(), 1);
+}
+
+/// Negative: the attester must be an identity the domain knows. Kills
+/// `replace require_known -> Result<(), Rejection> with Ok(())` on the attester.
+#[test]
+fn an_attestation_by_an_unknown_attester_is_refused() {
+    let mut ctx = Ctx::new();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Attest {
+                attester: eid(99),
+                subject: eid(3),
+                digest: digest(0x55),
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::UnknownIdentity)
+    );
+    assert!(ctx.state.attestations.is_empty());
+}
+
+/// Negative: the subject must be known too, because a statement about nobody
+/// cannot be checked against anything. Kills the same mutant on the subject.
+#[test]
+fn an_attestation_about_an_unknown_subject_is_refused() {
+    let mut ctx = Ctx::new();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Attest {
+                attester: eid(2),
+                subject: eid(99),
+                digest: digest(0x66),
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::UnknownIdentity)
+    );
+    assert!(ctx.state.attestations.is_empty());
+}
+
+/// Negative: only the attester may attest. Identity 4 signs a statement that
+/// names identity 2 as the attester. Kills `delete ! in apply_attest` (the
+/// `identity_authorised` gate) -- without it, anyone could publish anything in
+/// anyone's name.
+#[test]
+fn only_the_attester_may_attest() {
+    let mut ctx = Ctx::new();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Attest {
+                attester: eid(2),
+                subject: eid(3),
+                digest: digest(0x77),
+            },
+            &[(4, 4)],
+        ),
+        Err(RejectionCode::NoAuthority)
+    );
+    assert!(ctx.state.attestations.is_empty());
+}
+
+/// The attestations registry is part of the state commitment: it round-trips
+/// through the canonical encoding and changes the commitment. Kills the `State`
+/// codec mutants that drop the twelfth field.
+#[test]
+fn the_attestations_registry_is_part_of_the_state() {
+    let mut ctx = Ctx::new();
+    let before = ctx.state.commitment();
+    ctx.submit(
+        TxBody::Attest {
+            attester: eid(2),
+            subject: eid(3),
+            digest: digest(0x88),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    assert_ne!(before, ctx.state.commitment(), "a statement is state");
+    let bytes = ctx.state.to_bytes();
+    let back = State::from_bytes(&bytes).expect("the state decodes");
+    assert_eq!(back, ctx.state);
+    assert_eq!(back.attestations.len(), 1);
 }

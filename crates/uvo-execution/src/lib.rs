@@ -23,7 +23,7 @@ use uvo_authority::{
     evaluate, check_no_amplification, AuthorityRequest, DenyReason, Mandate, Permission,
 };
 use uvo_ownership::{Loan, Lock};
-use uvo_state::{IdentitySnapshot, State};
+use uvo_state::{Attestation, IdentitySnapshot, State};
 use uvo_transaction::{Leg, Output, Transaction, TxBody};
 use uvo_types::{
     AssetClassId, DeviceId, EntityId, Hash32, MandateId, ObjectId, Quantity, TxId, UvoError,
@@ -127,6 +127,8 @@ pub enum RejectionCode {
     LoanDue,
     /// The borrower already has an outstanding loan past its due date.
     BorrowerInDefault,
+    /// The same attestation is already recorded (INV-03).
+    AttestationExists,
 }
 
 impl core::fmt::Display for RejectionCode {
@@ -270,6 +272,11 @@ pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State
             borrower,
             due,
         } => apply_lend(state, &mut next, tx, *object, *borrower, *due)?,
+        TxBody::Attest {
+            attester,
+            subject,
+            digest,
+        } => apply_attest(state, &mut next, tx, *attester, *subject, *digest)?,
     }
 
     next.applied.insert(tx_id);
@@ -1028,6 +1035,58 @@ fn discharge_repaid_loans(state: &State, next: &mut State, inputs: &[ObjectId], 
             next.loans.remove(object_id);
         }
     }
+}
+
+/// ATTEST: record a signed statement one identity publishes about another.
+///
+/// This is the first instruction whose subject is an **identity rather than an
+/// object**, and the first that records a statement instead of moving or
+/// encumbering value: it creates nothing, spends nothing and leaves ownership,
+/// balances, supply and every other registry untouched. What it adds is the
+/// statement itself, `(attester, subject, digest)`, in the attestations registry
+/// under its derived id.
+///
+/// Authority is the whole gate. The **attester MUST be a signer** -- an
+/// attestation nobody signed would be an assertion about someone made by no one
+/// -- and both identities MUST be known to the domain, because a statement about
+/// a stranger cannot be checked against anything. The `digest` is deliberately
+/// opaque: the engine never interprets it, so the same instruction serves a
+/// document hash, a HIDE transparency record or an application's own payload.
+/// Recording the same triple twice is refused (`AttestationExists`) rather than
+/// duplicated, which makes the registry a set of statements and lets a verifier
+/// treat membership as proof that the statement was made.
+fn apply_attest(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    attester: EntityId,
+    subject: EntityId,
+    digest: uvo_types::Hash32,
+) -> Result<(), Rejection> {
+    require_known(state, attester)?;
+    require_known(state, subject)?;
+    if !identity_authorised(state, attester, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::NoAuthority,
+            "only the attester may attest",
+        ));
+    }
+    let id = Attestation::derive_id(attester, subject, digest);
+    if state.attestations.contains_key(&id) {
+        return Err(Rejection::new(
+            RejectionCode::AttestationExists,
+            "this attestation is already recorded",
+        ));
+    }
+    next.attestations.insert(
+        id,
+        Attestation {
+            attester,
+            subject,
+            digest,
+        },
+    );
+    Ok(())
 }
 
 /// Resolve the objects a burn or consume covers. Each MUST exist, belong to

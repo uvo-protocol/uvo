@@ -72,6 +72,71 @@ impl Decode for IdentitySnapshot {
     }
 }
 
+/// A signed statement one identity publishes about another (or about itself).
+///
+/// The `digest` is **opaque to the engine**: UVO records that an identity made a
+/// statement over some 32-byte value, not what that value means. Interpreting it
+/// (a document hash, a HIDE transparency record, a sealed payload) is the
+/// application's job, which is what keeps ATTEST usable by every profile without
+/// the engine learning a new vocabulary.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Attestation {
+    /// The identity that made the statement.
+    pub attester: EntityId,
+    /// The identity the statement is about.
+    pub subject: EntityId,
+    /// The statement itself, opaque to the engine.
+    pub digest: Hash32,
+}
+
+impl Attestation {
+    /// Derive the identifier of an attestation: a tagged hash of the triple, so
+    /// the same statement by the same attester about the same subject is one
+    /// record and cannot be recorded twice.
+    pub fn derive_id(attester: EntityId, subject: EntityId, digest: Hash32) -> Hash32 {
+        uvo_crypto::tagged_hash(
+            b"UVO/1.0 attestation",
+            &[attester.as_bytes(), subject.as_bytes(), digest.as_bytes()],
+        )
+    }
+}
+
+impl Encode for Attestation {
+    fn encode(&self, encoder: &mut uvo_format::Encoder) {
+        encoder.map(3);
+        encoder.uint(1);
+        self.attester.encode(encoder);
+        encoder.uint(2);
+        self.subject.encode(encoder);
+        encoder.uint(3);
+        self.digest.encode(encoder);
+    }
+}
+
+impl Decode for Attestation {
+    fn decode(decoder: &mut uvo_format::Decoder<'_>) -> Result<Self, UvoError> {
+        let len = decoder.map()?;
+        let mut reader = MapReader::begin(decoder, len)?;
+        let mut attester = None;
+        let mut subject = None;
+        let mut digest = None;
+        while let Some(key) = reader.key(decoder)? {
+            match key {
+                1 => attester = Some(EntityId::decode(decoder)?),
+                2 => subject = Some(EntityId::decode(decoder)?),
+                3 => digest = Some(Hash32::decode(decoder)?),
+                _ => return Err(UvoError::Malformed("unknown Attestation field")),
+            }
+        }
+        reader.finish()?;
+        Ok(Attestation {
+            attester: attester.ok_or(UvoError::MissingField("Attestation.attester"))?,
+            subject: subject.ok_or(UvoError::MissingField("Attestation.subject"))?,
+            digest: digest.ok_or(UvoError::MissingField("Attestation.digest"))?,
+        })
+    }
+}
+
 /// The authoritative state of a domain.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct State {
@@ -91,9 +156,11 @@ pub struct State {
     pub revoked_mandates: BTreeSet<MandateId>,
     /// The locks.
     pub locks: BTreeMap<LockId, Lock>,
-    /// The outstanding loans, keyed by the object lent (INV-19: at most one at
+    /// The outstanding loans, keyed by the object lent (INV-13: at most one at
     /// a time), so a loan is both the debt and the object that secures it.
     pub loans: BTreeMap<ObjectId, Loan>,
+    /// The recorded attestations, keyed by their derived id.
+    pub attestations: BTreeMap<Hash32, Attestation>,
     /// Every applied transaction id (INV-12).
     pub applied: BTreeSet<TxId>,
     /// A monotone sequence number.
@@ -113,6 +180,7 @@ impl State {
             revoked_mandates: BTreeSet::new(),
             locks: BTreeMap::new(),
             loans: BTreeMap::new(),
+            attestations: BTreeMap::new(),
             applied: BTreeSet::new(),
             seq: 0,
         }
@@ -169,7 +237,7 @@ impl State {
 
 impl Encode for State {
     fn encode(&self, encoder: &mut uvo_format::Encoder) {
-        encoder.map(11);
+        encoder.map(12);
         encoder.uint(1);
         self.domain.encode(encoder);
         encoder.uint(2);
@@ -192,6 +260,8 @@ impl Encode for State {
         encoder.uint(self.seq);
         encoder.uint(11);
         self.loans.encode(encoder);
+        encoder.uint(12);
+        self.attestations.encode(encoder);
     }
 }
 
@@ -210,6 +280,7 @@ impl Decode for State {
         let mut applied = None;
         let mut seq = None;
         let mut loans = None;
+        let mut attestations = None;
         while let Some(key) = reader.key(decoder)? {
             match key {
                 1 => domain = Some(DomainId::decode(decoder)?),
@@ -223,6 +294,7 @@ impl Decode for State {
                 9 => applied = Some(BTreeSet::<TxId>::decode(decoder)?),
                 10 => seq = Some(decoder.uint()?),
                 11 => loans = Some(BTreeMap::<ObjectId, Loan>::decode(decoder)?),
+                12 => attestations = Some(BTreeMap::<Hash32, Attestation>::decode(decoder)?),
                 _ => return Err(UvoError::Malformed("unknown State field")),
             }
         }
@@ -240,6 +312,8 @@ impl Decode for State {
             applied: applied.ok_or(UvoError::MissingField("State.applied"))?,
             seq: seq.ok_or(UvoError::MissingField("State.seq"))?,
             loans: loans.ok_or(UvoError::MissingField("State.loans"))?,
+            attestations: attestations
+                .ok_or(UvoError::MissingField("State.attestations"))?,
         })
     }
 }
@@ -264,5 +338,32 @@ mod tests {
         let b = a.clone();
         a.register_asset(AssetClass::new("TEST", 0, None, a.domain));
         assert_ne!(a.commitment(), b.commitment());
+    }
+
+    #[test]
+    fn the_attestation_registry_round_trips() {
+        let mut state = State::new(DomainId::from_bytes([9u8; 32]));
+        let attester = EntityId::from_bytes([1u8; 32]);
+        let subject = EntityId::from_bytes([2u8; 32]);
+        let digest = Hash32::from_bytes([3u8; 32]);
+        let id = Attestation::derive_id(attester, subject, digest);
+        state.attestations.insert(
+            id,
+            Attestation {
+                attester,
+                subject,
+                digest,
+            },
+        );
+        let bytes = state.to_bytes();
+        let back = State::from_bytes(&bytes).unwrap();
+        assert_eq!(state, back);
+        assert_eq!(back.attestations[&id].subject, subject);
+        // The id is a function of the triple: a different subject is a
+        // different statement, and the same triple is one record.
+        assert_ne!(
+            id,
+            Attestation::derive_id(attester, EntityId::from_bytes([4u8; 32]), digest)
+        );
     }
 }

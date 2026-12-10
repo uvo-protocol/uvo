@@ -164,6 +164,7 @@ different classes do not combine (INV-14).
 | `Lease` | 0 | 0 | unchanged: the object is encumbered, not moved (`Q_out(a) = Q_in(a)`) | INV-01, INV-13 |
 | `Pledge` | 0 | 0 | unchanged: the object is encumbered as collateral, not moved (`Q_out(a) = Q_in(a)`) | INV-01, INV-13 |
 | `Lend` | 0 | 0 | unchanged: a loan moves possession and records a debt, it creates and destroys nothing (`Q_out(a) = Q_in(a)`) | INV-01, INV-13 |
+| `Attest` | 0 | 0 | unchanged: an attestation is a statement, it touches no balance at all | INV-01, INV-03 |
 
 For a `Transfer` the engine enforces `Σ inputs = Σ outputs` and otherwise
 returns `RejectionCode::ConservationViolation` (VERIFIED,
@@ -196,7 +197,6 @@ conservation law as a `Transfer`, with an obligation recorded beside it (the
 lender, the borrower and the term end). Returning the object to its lender
 discharges the obligation. A loan therefore prices nothing and mints nothing; it
 is a claim *on a specific object*, not a valuation of one (GD-0009).
-
 UVO does **not** model money supply as a lever (the endogenous-money critique,
 `research/web-research.md` §8.1). Supply is an **output of issuance rules and
 authority**, not a dial a central actor turns in isolation. Any study of the

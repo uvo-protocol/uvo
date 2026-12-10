@@ -556,6 +556,8 @@ const (
 	kindLease         = 11
 	kindPledge        = 12
 	kindLend          = 13
+	kindAttest        = 14
+	kindProve         = 15
 )
 
 type recipient struct {
@@ -633,6 +635,14 @@ type txBody struct {
 	// Lend
 	borrower string
 	due      uint64
+
+	// Attest
+	attester string
+	subject  string
+	digest   string
+
+	// Prove
+	attestation string
 }
 
 // leg is one half of an exchange: its inputs and the objects it creates.
@@ -902,6 +912,22 @@ func encTxBody(e *encoder, b *txBody) {
 		e.bytesOf(hx(b.borrower))
 		e.uint(4)
 		e.uint(b.due)
+	case "Attest":
+		e.mp(4)
+		e.uint(1)
+		e.uint(kindAttest)
+		e.uint(2)
+		e.bytesOf(hx(b.attester))
+		e.uint(3)
+		e.bytesOf(hx(b.subject))
+		e.uint(4)
+		e.bytesOf(hx(b.digest))
+	case "Prove":
+		e.mp(2)
+		e.uint(1)
+		e.uint(kindProve)
+		e.uint(2)
+		e.bytesOf(hx(b.attestation))
 	}
 }
 
@@ -933,6 +959,15 @@ func mandateIDOf(m *mandate) string {
 	e := &encoder{}
 	encMandate(e, m)
 	return toHex(sha256b(e.buf))
+}
+
+// attestationIDOf derives an attestation's id from the statement it records,
+// following the same tagged-hash house style as lockID: sha256 over
+// u64be(len(tag)) || tag then u64be(len(part)) || part for each part. The digest
+// is carried as its raw 32 bytes (the model keeps it as a lowercase hex string),
+// so the id is a pure function of (attester, subject, digest).
+func attestationIDOf(attesterHex, subjectHex, digestHex string) string {
+	return toHex(taggedHash("UVO/1.0 attestation", hx(attesterHex), hx(subjectHex), hx(digestHex)))
 }
 
 // --------------------------------------------------------------------------
@@ -986,6 +1021,16 @@ type loanSnap struct {
 	due      uint64
 }
 
+// attestationSnap is one recorded attestation: a signed statement an identity
+// published about a known identity. It is a statement, not value -- it holds no
+// balance and encumbers nothing.
+type attestationSnap struct {
+	id       string
+	attester string
+	subject  string
+	digest   string
+}
+
 type state struct {
 	domain       string
 	objects      map[string]*object
@@ -997,6 +1042,7 @@ type state struct {
 	revoked      map[string]bool
 	locks        map[string]*lockSnap
 	loans        map[string]*loanSnap
+	attestations map[string]*attestationSnap
 	applied      map[string]bool
 }
 
@@ -1011,6 +1057,7 @@ func newState(domain string) *state {
 		revoked:      map[string]bool{},
 		locks:        map[string]*lockSnap{},
 		loans:        map[string]*loanSnap{},
+		attestations: map[string]*attestationSnap{},
 		applied:      map[string]bool{},
 	}
 }
@@ -1048,6 +1095,10 @@ func (s *state) clone() *state {
 	for k, v := range s.loans {
 		cp := *v
 		n.loans[k] = &cp
+	}
+	for k, v := range s.attestations {
+		cp := *v
+		n.attestations[k] = &cp
 	}
 	for k := range s.applied {
 		n.applied[k] = true
@@ -1214,6 +1265,10 @@ func apply(s *state, t *tx, auth map[string]bool) (*state, error) {
 		err = pledge(s, n, t, t.body)
 	case "Lend":
 		err = lend(s, n, t, t.body)
+	case "Attest":
+		err = attest(s, n, t, t.body)
+	case "Prove":
+		err = prove(s, n, t, t.body)
 	default:
 		err = fmt.Errorf("unknown body kind %q", t.body.kind)
 	}
@@ -1896,6 +1951,53 @@ func lend(st *state, next *state, t *tx, body *txBody) error {
 	return nil
 }
 
+// attest records a signed statement an identity publishes about a known
+// identity. The digest it carries is opaque to the engine, so an attestation is
+// a statement, not value: nothing here moves value, changes ownership or
+// touches supply. The attester must be a known identity and one of the signers
+// (the attester may attest about itself), the subject must be a known identity,
+// and the same (attester, subject, digest) triple may be recorded only once. The
+// record is keyed by an id derived from the triple (see attestationIDOf).
+func attest(st *state, next *state, t *tx, body *txBody) error {
+	if _, ok := st.identities[body.attester]; !ok {
+		return rej("UnknownIdentity", "unknown attester")
+	}
+	if _, ok := st.identities[body.subject]; !ok {
+		return rej("UnknownIdentity", "unknown subject")
+	}
+	if !identityAuthorised(st, body.attester, t.signers) {
+		return rej("NoAuthority", "only the attester may attest")
+	}
+	attestationIDv := attestationIDOf(body.attester, body.subject, body.digest)
+	if _, ok := st.attestations[attestationIDv]; ok {
+		return rej("AttestationExists", "this attestation is already recorded")
+	}
+	next.attestations[attestationIDv] = &attestationSnap{id: attestationIDv, attester: body.attester, subject: body.subject, digest: body.digest}
+	return nil
+}
+
+// prove presents an attestation that is ALREADY recorded, so the presentation
+// enters the signed history. It is the attester's act, and it CHANGES NOTHING:
+// unlike attest (which writes the registry entry), prove inserts nothing,
+// deletes nothing and mutates no value -- it reads the registry, checks the
+// presenter, and returns without touching `next`. Repeating it is therefore
+// both legal and idempotent; the only trace is the transaction itself (its id
+// in the applied set and the sequence number), which the runner records for
+// every accepted transaction.
+func prove(st *state, next *state, t *tx, body *txBody) error {
+	record, ok := st.attestations[body.attestation]
+	if !ok {
+		return rej("AttestationNotFound", "the attestation is not recorded")
+	}
+	if !identityAuthorised(st, record.attester, t.signers) {
+		return rej("NoAuthority", "only the attester may prove")
+	}
+	// PROVE has NO effect on the state at all: unlike ATTEST it records no
+	// registry entry, moves no value and can be repeated as often as the
+	// attester likes. Return without touching `next`.
+	return nil
+}
+
 // redeem returns a claim to its issuer. It is a two-sided discharge: the holder
 // surrenders (the Redeem right) and the issuer honours the claim, so BOTH must
 // sign -- the one rule that distinguishes it from BURN (issuer only) and CONSUME
@@ -2077,6 +2179,13 @@ type refDef struct {
 	Index int    `json:"index"`
 }
 
+// proveRef is how a prove op names the attestation it presents: either a
+// reference to an earlier attest op (Op) or a literal 64-char hex id (ID).
+type proveRef struct {
+	Op string `json:"op"`
+	ID string `json:"id"`
+}
+
 type legDef struct {
 	Inputs  []refDef `json:"inputs"`
 	Outputs []outDef `json:"outputs"`
@@ -2126,6 +2235,12 @@ type opDef struct {
 	Pledgee  string  `json:"pledgee"`
 	Borrower string  `json:"borrower"`
 	Due      uint64  `json:"due"`
+
+	Attester string `json:"attester"`
+	Subject  string `json:"subject"`
+	Digest   string `json:"digest"`
+
+	Attestation *proveRef `json:"attestation"`
 
 	ViaRecovery      *bool    `json:"via_recovery"`
 	SignatureInvalid []string `json:"signature_invalid"`
@@ -2223,6 +2338,7 @@ func runScenario(raw []byte) *outcome {
 	deviceNameOne := func(n string) string { return deviceOf(n) }
 
 	refs := map[string]refEntry{}
+	attested := map[string]string{}
 	var clock uint64
 
 	for _, op := range f.Ops {
@@ -2243,6 +2359,7 @@ func runScenario(raw []byte) *outcome {
 
 		var body *txBody
 		var created *refEntry
+		var provedAttestation string
 		buildErr := func() error {
 			switch op.Op {
 			case "identity", "identity_update":
@@ -2424,6 +2541,24 @@ func runScenario(raw []byte) *outcome {
 				ro := r.outs[op.Object.Index]
 				objectIDv := objectID(r.asset, ro.amount, ro.to, r.txID, uint64(op.Object.Index))
 				body = &txBody{kind: "Lend", object: objectIDv, borrower: ensure(op.Borrower), due: op.Due}
+			case "attest":
+				attester := ensure(op.Attester)
+				subject := ensure(op.Subject)
+				body = &txBody{kind: "Attest", attester: attester, subject: subject, digest: op.Digest}
+				provedAttestation = attestationIDOf(attester, subject, op.Digest)
+			case "prove":
+				if op.Attestation == nil {
+					return fmt.Errorf("prove requires an attestation reference")
+				}
+				id := op.Attestation.ID
+				if id == "" {
+					found, ok := attested[op.Attestation.Op]
+					if !ok {
+						return fmt.Errorf("unknown attestation reference %s", op.Attestation.Op)
+					}
+					id = found
+				}
+				body = &txBody{kind: "Prove", attestation: id}
 			default:
 				return fmt.Errorf("unknown op %s", op.Op)
 			}
@@ -2463,6 +2598,9 @@ func runScenario(raw []byte) *outcome {
 			entry := *created
 			entry.txID = id32
 			refs[opID] = entry
+		}
+		if accepted && provedAttestation != "" {
+			attested[opID] = provedAttestation
 		}
 
 		switch {

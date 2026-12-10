@@ -1,6 +1,6 @@
 # UVO-0005 — The Economic Instruction Set (one registry)
 
-**Status:** implemented (the fourteen instructions marked *implemented* below exist in
+**Status:** implemented (the fifteen instructions marked *implemented* below exist in
 `crates/uvo-transaction` and are enforced by `crates/uvo-execution`).
 **Depends on:** UVO-0001b (state and invariants), UVO-0002 (`value/binary.md`,
 the canonical encoding), UVO-0006 (objects and encumbrance), UVO-0009 (mandates),
@@ -37,11 +37,11 @@ protocol described twice, not two protocols.
 transition with its own authorization rule and its own body shape*. Names that
 describe the **same** transition are aliases, not new entries; names that describe
 a **pattern** of a general instruction are that instruction, not new entries.
-Applying this rule to the union of A and B yields **fourteen** instructions, of
-which **fourteen** are implemented (see §4). Seven of them — `BURN`, `CONSUME`,
-`REDEEM`, `EXCHANGE`, `LEASE`, `PLEDGE` and `LEND` — were reserved by the first
-version of this registry and are now built (§4.6, §4.7, §4.8, §4.9, §4.10,
-§4.11).
+Applying this rule to the union of A and B yields **fifteen** instructions, of
+which **fifteen** are implemented (see §4). Eight of them — `BURN`, `CONSUME`,
+`REDEEM`, `EXCHANGE`, `LEASE`, `PLEDGE`, `LEND` and `ATTEST` — were reserved by
+the first version of this registry and are now built (§4.6, §4.7, §4.8, §4.9,
+§4.10, §4.11, §4.12).
 
 ### 1.1 How the seed names collapse
 
@@ -80,7 +80,15 @@ version of this registry and are now built (§4.6, §4.7, §4.8, §4.9, §4.10,
   **may spend it**. What the engine keeps instead is the **obligation** (lender,
   borrower and term end), keyed by the object lent, and it is discharged when
   that object comes home to its lender (now built -- §4.11).
-- **Distinct transitions that are named but not built.** `PROVE`, `ATTEST` and
+- **`ATTEST` is the only instruction whose subject is an identity.** Every other
+  transition names value objects; an attestation names a **subject identity** and
+  carries an opaque `digest`. It is also the only one that changes no value and
+  no registry except its own: it records a **statement** in an attestations map,
+  keyed by a hash of the triple, and refuses to record the same triple twice. The
+  engine never interprets the digest, which is what lets one instruction serve a
+  document hash, a HIDE transparency record or an application payload (now built
+  -- §4.12).
+- **Distinct transitions that are named but not built.** `PROVE` and
   `SETTLE` are recognised names reserved for later
   specifications (`UVO-0012` settlement, `UVO-0009` mandates). They are
   **specified-not-built**: no `TxBody` variant and no applier exists for them,
@@ -89,7 +97,8 @@ version of this registry and are now built (§4.6, §4.7, §4.8, §4.9, §4.10,
   reserved and is now built (§4.7); `EXCHANGE` (= `SWAP`) was reserved and is now
   built (§4.8); `LEASE` was reserved and is now built (§4.9); `PLEDGE` was
   reserved and is now built (§4.10); `LEND` was reserved and is now built
-  (§4.11). Each has a body variant, an applier and frozen vectors.
+  (§4.11); `ATTEST` was reserved and is now built (§4.12). Each has a body
+  variant, an applier and frozen vectors.
 - **One instruction is new (in neither seed list).** `BIND_IDENTITY` — the
   operational form of identity continuity (`INV-18`). `HIDE` fixes identity; UVO
   records *which device set of an identity is trusted now*. `CREATE`, read as
@@ -99,7 +108,7 @@ version of this registry and are now built (§4.6, §4.7, §4.8, §4.9, §4.10,
 
 ## 2. The registry
 
-The registry has exactly fourteen entries. Each is a distinct transition with a
+The registry has exactly fifteen entries. Each is a distinct transition with a
 distinct authorization rule.
 
 | # | Instruction | Meaning | Implemented | Authorization required |
@@ -118,13 +127,14 @@ distinct authorization rule.
 | 11 | **LEASE** | Grant a time-bounded right of use over **one** object to a lessee: the object is encumbered for the term, the lessee (not the owner) may release it, and the term MUST be in the future. Supply is unchanged (`Q_out = Q_in`). | **yes** | A signer that **is the object's owner** (the lessor); the lessee MUST be a known identity other than the owner; the object MUST exist, be unspent and carry no active encumbrance; the term MUST be strictly in the future. |
 | 12 | **PLEDGE** | Encumber **one** object as collateral in favour of a pledgee. The pledge has **no term** -- it does not lapse with time -- and the pledgee alone releases it. Ownership and supply are unchanged (`Q_out = Q_in`). | **yes** | A signer that **is the object's owner** (the pledgor); the pledgee MUST be a known identity other than the owner; the object MUST exist, be unspent and carry no active encumbrance. |
 | 13 | **LEND** | Hand **one** object to a borrower for a term: possession moves, so the borrower may spend it, and the engine records the debt (lender, borrower, due) keyed by the object lent. Returning the object to its lender discharges it. An object under an outstanding loan cannot be lent again, and a borrower past a due date cannot borrow again. Supply is unchanged (`Q_out = Q_in`). | **yes** | A signer that **is the object's owner** (the lender); the borrower MUST be a known identity other than the owner; the object MUST exist, be unspent, carry no active encumbrance and be under no outstanding loan; the due date MUST be strictly in the future; the borrower MUST NOT have a loan past its due date. |
+| 14 | **ATTEST** | Record a signed statement an **attester** publishes about a **subject**: the pair of identities plus an opaque 32-byte `digest`, kept in a registry keyed by a hash of the triple. Nothing is created, spent, moved or encumbered; the same triple is recorded once (`Q_out = Q_in`). | **yes** | A signer that **is the `attester`**; both the attester and the subject MUST be known identities; the triple MUST NOT already be recorded. |
 | — | `SPLIT` | *(alias — not an instruction)*: a `TRANSFER` with ≥ 1 input and ≥ 2 outputs. | via TRANSFER | as TRANSFER |
 | — | `MERGE` | *(alias — not an instruction)*: a `TRANSFER` with ≥ 2 inputs and ≥ 1 output. | via TRANSFER | as TRANSFER |
 | — | `CREATE` | *(reclassified)*: identity creation → `BIND_IDENTITY`; asset-class definition → domain-registry act (§3.2). | via BIND_IDENTITY | as BIND_IDENTITY |
 | — | `MOVE` | *(alias)* = `TRANSFER`. | via TRANSFER | as TRANSFER |
 | — | `RESERVE`, `ENCUMBER` | *(alias)* = `LOCK`. | via LOCK | as LOCK |
 | — | `LEND` | A loan of value with a return obligation. | via LEND (see row 13) | as LEND |
-| — | `PROVE`, `ATTEST` | Present or issue a cryptographic attestation about value/identity. | **no** (specified-not-built) | reserved (`HIDE` transparency + `UVO-0009`) |
+| — | `PROVE` | Present a recorded attestation. | **no** (specified-not-built) | reserved (`HIDE` transparency + `UVO-0009`) |
 | — | `SETTLE` | Reach economic finality across parties/domains. | **no** (specified-not-built) | reserved for `UVO-0012` / `UVO-0015` |
 
 A name in the "*alias*" rows MUST NOT be given its own `TxBody` variant: doing so
@@ -414,6 +424,28 @@ here creates or destroys value: supply, asset class and conservation are
 untouched (`I = B = 0`), and the movement appears as an ordinary change of two
 balances.
 
+### 4.12 ATTEST
+
+`apply_attest` records a **signed statement** the `attester` publishes about a
+`subject`. It is unlike every other instruction in two ways. First, its subject
+is an **identity**, not an object: nothing is named, spent, moved or encumbered.
+Second, it changes **nothing but its own registry** -- no balance, no supply, no
+lock, no loan; what it adds is the statement itself, `(attester, subject,
+digest)`, stored under `Attestation::derive_id(attester, subject, digest)` in the
+`attestations` map.
+
+Preconditions, in order: the `attester` MUST be a known identity
+(`UnknownIdentity`); the `subject` MUST be a known identity (`UnknownIdentity`);
+a signer MUST be the **attester** (`NoAuthority` -- an attestation nobody signed
+would be an assertion about someone made by no one); and the triple MUST NOT
+already be recorded (`AttestationExists`).
+
+The `digest` is opaque: UVO records that an identity made a statement over some
+32-byte value, never what that value means. Independently of the meaning, the
+registry is a **set**: recording the same triple twice is refused rather than
+duplicated, so membership is proof that the statement was made. An attestation
+may be about its own attester -- an identity document is the obvious use.
+
 ---
 
 ## 5. `TxBody` field layout per variant
@@ -442,6 +474,7 @@ The discriminant of `Instruction` (the value at key `1`) is:
 | 11 | `Lease` |
 | 12 | `Pledge` |
 | 13 | `Lend` |
+| 14 | `Attest` |
 
 Any other value at key `1` is `Malformed("unknown TxBody kind")`.
 
@@ -601,6 +634,20 @@ The body is shaped like a `Lease` (§5.13) and means something different: the
 `object` changes hands rather than being locked. A body whose key 4 is absent is
 malformed, and a due date that is not in the future is refused (`LoanDue`).
 
+### 5.16 `Attest` — kind 14, map length 4
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `14` |
+| 2 | `attester` | `EntityId` |
+| 3 | `subject` | `EntityId` |
+| 4 | `digest` | `Hash32` (32 bytes; opaque to the engine) |
+
+This is the only body whose key 2 is an **identity** rather than an object, and
+the only one that carries a raw hash as a field. All three of `attester`,
+`subject` and `digest` are mandatory: a body without a key 4 is malformed, since
+a statement with nothing in it is not a statement.
+
 ---
 
 ## 6. Derived `Instruction` mapping
@@ -623,6 +670,7 @@ Transaction::instruction()  ==  TxBody::instruction()  ==  match body {
   Lease{..}         => Instruction::Lease
   Pledge{..}        => Instruction::Pledge
   Lend{..}          => Instruction::Lend
+  Attest{..}        => Instruction::Attest
 }
 ```
 

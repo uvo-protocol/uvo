@@ -316,7 +316,7 @@ function decodeValueInner(d) {
 // Transaction encoding (must byte-match the Rust reference: the id depends on it)
 // --------------------------------------------------------------------------
 
-const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8, Redeem: 9, Exchange: 10, Lease: 11, Pledge: 12, Lend: 13, Attest: 14 };
+const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8, Redeem: 9, Exchange: 10, Lease: 11, Pledge: 12, Lend: 13, Attest: 14, Prove: 15 };
 
 function encRecipient(e, r) {
   if (r.kind === 'any') {
@@ -531,6 +531,13 @@ function encTxBody(e, body) {
       e.uint(4);
       e.bytesOf(body.digest);
       break;
+    case 'Prove':
+      e.map(2);
+      e.uint(1);
+      e.uint(KIND.Prove);
+      e.uint(2);
+      e.bytesOf(body.attestation);
+      break;
     default:
       throw new Error(`unknown body kind ${body.kind}`);
   }
@@ -669,6 +676,7 @@ function apply(state, tx, auth) {
   }
   const next = state.clone();
   const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock, Burn: burn, Consume: consume, Redeem: redeem, Exchange: exchange, Lease: lease, Pledge: pledge, Lend: lend, Attest: attest };
+  handlers.Prove = prove;
   handlers[tx.body.kind](state, next, tx, tx.body);
   next.applied.add(id);
   return next;
@@ -1129,6 +1137,20 @@ function attest(state, next, tx, body) {
   next.attestations.set(attestationId, { id: attestationId, attester: body.attester, subject: body.subject, digest: body.digest });
 }
 
+// PROVE presents an attestation that is ALREADY recorded, so the presentation
+// enters the signed history. It is the attester's act, and it CHANGES NOTHING:
+// unlike ATTEST (which writes the registry entry), PROVE inserts nothing,
+// deletes nothing and mutates no value -- it reads the registry, checks the
+// presenter, and returns without touching `next`. Repeating it is therefore
+// both legal and idempotent; the only trace is the transaction itself (its id
+// in the applied set and the sequence number), which the runner records for
+// every accepted transaction.
+function prove(state, next, tx, body) {
+  const record = state.attestations.get(body.attestation);
+  if (!record) reject('AttestationNotFound', 'the attestation is not recorded');
+  if (!identityAuthorised(state, record.attester, tx.signers)) reject('NoAuthority', 'only the attester may prove');
+}
+
 // --------------------------------------------------------------------------
 // Vector runners
 // --------------------------------------------------------------------------
@@ -1256,6 +1278,7 @@ function runScenario(root) {
   }
 
   const refs = new Map();
+  const attested = new Map();
   let clock = 0;
   const ensure = (name) => {
     if (!entities.has(name)) entities.set(name, entityOf(name));
@@ -1271,6 +1294,7 @@ function runScenario(root) {
 
     let body;
     let created = null;
+    let provedAttestation = null;
     try {
       if (op.op === 'identity' || op.op === 'identity_update') {
         body = { kind: 'BindIdentity', identity: ensure(op.name), root: rootOf(op.name), devices: (op.devices ?? []).map(deviceOf), viaRecovery: op.via_recovery ?? false };
@@ -1364,6 +1388,18 @@ function runScenario(root) {
           subject: ensure(op.subject),
           digest: op.digest,
         };
+        provedAttestation = attestationIdOf(body.attester, body.subject, body.digest);
+      } else if (op.op === 'prove') {
+        const ref = op.attestation ?? {};
+        let id;
+        if (typeof ref.id === 'string') {
+          id = ref.id;
+        } else {
+          const found = attested.get(ref.op);
+          if (!found) throw new Error(`unknown attestation reference ${ref.op}`);
+          id = found;
+        }
+        body = { kind: 'Prove', attestation: id };
       } else {
         throw new Error(`unknown op ${op.op}`);
       }
@@ -1409,6 +1445,7 @@ function runScenario(root) {
     }
 
     if (accepted && created) refs.set(opId, { asset: created.asset, outs: created.outs, txId: id32 });
+    if (accepted && provedAttestation) attested.set(opId, provedAttestation);
 
     if (expectOk && accepted) push(opId, true);
     else if (!expectOk && !accepted && (expectCode === null || expectCode === code)) push(opId, true);

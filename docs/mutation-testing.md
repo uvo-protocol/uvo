@@ -101,7 +101,7 @@ Command -- the gate, with the parallel-jobs option used for this run:
   node scripts/check-mutants.mjs --jobs 6
 
 Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
-`target` directory. Runtime: **18m for the whole 14-file scope** (parallelised
+`target` directory. Runtime: **13m for the whole 14-file scope** (parallelised
 with `--jobs 6`; the serial run is several times that). Source: a local gate run
 on 2026-12-10 -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
@@ -109,15 +109,15 @@ this section against.
 
 Summary line (verbatim):
 
-  756 mutants tested in 18m: 682 caught, 74 unviable
+  773 mutants tested in 13m: 697 caught, 76 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 756
-    caught    : 682
+    generated : 773
+    caught    : 697
     missed    : 0
-    unviable  : 74
+    unviable  : 76
     timeout   : 0
 
   check-mutants: PASS - every generated mutant was caught.
@@ -125,14 +125,14 @@ The wrapper's own summary (verbatim), and its exit status:
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 756   | mutants the tool created from the 14 files in the scope           |
-| caught    | 682   | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 773   | mutants the tool created from the 14 files in the scope           |
+| caught    | 697   | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
-| unviable  | 74    | the mutated code did not compile (not a test-quality signal)      |
+| unviable  | 76    | the mutated code did not compile (not a test-quality signal)      |
 | timeout   | 0     | no mutant exceeded the 120 s bound                                |
 
-Mutation score (caught / viable mutants) = **682 / 682 = 100 %**. Counting the
-74 unviable mutants as generated code, 682 / 756 = 90.2 % of all mutants were
+Mutation score (caught / viable mutants) = **697 / 697 = 100 %**. Counting the
+76 unviable mutants as generated code, 697 / 773 = 90.2 % of all mutants were
 caught.
 
 The 73 unviable mutants are all the same mutator family -- "replace the body
@@ -172,6 +172,23 @@ predicate, the `TxBody::Lend` codec arms, the eleventh `State` field and the
 `crates/uvo-execution/tests/invariants.rs`, the `Loan` round-trip in
 `crates/uvo-ownership` and the codec cases in
 `crates/uvo-transaction/tests/mutation_coverage.rs` pin them.
+
+The ATTEST wave (GD-0010) added 17 more on the same day -- 756 / 682 → **773 /
+697**, with the unviable count moving 74 → 76. The first run over it left
+**one survivor**, and it is the most instructive of the whole series: the CLI's
+`attest` op validates the digest length with a match guard
+(`Ok(bytes) if bytes.len() == 32`), and a mutant that replaces the guard's
+condition with `true` changes no *acceptance* decision at all -- every digest the
+scenario uses is the right length -- it only decides whether a short digest is
+reported or copied into a fixed-size buffer (which would panic and take the whole
+run down with it). The scenario could not see it because the scenario never sends
+a malformed digest. It was killed by `a_short_attest_digest_is_reported_not_panicked`,
+a CLI test that feeds a 2-byte digest and asserts the run REPORTS the length
+problem rather than panicking; the kill was verified by hand, with an explicit
+`false` check on both sides. The code the wave added is `apply_attest`, the
+`AttestationExists` code, the `Attestation` record, its `derive_id` and the
+twelfth `State` field, the `TxBody::Attest` codec arms, the `attest` scenario op
+and the digest-length arm of that op.
 
 The 683 generated mutants include the **22 the BURN/CONSUME wave added**
 (GD-0004): `apply_burn`, `apply_consume`, `resolve_destroyable`, the
@@ -214,7 +231,7 @@ totals, each from its own run:
 | 3 | + `uvo-authority`, `uvo-transaction` | 361 | 318 | 43 | 0 |
 | 4 | + `uvo-format` | 173 | 167 | 6 | 0 |
 | 5 | + `uvo-hide`, the CLI | 109 | 88 | 21 | 0 |
-| all | the 14 files, the gate itself | 756 | 682 | 74 | 0 |
+| all | the 14 files, the gate itself | 773 | 697 | 76 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever

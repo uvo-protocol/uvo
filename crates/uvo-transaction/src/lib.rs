@@ -59,6 +59,9 @@ pub enum Instruction {
     /// borrower may spend it, and the engine records the debt (lender, borrower,
     /// due). The object coming home to its lender discharges it.
     Lend,
+    /// Record a signed statement one identity publishes about another: a triple
+    /// (attester, subject, digest) the engine keeps but never interprets.
+    Attest,
 }
 
 impl Encode for Instruction {
@@ -84,6 +87,7 @@ impl Decode for Instruction {
             11 => Ok(Instruction::Lease),
             12 => Ok(Instruction::Pledge),
             13 => Ok(Instruction::Lend),
+            14 => Ok(Instruction::Attest),
             _ => Err(UvoError::Malformed("unknown Instruction")),
         }
     }
@@ -256,6 +260,17 @@ pub enum TxBody {
         /// The term's end (a transaction timestamp); MUST be in the future.
         due: u64,
     },
+    /// Attest: record a signed statement the **attester** publishes about a
+    /// **subject**. The `digest` is opaque -- the engine keeps the statement, it
+    /// does not interpret it -- and the same triple is recorded only once.
+    Attest {
+        /// The identity making the statement; MUST be a signer.
+        attester: EntityId,
+        /// The identity the statement is about.
+        subject: EntityId,
+        /// The statement, opaque to the engine.
+        digest: Hash32,
+    },
 }
 
 impl TxBody {
@@ -276,6 +291,7 @@ impl TxBody {
             TxBody::Lease { .. } => Instruction::Lease,
             TxBody::Pledge { .. } => Instruction::Pledge,
             TxBody::Lend { .. } => Instruction::Lend,
+            TxBody::Attest { .. } => Instruction::Attest,
         }
     }
 
@@ -394,6 +410,18 @@ impl TxBody {
                 encoder.uint(4);
                 encoder.uint(*due);
             }
+            TxBody::Attest {
+                attester,
+                subject,
+                digest,
+            } => {
+                encoder.uint(2);
+                attester.encode(encoder);
+                encoder.uint(3);
+                subject.encode(encoder);
+                encoder.uint(4);
+                digest.encode(encoder);
+            }
         }
     }
 
@@ -413,6 +441,7 @@ impl TxBody {
             TxBody::Lease { .. } => 3,
             TxBody::Pledge { .. } => 2,
             TxBody::Lend { .. } => 3,
+            TxBody::Attest { .. } => 3,
         }
     }
 }
@@ -457,6 +486,8 @@ impl Decode for TxBody {
         let mut lessee = None;
         let mut lease_expires = None;
         let mut pledgee = None;
+        let mut subject_entity = None;
+        let mut digest = None;
         while let Some(key) = reader.key(decoder)? {
             match key {
                 1 => kind = Some(decoder.uint()?),
@@ -476,6 +507,8 @@ impl Decode for TxBody {
                         11 => lease_object = Some(ObjectId::decode(decoder)?),
                         12 => lease_object = Some(ObjectId::decode(decoder)?),
                         13 => lease_object = Some(ObjectId::decode(decoder)?),
+                        // ATTEST's key 2 is an identity, not an object.
+                        14 => identity = Some(EntityId::decode(decoder)?),
                         _ => return Err(UvoError::Malformed("unknown TxBody kind")),
                     }
                 }
@@ -491,6 +524,7 @@ impl Decode for TxBody {
                         11 => lessee = Some(EntityId::decode(decoder)?),
                         12 => pledgee = Some(EntityId::decode(decoder)?),
                         13 => pledgee = Some(EntityId::decode(decoder)?),
+                        14 => subject_entity = Some(EntityId::decode(decoder)?),
                         _ => return Err(UvoError::Malformed("unexpected TxBody field 3")),
                     }
                 }
@@ -504,6 +538,7 @@ impl Decode for TxBody {
                         10 => inputs_b = Some(Vec::<ObjectId>::decode(decoder)?),
                         11 => lease_expires = Some(decoder.uint()?),
                         13 => lease_expires = Some(decoder.uint()?),
+                        14 => digest = Some(Hash32::decode(decoder)?),
                         _ => return Err(UvoError::Malformed("unexpected TxBody field 4")),
                     }
                 }
@@ -584,6 +619,12 @@ impl Decode for TxBody {
                 object: lease_object.ok_or(UvoError::MissingField("Lend.object"))?,
                 borrower: pledgee.ok_or(UvoError::MissingField("Lend.borrower"))?,
                 due: lease_expires.ok_or(UvoError::MissingField("Lend.due"))?,
+            }),
+            14 => Ok(TxBody::Attest {
+                attester: identity.ok_or(UvoError::MissingField("Attest.attester"))?,
+                subject: subject_entity
+                    .ok_or(UvoError::MissingField("Attest.subject"))?,
+                digest: digest.ok_or(UvoError::MissingField("Attest.digest"))?,
             }),
             _ => Err(UvoError::Malformed("unknown TxBody kind")),
         }
