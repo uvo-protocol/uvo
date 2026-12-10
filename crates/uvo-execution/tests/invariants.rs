@@ -2238,3 +2238,187 @@ fn a_lease_lapses_when_its_term_passes() {
     .unwrap();
     assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
 }
+
+// ---------------------------------------------------------------------------
+// PLEDGE (INV-13) -- the owner encumbers ONE object as collateral in favour of
+// a pledgee. It shares LEASE's machinery (a lock whose holder is a
+// counterparty) but has NO term: a pledge does not lapse with time, and the
+// pledgee -- not the owner -- releases it.
+// ---------------------------------------------------------------------------
+
+/// Positive: a pledge encumbers the object; the owner cannot move it and cannot
+/// release it, the PLEDGEE can, and then the object moves again. Kills
+/// `replace apply_pledge -> Result<(), Rejection> with Ok(())`, the lock
+/// insertion and the object's `lock` assignment.
+#[test]
+fn a_pledge_encumbers_the_object_and_the_pledgee_releases_it() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(
+        TxBody::Pledge {
+            object: o,
+            pledgee: eid(3),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1000));
+    assert!(ctx.state.objects[&o].lock.is_some());
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)),
+        Err(RejectionCode::ObjectLocked)
+    );
+    let pledge_id = ctx.state.objects[&o].lock.unwrap();
+    assert_eq!(
+        ctx.submit(TxBody::Unlock { lock: pledge_id }, &[(2, 2)]),
+        Err(RejectionCode::NotLockOwner)
+    );
+    ctx.submit(TxBody::Unlock { lock: pledge_id }, &[(3, 3)]).unwrap();
+    assert!(ctx.state.objects[&o].lock.is_none());
+    ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
+}
+
+/// Positive: a pledge has no term, so it does NOT lapse with time -- unlike a
+/// lease, which does. This is the rule that keeps the two instructions distinct.
+#[test]
+fn a_pledge_does_not_lapse_with_time() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(
+        TxBody::Pledge {
+            object: o,
+            pledgee: eid(3),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    // A very long time later the object is still encumbered.
+    assert_eq!(
+        ctx.at(
+            TxBody::Transfer {
+                inputs: vec![o],
+                outputs: vec![Output {
+                    to: eid(3),
+                    amount: Quantity::new(1000),
+                }],
+                memo: None,
+            },
+            &[(2, 2)],
+            9_999_999,
+        ),
+        Err(RejectionCode::ObjectLocked)
+    );
+}
+
+/// Negative: an object that does not exist cannot be pledged.
+#[test]
+fn a_pledge_of_an_unknown_object_is_refused() {
+    let mut ctx = Ctx::new();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Pledge {
+                object: ObjectId::from_bytes([9u8; 32]),
+                pledgee: eid(3),
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::ObjectNotFound)
+    );
+}
+
+/// Negative: a spent object cannot be pledged (INV-02).
+#[test]
+fn a_pledge_of_a_spent_object_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Pledge {
+                object: o,
+                pledgee: eid(3),
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::DoubleSpend)
+    );
+}
+
+/// Negative: an object already encumbered by an active lock cannot be pledged
+/// (INV-13).
+#[test]
+fn a_pledge_of_a_locked_object_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(
+        TxBody::Lock {
+            objects: vec![o],
+            reason: "escrow".to_owned(),
+            expires_at: None,
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Pledge {
+                object: o,
+                pledgee: eid(3),
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::ObjectLocked)
+    );
+}
+
+/// Negative: only the owner may pledge (INV-03, INV-13).
+#[test]
+fn a_pledge_by_a_non_owner_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Pledge {
+                object: o,
+                pledgee: eid(3),
+            },
+            &[(3, 3)],
+        ),
+        Err(RejectionCode::NoAuthority)
+    );
+}
+
+/// Negative: the pledgee must be a known identity.
+#[test]
+fn a_pledge_to_an_unknown_pledgee_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Pledge {
+                object: o,
+                pledgee: eid(99),
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::UnknownIdentity)
+    );
+}
+
+/// Negative: a pledge must name a counterparty other than the owner.
+#[test]
+fn a_pledge_to_its_own_owner_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Pledge {
+                object: o,
+                pledgee: eid(2),
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::PledgeToOwner)
+    );
+}

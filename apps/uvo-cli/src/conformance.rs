@@ -793,6 +793,30 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                     expires_at,
                 }
             }
+            "pledge" => {
+                let reference = op.get("object").cloned().unwrap_or(Value::Null);
+                let from = reference.get("op").and_then(Value::as_str).unwrap_or("");
+                let index = reference.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let object = match refs.get(from) {
+                    Some((ref_asset, outs, tx_id)) => match outs.get(index) {
+                        Some((amount, to)) => {
+                            derive_object_id(*ref_asset, *amount, *to, *tx_id, index as u32)
+                        }
+                        None => {
+                            fail(&mut results, &mut all_ok, &op_id, format!("no output {index} on op {from}"));
+                            continue;
+                        }
+                    },
+                    None => {
+                        fail(&mut results, &mut all_ok, &op_id, format!("unknown op reference {from}"));
+                        continue;
+                    }
+                };
+                let pledgee_name = name_of(&op, "pledgee").unwrap_or_default();
+                let pledgee = ensure(&ctx, &pledgee_name);
+                ctx.entities.insert(pledgee_name, pledgee);
+                TxBody::Pledge { object, pledgee }
+            }
             other => {
                 fail(
                     &mut results,
@@ -940,7 +964,7 @@ mod tests {
         serde_json::from_str(&report).expect("report is JSON")
     }
 
-    /// The nine frozen vector files each pass, report their own kind, and every
+    /// The ten frozen vector files each pass, report their own kind, and every
     /// case inside them is ok.
     #[test]
     fn every_frozen_vector_passes() {
@@ -955,6 +979,7 @@ mod tests {
             ("conformance/scenarios/redeem.json", "scenario"),
             ("conformance/scenarios/exchange.json", "scenario"),
             ("conformance/scenarios/lease.json", "scenario"),
+            ("conformance/scenarios/pledge.json", "scenario"),
         ] {
             let verdict = verdict_of(&root.join(rel));
             assert_eq!(verdict["kind"].as_str(), Some(kind), "{rel}: kind");
@@ -973,7 +998,7 @@ mod tests {
     #[test]
     fn verify_dir_walks_a_tree() {
         let root = repo_root();
-        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 6)] {
+        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 7)] {
             let report =
                 verify_dir(&root.join(rel).to_string_lossy()).expect("verify_dir succeeds");
             let verdict: Value = serde_json::from_str(&report).expect("report is JSON");

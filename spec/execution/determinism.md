@@ -263,6 +263,7 @@ without extending the spec.
 | `UnauthorizedRedemption` | INV-04 | a `Redeem` is not authorised: the class declares no issuer, no signer is the common owner of the covered objects, no signer is the class's issuer, or the objects have more than one owner. |
 | `LeaseExpired` | INV-13 | a `Lease`'s term is not strictly in the future at `tx.timestamp` (a lease is time-bounded). |
 | `LeaseToOwner` | INV-13 | a `Lease` names the object's own owner as the lessee (a lease must name a counterparty). |
+| `PledgeToOwner` | INV-13 | a `Pledge` names the object's own owner as the pledgee (a pledge must name a counterparty). |
 | `ZeroAmount` | INV-01 / INV-04 | a quantity is zero where a positive amount is required (an issue amount, or a transfer output amount). |
 
 Notes on the mapping:

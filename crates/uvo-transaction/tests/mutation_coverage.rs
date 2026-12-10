@@ -72,13 +72,14 @@ fn every_instruction_round_trips() {
         (Instruction::Redeem, 9),
         (Instruction::Exchange, 10),
         (Instruction::Lease, 11),
+        (Instruction::Pledge, 12),
     ];
     for (instruction, discriminant) in cases {
         let bytes = to_canonical(&instruction);
         assert_eq!(bytes, vec![discriminant]);
         assert_eq!(from_canonical::<Instruction>(&bytes).unwrap(), instruction);
     }
-    assert_eq!(from_canonical::<Instruction>(&[12]), Err(UvoError::Malformed("unknown Instruction")));
+    assert_eq!(from_canonical::<Instruction>(&[13]), Err(UvoError::Malformed("unknown Instruction")));
 }
 
 /// Kills the `Output` codec mutants.
@@ -91,7 +92,7 @@ fn an_output_round_trips() {
     assert_eq!(back.amount, Quantity::new(42));
 }
 
-/// Kills a `TxBody` codec mutant that drops a field or a variant: all twelve
+/// Kills a `TxBody` codec mutant that drops a field or a variant: all thirteen
 /// bodies round-trip.
 #[test]
 fn every_tx_body_variant_round_trips() {
@@ -135,6 +136,10 @@ fn every_tx_body_variant_round_trips() {
             object: ObjectId::from_bytes([13u8; 32]),
             lessee: eid(7),
             expires_at: 4242,
+        },
+        TxBody::Pledge {
+            object: ObjectId::from_bytes([14u8; 32]),
+            pledgee: eid(8),
         },
     ];
     for body in bodies {

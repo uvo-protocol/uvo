@@ -162,6 +162,7 @@ different classes do not combine (INV-14).
 | `Redeem` | 0 | `amount` | decreases by `amount` | common owner **and** class issuer (joint, GD-0005); INV-01 |
 | `Exchange` (SWAP) | 0 | 0 | unchanged per class: each leg holds its own `Q_out(a) = Q_in(a)` | INV-01, INV-06 |
 | `Lease` | 0 | 0 | unchanged: the object is encumbered, not moved (`Q_out(a) = Q_in(a)`) | INV-01, INV-13 |
+| `Pledge` | 0 | 0 | unchanged: the object is encumbered as collateral, not moved (`Q_out(a) = Q_in(a)`) | INV-01, INV-13 |
 
 For a `Transfer` the engine enforces `Σ inputs = Σ outputs` and otherwise
 returns `RejectionCode::ConservationViolation` (VERIFIED,
@@ -181,6 +182,12 @@ owned by the lessor and only becomes encumbered for the term (INV-13), so supply
 ownership and the class's identity are all untouched. A lease is therefore
 monetarily neutral by construction -- it is a right of use, not a transfer of
 value -- and the object of GD-0007.
+
+`Pledge` is the same `I_a = B_a = 0` case with **no movement and no term**: the
+object stands as collateral for a pledgee until that pledgee releases it, so
+again supply and ownership are untouched. The engine records no debt and no
+price -- a pledge is an encumbrance, not a valuation -- which is why it changes
+nothing in the quantity law (GD-0008).
 
 UVO does **not** model money supply as a lever (the endogenous-money critique,
 `research/web-research.md` §8.1). Supply is an **output of issuance rules and

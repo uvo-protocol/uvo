@@ -199,6 +199,7 @@ fn instruction_name(body: &TxBody) -> &'static str {
         TxBody::Redeem { .. } => "redeem",
         TxBody::Exchange { .. } => "exchange",
         TxBody::Lease { .. } => "lease",
+        TxBody::Pledge { .. } => "pledge",
     }
 }
 
@@ -336,6 +337,9 @@ fn body_json(body: &TxBody) -> String {
         } => format!(
             "{{\"kind\":\"lease\",\"object\":\"{object}\",\"lessee\":\"{lessee}\",\"expires_at\":{expires_at}}}"
         ),
+        TxBody::Pledge { object, pledgee } => {
+            format!("{{\"kind\":\"pledge\",\"object\":\"{object}\",\"pledgee\":\"{pledgee}\"}}")
+        }
     }
 }
 
@@ -676,6 +680,13 @@ mod tests {
             }),
             "lease"
         );
+        assert_eq!(
+            instruction_name(&TxBody::Pledge {
+                object: ObjectId::from_bytes([1u8; 32]),
+                pledgee: entity(3)
+            }),
+            "pledge"
+        );
     }
 
     #[test]
@@ -717,6 +728,17 @@ mod tests {
             format!(
                 "{{\"kind\":\"lease\",\"object\":\"{}\",\"lessee\":\"{}\",\"expires_at\":1000}}",
                 ObjectId::from_bytes([7u8; 32]),
+                entity(3),
+            )
+        );
+        assert_eq!(
+            body_json(&TxBody::Pledge {
+                object: ObjectId::from_bytes([8u8; 32]),
+                pledgee: entity(3)
+            }),
+            format!(
+                "{{\"kind\":\"pledge\",\"object\":\"{}\",\"pledgee\":\"{}\"}}",
+                ObjectId::from_bytes([8u8; 32]),
                 entity(3),
             )
         );

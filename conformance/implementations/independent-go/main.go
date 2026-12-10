@@ -554,6 +554,8 @@ const (
 	kindRedeem        = 9
 	kindExchange      = 10
 	kindLease         = 11
+	kindPledge        = 12
+	kindLend          = 13
 )
 
 type recipient struct {
@@ -624,6 +626,13 @@ type txBody struct {
 	object    string
 	lessee    string
 	expiresAt uint64
+
+	// Pledge
+	pledgee string
+
+	// Lend
+	borrower string
+	due      uint64
 }
 
 // leg is one half of an exchange: its inputs and the objects it creates.
@@ -875,6 +884,24 @@ func encTxBody(e *encoder, b *txBody) {
 		e.bytesOf(hx(b.lessee))
 		e.uint(4)
 		e.uint(b.expiresAt)
+	case "Pledge":
+		e.mp(3)
+		e.uint(1)
+		e.uint(kindPledge)
+		e.uint(2)
+		e.bytesOf(hx(b.object))
+		e.uint(3)
+		e.bytesOf(hx(b.pledgee))
+	case "Lend":
+		e.mp(4)
+		e.uint(1)
+		e.uint(kindLend)
+		e.uint(2)
+		e.bytesOf(hx(b.object))
+		e.uint(3)
+		e.bytesOf(hx(b.borrower))
+		e.uint(4)
+		e.uint(b.due)
 	}
 }
 
@@ -950,6 +977,15 @@ type lockSnap struct {
 	expiresAt *uint64
 }
 
+// loanSnap is one outstanding loan: the obligation a borrower owes its lender
+// over one object until it comes home or the term is up. At most one per object.
+type loanSnap struct {
+	object   string
+	lender   string
+	borrower string
+	due      uint64
+}
+
 type state struct {
 	domain       string
 	objects      map[string]*object
@@ -960,6 +996,7 @@ type state struct {
 	mandateSpent map[string]*big.Int
 	revoked      map[string]bool
 	locks        map[string]*lockSnap
+	loans        map[string]*loanSnap
 	applied      map[string]bool
 }
 
@@ -973,6 +1010,7 @@ func newState(domain string) *state {
 		mandateSpent: map[string]*big.Int{},
 		revoked:      map[string]bool{},
 		locks:        map[string]*lockSnap{},
+		loans:        map[string]*loanSnap{},
 		applied:      map[string]bool{},
 	}
 }
@@ -1006,6 +1044,10 @@ func (s *state) clone() *state {
 		cp := *v
 		cp.objects = append([]string(nil), v.objects...)
 		n.locks[k] = &cp
+	}
+	for k, v := range s.loans {
+		cp := *v
+		n.loans[k] = &cp
 	}
 	for k := range s.applied {
 		n.applied[k] = true
@@ -1168,6 +1210,10 @@ func apply(s *state, t *tx, auth map[string]bool) (*state, error) {
 		err = exchange(s, n, t, t.body)
 	case "Lease":
 		err = lease(s, n, t, t.body)
+	case "Pledge":
+		err = pledge(s, n, t, t.body)
+	case "Lend":
+		err = lend(s, n, t, t.body)
 	default:
 		err = fmt.Errorf("unknown body kind %q", t.body.kind)
 	}
@@ -1301,6 +1347,34 @@ func transfer(st *state, next *state, t *tx, body *txBody) error {
 		next.objects[oid] = &object{asset: asset, amount: o.amount, owner: o.to, state: 0, createdBy: txid, index: uint64(idx)}
 	}
 	next.mandateSpent = spentMap
+
+	// Discharge: a transfer that brings a loaned object home to its lender repays
+	// the loan in kind. A transfer mints NEW object ids, so the repayment is
+	// matched by the destination and the amount of an output against the spent
+	// object (the outputs' asset class is the input asset class -- conservation
+	// has already been enforced above), so comparing `to` and `amount` is enough.
+	// The repaid loan is discharged: the borrower owes nothing any more. The
+	// transfer itself is untouched -- the spent object stays spent and the minted
+	// object is a new one.
+	for _, loan := range st.loans {
+		if !containsStr(body.inputs, loan.object) {
+			continue
+		}
+		spent, ok := st.objects[loan.object]
+		if !ok {
+			continue
+		}
+		repaid := false
+		for _, o := range body.outputs {
+			if o.to == loan.lender && o.amount.Cmp(spent.amount) == 0 {
+				repaid = true
+				break
+			}
+		}
+		if repaid {
+			delete(next.loans, loan.object)
+		}
+	}
 	return nil
 }
 
@@ -1722,6 +1796,106 @@ func lease(st *state, next *state, t *tx, body *txBody) error {
 	return nil
 }
 
+// pledge encumbers ONE object as collateral in favour of a pledgee. It has no
+// term at all: unlike a lease, a pledge does not lapse with time, so the object
+// stays encumbered until the pledgee releases it (INV-13). The owner alone may
+// place the pledge and the pledgee must be a known counterparty other than the
+// owner. The engine records it as a lock whose holder is the pledgee, so every
+// gate that consults the object's lock refuses it while the pledge is active.
+// Ownership and supply are unchanged by a pledge.
+func pledge(st *state, next *state, t *tx, body *txBody) error {
+	obj, ok := st.objects[body.object]
+	if !ok {
+		return rej("ObjectNotFound", "object "+body.object+" missing")
+	}
+	// This model carries no per-object domain (as in transfer/consume/lease):
+	// the object belongs to the state's domain, checked once in apply.
+	if obj.state != 0 {
+		return rej("DoubleSpend", "object "+body.object+" already spent")
+	}
+	if obj.lock != nil {
+		l, ok := st.locks[*obj.lock]
+		active := !ok || l.expiresAt == nil || t.timestamp < *l.expiresAt
+		if active {
+			return rej("ObjectLocked", "object "+body.object+" is already encumbered")
+		}
+	}
+	owner := obj.owner
+	if !identityAuthorised(st, owner, t.signers) {
+		return rej("NoAuthority", "only the owner may pledge its object")
+	}
+	if _, ok := st.identities[body.pledgee]; !ok {
+		return rej("UnknownIdentity", "unknown pledgee")
+	}
+	if body.pledgee == owner {
+		return rej("PledgeToOwner", "a pledge must name a counterparty other than the owner")
+	}
+	pledgeIDv := lockID([]string{body.object}, body.pledgee, "pledge", t.nonce)
+	next.locks[pledgeIDv] = &lockSnap{objects: []string{body.object}, holder: body.pledgee, reason: "pledge", expiresAt: nil}
+	if o, ok := next.objects[body.object]; ok {
+		lv := pledgeIDv
+		o.lock = &lv
+	}
+	return nil
+}
+
+// lend moves POSSESSION for a term: the owner hands the object to a borrower,
+// who may spend it (unlike a LEASE, which only encumbers without moving value,
+// or a PLEDGE, which does not move anything). What the engine records is the
+// OBLIGATION owed to the lender -- a loan entry {object, lender, borrower, due}.
+// It is the owner's act, the borrower must be a known counterparty other than
+// the owner, and the due date must be in the future. At most one loan per
+// object; a borrower with a loan past its due date may not borrow again. The
+// loan is discharged when the object comes home to the lender by a transfer (see
+// transfer). Supply is unchanged: a loan creates no objects and spends none, it
+// only moves value between two balances.
+func lend(st *state, next *state, t *tx, body *txBody) error {
+	obj, ok := st.objects[body.object]
+	if !ok {
+		return rej("ObjectNotFound", "object "+body.object+" missing")
+	}
+	// This model carries no per-object domain (as in transfer/consume/lease/
+	// pledge): the object belongs to the state's domain, checked once in apply.
+	if obj.state != 0 {
+		return rej("DoubleSpend", "object "+body.object+" already spent")
+	}
+	if obj.lock != nil {
+		l, ok := st.locks[*obj.lock]
+		active := !ok || l.expiresAt == nil || t.timestamp < *l.expiresAt
+		if active {
+			return rej("ObjectLocked", "object "+body.object+" already encumbered")
+		}
+	}
+	for _, loan := range st.loans {
+		if loan.object == body.object {
+			return rej("ObjectOnLoan", "the object is already on loan")
+		}
+	}
+	owner := obj.owner
+	if !identityAuthorised(st, owner, t.signers) {
+		return rej("NoAuthority", "only the owner may lend its object")
+	}
+	if _, ok := st.identities[body.borrower]; !ok {
+		return rej("UnknownIdentity", "unknown borrower")
+	}
+	if body.borrower == owner {
+		return rej("LendToOwner", "a loan must name a counterparty other than the owner")
+	}
+	if body.due <= t.timestamp {
+		return rej("LoanDue", "a loan's due date must be in the future")
+	}
+	for _, loan := range st.loans {
+		if loan.borrower == body.borrower && loan.due <= t.timestamp {
+			return rej("BorrowerInDefault", "the borrower has an outstanding loan past its due date")
+		}
+	}
+	if o, ok := next.objects[body.object]; ok {
+		o.owner = body.borrower
+	}
+	next.loans[body.object] = &loanSnap{object: body.object, lender: owner, borrower: body.borrower, due: body.due}
+	return nil
+}
+
 // redeem returns a claim to its issuer. It is a two-sided discharge: the holder
 // surrenders (the Redeem right) and the issuer honours the claim, so BOTH must
 // sign -- the one rule that distinguishes it from BURN (issuer only) and CONSUME
@@ -1947,8 +2121,11 @@ type opDef struct {
 	LegA *legDef `json:"leg_a"`
 	LegB *legDef `json:"leg_b"`
 
-	Object *refDef `json:"object"`
-	Lessee string  `json:"lessee"`
+	Object   *refDef `json:"object"`
+	Lessee   string  `json:"lessee"`
+	Pledgee  string  `json:"pledgee"`
+	Borrower string  `json:"borrower"`
+	Due      uint64  `json:"due"`
 
 	ViaRecovery      *bool    `json:"via_recovery"`
 	SignatureInvalid []string `json:"signature_invalid"`
@@ -2225,6 +2402,28 @@ func runScenario(raw []byte) *outcome {
 					expiresAt = *op.ExpiresAt
 				}
 				body = &txBody{kind: "Lease", object: objectIDv, lessee: ensure(op.Lessee), expiresAt: expiresAt}
+			case "pledge":
+				if op.Object == nil {
+					return fmt.Errorf("pledge requires an object reference")
+				}
+				r, ok := refs[op.Object.Op]
+				if !ok {
+					return fmt.Errorf("unknown op ref %s", op.Object.Op)
+				}
+				ro := r.outs[op.Object.Index]
+				objectIDv := objectID(r.asset, ro.amount, ro.to, r.txID, uint64(op.Object.Index))
+				body = &txBody{kind: "Pledge", object: objectIDv, pledgee: ensure(op.Pledgee)}
+			case "lend":
+				if op.Object == nil {
+					return fmt.Errorf("lend requires an object reference")
+				}
+				r, ok := refs[op.Object.Op]
+				if !ok {
+					return fmt.Errorf("unknown op ref %s", op.Object.Op)
+				}
+				ro := r.outs[op.Object.Index]
+				objectIDv := objectID(r.asset, ro.amount, ro.to, r.txID, uint64(op.Object.Index))
+				body = &txBody{kind: "Lend", object: objectIDv, borrower: ensure(op.Borrower), due: op.Due}
 			default:
 				return fmt.Errorf("unknown op %s", op.Op)
 			}

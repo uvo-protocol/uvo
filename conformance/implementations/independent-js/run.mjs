@@ -734,27 +734,14 @@ function transfer(state, next, tx, body) {
   // by the destination and the amount of an output against the spent object (the
   // outputs' asset class is the input asset class -- conservation has already been
   // enforced above), so comparing `to` and `amount` is enough. The repaid loan is
-  // discharged and the object comes HOME: it returns to the lender under its
-  // original identity, so the freshly minted repayment output is dropped and the
-  // loaned object is un-spent and handed back to the lender. The input amount
-  // equals the output amount, so value is conserved.
+  // discharged: the borrower owes nothing any more. The transfer itself is
+  // untouched -- the spent object stays spent and the minted object is a new one.
   for (const loan of state.loans.values()) {
     if (!body.inputs.includes(loan.object)) continue;
     const spent = state.objects.get(loan.object);
     if (!spent) continue;
     if (!body.outputs.some((o) => o.to === loan.lender && o.amount === spent.amount)) continue;
     next.loans.delete(loan.object);
-    const home = next.objects.get(loan.object);
-    if (home) {
-      home.state = 0;
-      home.owner = loan.lender;
-    }
-    for (const [oid, obj] of next.objects) {
-      if (oid !== loan.object && obj.createdBy === txid && obj.owner === loan.lender && obj.amount === spent.amount) {
-        next.objects.delete(oid);
-        break;
-      }
-    }
   }
 }
 

@@ -1,6 +1,6 @@
 # UVO-0005 — The Economic Instruction Set (one registry)
 
-**Status:** implemented (the twelve instructions marked *implemented* below exist in
+**Status:** implemented (the thirteen instructions marked *implemented* below exist in
 `crates/uvo-transaction` and are enforced by `crates/uvo-execution`).
 **Depends on:** UVO-0001b (state and invariants), UVO-0002 (`value/binary.md`,
 the canonical encoding), UVO-0006 (objects and encumbrance), UVO-0009 (mandates),
@@ -37,10 +37,10 @@ protocol described twice, not two protocols.
 transition with its own authorization rule and its own body shape*. Names that
 describe the **same** transition are aliases, not new entries; names that describe
 a **pattern** of a general instruction are that instruction, not new entries.
-Applying this rule to the union of A and B yields **twelve** instructions, of
-which **twelve** are implemented (see §4). Five of them — `BURN`, `CONSUME`,
-`REDEEM`, `EXCHANGE` and `LEASE` — were reserved by the first version of this
-registry and are now built (§4.6, §4.7, §4.8, §4.9).
+Applying this rule to the union of A and B yields **thirteen** instructions, of
+which **thirteen** are implemented (see §4). Six of them — `BURN`, `CONSUME`,
+`REDEEM`, `EXCHANGE`, `LEASE` and `PLEDGE` — were reserved by the first version
+of this registry and are now built (§4.6, §4.7, §4.8, §4.9, §4.10).
 
 ### 1.1 How the seed names collapse
 
@@ -60,7 +60,19 @@ registry and are now built (§4.6, §4.7, §4.8, §4.9).
   it early. The engine records a lease as a lock whose holder is the lessee, so
   the two share the encumbrance machinery without sharing a name (now built --
   §4.9).
-- **Distinct transitions that are named but not built.** `LEND`, `PLEDGE`,
+- **`PLEDGE` is its own transition, not a lease.** Both encumber an object in
+  favour of a counterparty, but they differ in **lifetime**: a lease has a
+  **mandatory term** and lapses when it passes, whereas a pledge has **no term
+  at all** and is discharged only by the pledgee's release. One is a right of
+  use for a period; the other is collateral held until a debt is settled (now
+  built -- §4.10).
+- **The encumbrance family, stated once.** The engine records all three as a
+  lock over the object, and they differ exactly by *(who holds it, whether it
+  lapses)*: `LOCK` -- the owner, optional term; `PLEDGE` -- a counterparty, no
+  term; `LEASE` -- a counterparty, mandatory term. Because
+  `apply_unlock` authorises only the holder, that pair of facts also decides
+  **who may release it**.
+- **Distinct transitions that are named but not built.** `LEND`,
   `PROVE`, `ATTEST`, `SETTLE` are recognised names reserved for later
   specifications (`UVO-0012` settlement, `UVO-0009` mandates). They are
   **specified-not-built**: no `TxBody` variant and no applier exists for them,
@@ -78,7 +90,7 @@ registry and are now built (§4.6, §4.7, §4.8, §4.9).
 
 ## 2. The registry
 
-The registry has exactly twelve entries. Each is a distinct transition with a
+The registry has exactly thirteen entries. Each is a distinct transition with a
 distinct authorization rule.
 
 | # | Instruction | Meaning | Implemented | Authorization required |
@@ -95,12 +107,13 @@ distinct authorization rule.
 | 9 | **REDEEM** | Return a claim to its issuer: the covered objects are spent and the class's supply falls (`Q_out = Q_in − B`). | **yes** | A signer that **is the common owner** of the covered objects (the `Redeem` right, UVO-0006 §6) **and** a signer that **is the asset-class issuer** (who honours the claim); every covered object MUST be unspent, unlocked and of one asset class. |
 | 10 | **EXCHANGE** | Atomically swap value between two parties: each leg conserves per asset class, both legs commit or fail together. Supply is unchanged (`Q_out = Q_in`). | **yes** | For **every** input of **both** legs: the owner is a signer with a trusted device, *or* a non-revoked `Transfer` mandate from the owner; each leg MUST have one asset class (INV-14) and both legs MUST be non-empty. |
 | 11 | **LEASE** | Grant a time-bounded right of use over **one** object to a lessee: the object is encumbered for the term, the lessee (not the owner) may release it, and the term MUST be in the future. Supply is unchanged (`Q_out = Q_in`). | **yes** | A signer that **is the object's owner** (the lessor); the lessee MUST be a known identity other than the owner; the object MUST exist, be unspent and carry no active encumbrance; the term MUST be strictly in the future. |
+| 12 | **PLEDGE** | Encumber **one** object as collateral in favour of a pledgee. The pledge has **no term** -- it does not lapse with time -- and the pledgee alone releases it. Ownership and supply are unchanged (`Q_out = Q_in`). | **yes** | A signer that **is the object's owner** (the pledgor); the pledgee MUST be a known identity other than the owner; the object MUST exist, be unspent and carry no active encumbrance. |
 | — | `SPLIT` | *(alias — not an instruction)*: a `TRANSFER` with ≥ 1 input and ≥ 2 outputs. | via TRANSFER | as TRANSFER |
 | — | `MERGE` | *(alias — not an instruction)*: a `TRANSFER` with ≥ 2 inputs and ≥ 1 output. | via TRANSFER | as TRANSFER |
 | — | `CREATE` | *(reclassified)*: identity creation → `BIND_IDENTITY`; asset-class definition → domain-registry act (§3.2). | via BIND_IDENTITY | as BIND_IDENTITY |
 | — | `MOVE` | *(alias)* = `TRANSFER`. | via TRANSFER | as TRANSFER |
 | — | `RESERVE`, `ENCUMBER` | *(alias)* = `LOCK`. | via LOCK | as LOCK |
-| — | `LEND`, `PLEDGE` | Loan / collateral over value. | **no** (specified-not-built) | reserved (would build on `LOCK` + mandates) |
+| — | `LEND` | A loan of value with a return obligation. | **no** (specified-not-built) | reserved (would build on `LOCK` + mandates) |
 | — | `PROVE`, `ATTEST` | Present or issue a cryptographic attestation about value/identity. | **no** (specified-not-built) | reserved (`HIDE` transparency + `UVO-0009`) |
 | — | `SETTLE` | Reach economic finality across parties/domains. | **no** (specified-not-built) | reserved for `UVO-0012` / `UVO-0015` |
 
@@ -346,6 +359,22 @@ active, so the object moves again), or the **lessee** removes it with `UNLOCK`
 end a lease it granted before the term runs. That asymmetry is what a lease is:
 the lessor gives up, for the term, the power to revoke.
 
+### 4.10 PLEDGE
+
+`apply_pledge` encumbers exactly one object as **collateral** in favour of a
+**pledgee**. It shares `apply_lease`'s checks (`encumbrance_prelude`): the object
+MUST exist (`ObjectNotFound`), belong to this domain (`DomainMismatch`), be
+unspent (`DoubleSpend`) and carry no **active** encumbrance (`ObjectLocked`); a
+signer MUST be the object's **owner** (`NoAuthority`); the pledgee MUST be a
+known identity (`UnknownIdentity`) and MUST NOT be the owner (`PledgeToOwner`).
+
+The one difference from a lease is that a pledge has **no term**: it is recorded
+as a lock whose `expires_at` is `None`, so it does **not** lapse with time. The
+pledgee -- and only the pledgee -- releases it with `UNLOCK`, which is how a
+creditor acknowledges that the debt it secured has been settled. Ownership,
+asset class and supply are all unchanged: a pledge gives the pledgee a claim on
+the object, not the object.
+
 ---
 
 ## 5. `TxBody` field layout per variant
@@ -372,6 +401,7 @@ The discriminant of `Instruction` (the value at key `1`) is:
 | 9 | `Redeem` |
 | 10 | `Exchange` |
 | 11 | `Lease` |
+| 12 | `Pledge` |
 
 Any other value at key `1` is `Malformed("unknown TxBody kind")`.
 
@@ -506,6 +536,18 @@ Unlike `Lock.expires_at` (§5.10), a lease's term is **not** optional: a body wh
 key 4 is absent is malformed, and a term that is not in the future is refused
 (`LeaseExpired`).
 
+### 5.14 `Pledge` — kind 12, map length 3
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `12` |
+| 2 | `object` | `ObjectId` |
+| 3 | `pledgee` | `EntityId` |
+
+A pledge carries **no term field**: unlike `Lease` (§5.13) it has no key 4, and a
+body with one is malformed (`map length must be 3`). The absence is the
+semantics -- a pledge does not lapse with time.
+
 ---
 
 ## 6. Derived `Instruction` mapping
@@ -526,6 +568,7 @@ Transaction::instruction()  ==  TxBody::instruction()  ==  match body {
     Redeem{..}        => Instruction::Redeem
   Exchange{..}      => Instruction::Exchange
   Lease{..}         => Instruction::Lease
+  Pledge{..}        => Instruction::Pledge
 }
 ```
 

@@ -1,0 +1,29 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "scenario",
+  "id": "pledge",
+  "note": "PLEDGE (kind 12) exercised across every acceptance and refusal. A pledge encumbers ONE object as collateral in favour of a pledgee: the owner alone may place it, the pledgee must be a known counterparty other than the owner, and the pledge has NO term -- it does not lapse with time. The engine records it as a lock whose holder is the pledgee, so every gate that consults the object's lock (transfer here; burn/consume/redeem/exchange, a second pledge and a lease too) refuses the object until the pledgee releases it (INV-13). The release rule itself -- the pledgee may unlock, the owner may not -- is pinned by the engine invariants, not by this scenario. Ownership and supply are unchanged by a pledge.",
+  "assets": [
+    { "name": "test", "symbol": "TEST", "decimals": 0, "issuer": "emitter" }
+  ],
+  "ops": [
+    { "id": "bind_emitter", "op": "identity", "name": "emitter", "devices": ["emitter_p"], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "bind_alice", "op": "identity", "name": "alice", "devices": ["alice_p"], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "bind_bob", "op": "identity", "name": "bob", "devices": ["bob_p"], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "issue_t1", "op": "issue", "asset": "test", "to": "alice", "amount": "1000", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t2", "op": "issue", "asset": "test", "to": "alice", "amount": "500", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t3", "op": "issue", "asset": "test", "to": "alice", "amount": "250", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "pledge_ok", "op": "pledge", "object": { "op": "issue_t1", "index": 0 }, "pledgee": "bob", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "pledged_transfer_blocked", "op": "transfer", "inputs": [{ "op": "issue_t1", "index": 0 }], "outputs": [{ "to": "bob", "amount": "1000" }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "ObjectLocked" } },
+    { "id": "pledged_again_blocked", "op": "pledge", "object": { "op": "issue_t1", "index": 0 }, "pledgee": "bob", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "ObjectLocked" } },
+    { "id": "lease_over_pledge_blocked", "op": "lease", "object": { "op": "issue_t1", "index": 0 }, "lessee": "bob", "expires_at": 1000, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "ObjectLocked" } },
+    { "id": "pledge_to_self_refused", "op": "pledge", "object": { "op": "issue_t2", "index": 0 }, "pledgee": "alice", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "PledgeToOwner" } },
+    { "id": "pledge_unknown_pledgee_refused", "op": "pledge", "object": { "op": "issue_t2", "index": 0 }, "pledgee": "ghost", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "UnknownIdentity" } },
+    { "id": "pledge_by_stranger_refused", "op": "pledge", "object": { "op": "issue_t2", "index": 0 }, "pledgee": "bob", "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "NoAuthority" } },
+    { "id": "pledge_t2_ok", "op": "pledge", "object": { "op": "issue_t2", "index": 0 }, "pledgee": "bob", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } }
+  ],
+  "expect": {
+    "final": { "alice": "1750", "bob": "0" },
+    "total": "1750"
+  }
+}

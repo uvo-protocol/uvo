@@ -117,6 +117,8 @@ pub enum RejectionCode {
     LeaseExpired,
     /// A lease names the object's own owner as the lessee.
     LeaseToOwner,
+    /// A pledge names the object's own owner as the pledgee.
+    PledgeToOwner,
 }
 
 impl core::fmt::Display for RejectionCode {
@@ -254,6 +256,7 @@ pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State
             lessee,
             expires_at,
         } => apply_lease(state, &mut next, tx, *object, *lessee, *expires_at)?,
+        TxBody::Pledge { object, pledgee } => apply_pledge(state, &mut next, tx, *object, *pledgee)?,
     }
 
     next.applied.insert(tx_id);
@@ -749,6 +752,55 @@ fn apply_lease(
     lessee: EntityId,
     expires_at: u64,
 ) -> Result<(), Rejection> {
+    encumbrance_prelude(
+        state,
+        tx,
+        object_id,
+        lessee,
+        RejectionCode::LeaseToOwner,
+        "a lease must name a counterparty other than the owner",
+    )?;
+    if expires_at <= tx.timestamp {
+        return Err(Rejection::new(
+            RejectionCode::LeaseExpired,
+            "a lease's term must be in the future",
+        ));
+    }
+    let lease_id = Lock::derive_id(&[object_id], lessee, "lease", tx.nonce);
+    next.locks.insert(
+        lease_id,
+        Lock {
+            id: lease_id,
+            objects: vec![object_id],
+            holder: lessee,
+            reason: "lease".to_owned(),
+            expires_at: Some(expires_at),
+        },
+    );
+    if let Some(object) = next.objects.get_mut(&object_id) {
+        object.lock = Some(lease_id);
+    }
+    Ok(())
+}
+
+/// The checks LEASE and PLEDGE share: the object MUST exist, belong to this
+/// domain, be unspent and carry no **active** encumbrance; a signer MUST be its
+/// owner; and the named counterparty MUST be a known identity other than the
+/// owner (`to_owner_code` names the counterparty-must-differ failure, which the
+/// two instructions word differently).
+///
+/// A lock reference naming a lock absent from the state counts as active
+/// (fail-closed, matching `apply_transfer`); a lock whose `expires_at` has
+/// passed counts as inactive, so an object may be encumbered again once an
+/// earlier encumbrance has lapsed.
+fn encumbrance_prelude(
+    state: &State,
+    tx: &Transaction,
+    object_id: ObjectId,
+    counterparty: EntityId,
+    to_owner_code: RejectionCode,
+    to_owner_message: &str,
+) -> Result<(), Rejection> {
     let object = state.objects.get(&object_id).ok_or_else(|| {
         Rejection::new(
             RejectionCode::ObjectNotFound,
@@ -783,35 +835,51 @@ fn apply_lease(
     if !identity_authorised(state, owner, &tx.signers) {
         return Err(Rejection::new(
             RejectionCode::NoAuthority,
-            "only the owner may lease its object",
+            "only the owner may encumber its object",
         ));
     }
-    require_known(state, lessee)?;
-    if lessee == owner {
-        return Err(Rejection::new(
-            RejectionCode::LeaseToOwner,
-            "a lease must name a counterparty other than the owner",
-        ));
+    require_known(state, counterparty)?;
+    if counterparty == owner {
+        return Err(Rejection::new(to_owner_code, to_owner_message));
     }
-    if expires_at <= tx.timestamp {
-        return Err(Rejection::new(
-            RejectionCode::LeaseExpired,
-            "a lease's term must be in the future",
-        ));
-    }
-    let lease_id = Lock::derive_id(&[object_id], lessee, "lease", tx.nonce);
+    Ok(())
+}
+
+/// PLEDGE: encumber one object as collateral in favour of a pledgee.
+///
+/// The object is encumbered with **no term** (a pledge does not lapse with time;
+/// it is discharged by repayment, which the pledgee then acknowledges by
+/// releasing it), and the recorded holder is the **pledgee** -- so
+/// `apply_unlock` lets the pledgee release it and refuses everyone else,
+/// including the owner. Supply, ownership and asset class are unchanged.
+fn apply_pledge(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    object_id: ObjectId,
+    pledgee: EntityId,
+) -> Result<(), Rejection> {
+    encumbrance_prelude(
+        state,
+        tx,
+        object_id,
+        pledgee,
+        RejectionCode::PledgeToOwner,
+        "a pledge must name a counterparty other than the owner",
+    )?;
+    let pledge_id = Lock::derive_id(&[object_id], pledgee, "pledge", tx.nonce);
     next.locks.insert(
-        lease_id,
+        pledge_id,
         Lock {
-            id: lease_id,
+            id: pledge_id,
             objects: vec![object_id],
-            holder: lessee,
-            reason: "lease".to_owned(),
-            expires_at: Some(expires_at),
+            holder: pledgee,
+            reason: "pledge".to_owned(),
+            expires_at: None,
         },
     );
     if let Some(object) = next.objects.get_mut(&object_id) {
-        object.lock = Some(lease_id);
+        object.lock = Some(pledge_id);
     }
     Ok(())
 }

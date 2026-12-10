@@ -1,7 +1,7 @@
 {
   "apiVersion": "uvo.conformance/v1",
   "kind": "encoding",
-  "note": "The canonical bytes of the BURN (kind 7), CONSUME (kind 8), REDEEM (kind 9), EXCHANGE (kind 10) and LEASE (kind 11) TxBody maps, frozen so every implementation derives the same transaction id for the five instructions added to UVO-0005. A body is a canonical CBOR map whose key 1 is the instruction kind; for the destroy-class bodies (7/8/9) key 2 is the covered object vector (an array of 32-byte ObjectIds), for EXCHANGE (10) keys 2..5 are leg_a.inputs, leg_a.outputs, leg_b.inputs, leg_b.outputs, and for LEASE (11) keys 2..4 are the leased object, the lessee and the term's end.",
+  "note": "The canonical bytes of the BURN (kind 7), CONSUME (kind 8), REDEEM (kind 9), EXCHANGE (kind 10), LEASE (kind 11) and PLEDGE (kind 12) TxBody maps, frozen so every implementation derives the same transaction id for the six instructions added to UVO-0005. A body is a canonical CBOR map whose key 1 is the instruction kind; for the destroy-class bodies (7/8/9) key 2 is the covered object vector (an array of 32-byte ObjectIds), for EXCHANGE (10) keys 2..5 are leg_a.inputs, leg_a.outputs, leg_b.inputs, leg_b.outputs, for LEASE (11) keys 2..4 are the leased object, the lessee and the term's end, and for PLEDGE (12) keys 2..3 are the pledged object and the pledgee.",
   "cases": [
     {
       "id": "txbody-burn-one-object",
@@ -132,6 +132,19 @@
         ]
       },
       "canonical_hex": "a4010b02582055555555555555555555555555555555555555555555555555555555555555550358206666666666666666666666666666666666666666666666666666666666666666041903e8"
+    }
+    ,
+    {
+      "id": "txbody-pledge-one-object",
+      "value": {
+        "t": "map",
+        "v": [
+          [{ "t": "uint", "v": 1 }, { "t": "uint", "v": 12 }],
+          [{ "t": "uint", "v": 2 }, { "t": "bytes", "v": "7777777777777777777777777777777777777777777777777777777777777777" }],
+          [{ "t": "uint", "v": 3 }, { "t": "bytes", "v": "8888888888888888888888888888888888888888888888888888888888888888" }]
+        ]
+      },
+      "canonical_hex": "a3010c02582077777777777777777777777777777777777777777777777777777777777777770358208888888888888888888888888888888888888888888888888888888888888888"
     }
   ]
 }
