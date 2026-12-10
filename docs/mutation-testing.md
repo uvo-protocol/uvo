@@ -101,7 +101,7 @@ Command -- the gate, with the parallel-jobs option used for this run:
   node scripts/check-mutants.mjs --jobs 6
 
 Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
-`target` directory. Runtime: **13m for the whole 14-file scope** (parallelised
+`target` directory. Runtime: **12m for the whole 14-file scope** (parallelised
 with `--jobs 6`; the serial run is several times that). Source: a local gate run
 on 2026-12-10 -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
@@ -109,13 +109,13 @@ this section against.
 
 Summary line (verbatim):
 
-  773 mutants tested in 13m: 697 caught, 76 unviable
+  781 mutants tested in 12m: 705 caught, 76 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 773
-    caught    : 697
+    generated : 781
+    caught    : 705
     missed    : 0
     unviable  : 76
     timeout   : 0
@@ -125,14 +125,14 @@ The wrapper's own summary (verbatim), and its exit status:
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 773   | mutants the tool created from the 14 files in the scope           |
-| caught    | 697   | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 781   | mutants the tool created from the 14 files in the scope           |
+| caught    | 705   | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
 | unviable  | 76    | the mutated code did not compile (not a test-quality signal)      |
 | timeout   | 0     | no mutant exceeded the 120 s bound                                |
 
-Mutation score (caught / viable mutants) = **697 / 697 = 100 %**. Counting the
-76 unviable mutants as generated code, 697 / 773 = 90.2 % of all mutants were
+Mutation score (caught / viable mutants) = **705 / 705 = 100 %**. Counting the
+76 unviable mutants as generated code, 705 / 781 = 90.3 % of all mutants were
 caught.
 
 The 73 unviable mutants are all the same mutator family -- "replace the body
@@ -190,6 +190,20 @@ problem rather than panicking; the kill was verified by hand, with an explicit
 twelfth `State` field, the `TxBody::Attest` codec arms, the `attest` scenario op
 and the digest-length arm of that op.
 
+The PROVE wave (GD-0011) added 8 more on the same day -- 773 / 697 → **781 /
+705**, the unviable count unchanged at 76. The first run over it left **one
+survivor of exactly the same shape as ATTEST's**: pasting the id-parsing arm into
+the CLI's `prove` op reproduced the `Ok(bytes) if bytes.len() == 32` guard, whose
+replacement by `true` panics on a short id instead of reporting it, and which no
+scenario can see because no scenario sends a malformed id. It was killed by
+`a_bad_prove_attestation_id_is_reported_not_panicked`, a CLI test that feeds a
+2-hex-character id AND a non-hex id and requires both to be reported (kill
+verified by hand, with an explicit `false` check on both sides). The code the
+wave added is `apply_prove`, the `AttestationNotFound` code, the `TxBody::Prove`
+codec arms (a two-field body, the shortest in the registry), the `prove` scenario
+op in the CLI and the id-parsing arm it shares with the frozen-vector tests. No
+state field: a proof records nothing.
+
 The 683 generated mutants include the **22 the BURN/CONSUME wave added**
 (GD-0004): `apply_burn`, `apply_consume`, `resolve_destroyable`, the
 `UnauthorizedBurn` code, the two new `TxBody` variants and the two new
@@ -231,7 +245,7 @@ totals, each from its own run:
 | 3 | + `uvo-authority`, `uvo-transaction` | 361 | 318 | 43 | 0 |
 | 4 | + `uvo-format` | 173 | 167 | 6 | 0 |
 | 5 | + `uvo-hide`, the CLI | 109 | 88 | 21 | 0 |
-| all | the 14 files, the gate itself | 773 | 697 | 76 | 0 |
+| all | the 14 files, the gate itself | 781 | 705 | 76 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever
