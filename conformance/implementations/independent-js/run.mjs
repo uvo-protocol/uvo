@@ -307,7 +307,7 @@ function decodeValueInner(d) {
 // Transaction encoding (must byte-match the Rust reference: the id depends on it)
 // --------------------------------------------------------------------------
 
-const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8, Redeem: 9, Exchange: 10, Lease: 11 };
+const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8, Redeem: 9, Exchange: 10, Lease: 11, Pledge: 12, Lend: 13 };
 
 function encRecipient(e, r) {
   if (r.kind === 'any') {
@@ -491,6 +491,26 @@ function encTxBody(e, body) {
       e.uint(4);
       e.uint(body.expiresAt);
       break;
+    case 'Pledge':
+      e.map(3);
+      e.uint(1);
+      e.uint(KIND.Pledge);
+      e.uint(2);
+      e.bytesOf(body.object);
+      e.uint(3);
+      e.bytesOf(body.pledgee);
+      break;
+    case 'Lend':
+      e.map(4);
+      e.uint(1);
+      e.uint(KIND.Lend);
+      e.uint(2);
+      e.bytesOf(body.object);
+      e.uint(3);
+      e.bytesOf(body.borrower);
+      e.uint(4);
+      e.uint(body.due);
+      break;
     default:
       throw new Error(`unknown body kind ${body.kind}`);
   }
@@ -542,6 +562,7 @@ class State {
     this.mandateSpent = new Map();
     this.revoked = new Set();
     this.locks = new Map();
+    this.loans = new Map();
     this.applied = new Set();
   }
   clone() {
@@ -553,6 +574,7 @@ class State {
     for (const [k, v] of this.mandateSpent) s.mandateSpent.set(k, v);
     for (const k of this.revoked) s.revoked.add(k);
     for (const [k, v] of this.locks) s.locks.set(k, { ...v, objects: [...v.objects] });
+    for (const [k, v] of this.loans) s.loans.set(k, { ...v });
     for (const k of this.applied) s.applied.add(k);
     return s;
   }
@@ -624,7 +646,7 @@ function apply(state, tx, auth) {
     }
   }
   const next = state.clone();
-  const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock, Burn: burn, Consume: consume, Redeem: redeem, Exchange: exchange, Lease: lease };
+  const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock, Burn: burn, Consume: consume, Redeem: redeem, Exchange: exchange, Lease: lease, Pledge: pledge, Lend: lend };
   handlers[tx.body.kind](state, next, tx, tx.body);
   next.applied.add(id);
   return next;
@@ -706,6 +728,34 @@ function transfer(state, next, tx, body) {
     next.objects.set(oid, { id: oid, asset, amount: output.amount, owner: output.to, lock: null, state: 0, createdBy: txid, index });
   });
   next.mandateSpent = spentMap;
+
+  // Discharge: a transfer that brings a loaned object home to its lender repays
+  // the loan in kind. A transfer mints NEW object ids, so the repayment is matched
+  // by the destination and the amount of an output against the spent object (the
+  // outputs' asset class is the input asset class -- conservation has already been
+  // enforced above), so comparing `to` and `amount` is enough. The repaid loan is
+  // discharged and the object comes HOME: it returns to the lender under its
+  // original identity, so the freshly minted repayment output is dropped and the
+  // loaned object is un-spent and handed back to the lender. The input amount
+  // equals the output amount, so value is conserved.
+  for (const loan of state.loans.values()) {
+    if (!body.inputs.includes(loan.object)) continue;
+    const spent = state.objects.get(loan.object);
+    if (!spent) continue;
+    if (!body.outputs.some((o) => o.to === loan.lender && o.amount === spent.amount)) continue;
+    next.loans.delete(loan.object);
+    const home = next.objects.get(loan.object);
+    if (home) {
+      home.state = 0;
+      home.owner = loan.lender;
+    }
+    for (const [oid, obj] of next.objects) {
+      if (oid !== loan.object && obj.createdBy === txid && obj.owner === loan.lender && obj.amount === spent.amount) {
+        next.objects.delete(oid);
+        break;
+      }
+    }
+  }
 }
 
 function delegate(state, next, tx, body) {
@@ -979,6 +1029,81 @@ function lease(state, next, tx, body) {
   if (leased) leased.lock = leaseId;
 }
 
+// PLEDGE encumbers ONE object as collateral in favour of a pledgee. It is the
+// owner's act, the pledgee must be a known counterparty other than the owner,
+// and -- unlike a LEASE -- it carries NO term, so it never lapses with time.
+// The engine records it as a lock whose holder is the pledgee, so every gate
+// that consults the object's lock refuses the object until the pledgee releases
+// it (INV-13). Supply and ownership are unchanged: a pledge creates no objects
+// and spends none.
+function pledge(state, next, tx, body) {
+  const objectIdHex = body.object;
+  const object = state.objects.get(objectIdHex);
+  if (!object) reject('ObjectNotFound', `object ${objectIdHex} missing`);
+  // This JS model keeps objects implicit in the state's single domain; an
+  // object with no recorded domain belongs to this one.
+  if ((object.domain ?? state.domain) !== state.domain) {
+    reject('DomainMismatch', `object ${objectIdHex} belongs to another domain`);
+  }
+  if (object.state !== 0) reject('DoubleSpend', `object ${objectIdHex} already spent`);
+  if (object.lock !== null) {
+    const l = state.locks.get(object.lock);
+    const active = !l || l.expiresAt === null || tx.timestamp < l.expiresAt;
+    if (active) reject('ObjectLocked', `object ${objectIdHex} already encumbered`);
+  }
+  const owner = object.owner;
+  if (!identityAuthorised(state, owner, tx.signers)) reject('NoAuthority', 'only the owner may pledge its object');
+  if (!state.identities.has(body.pledgee)) reject('UnknownIdentity', 'unknown pledgee');
+  if (body.pledgee === owner) reject('PledgeToOwner', 'a pledge must name a counterparty other than the owner');
+  const pledgeId = lockIdOf([objectIdHex], body.pledgee, 'pledge', tx.nonce);
+  next.locks.set(pledgeId, { id: pledgeId, objects: [objectIdHex], holder: body.pledgee, reason: 'pledge', expiresAt: null });
+  const pledged = next.objects.get(objectIdHex);
+  if (pledged) pledged.lock = pledgeId;
+}
+
+// LEND moves POSSESSION for a term: the owner hands the object to a borrower,
+// who may spend it (unlike a LEASE, which only encumbers without moving value,
+// or a PLEDGE, which does not move anything). What the engine records is the
+// OBLIGATION owed to the lender -- a loan entry {id, object, lender, borrower,
+// due}. It is the owner's act, the borrower must be a known counterparty other
+// than the owner, and the due date must be in the future. At most one loan per
+// object; a borrower with a loan past its due date may not borrow again. The
+// loan is discharged when the object comes home to the lender by a transfer
+// (see `transfer`). Supply is unchanged: a loan creates no objects and spends
+// none, it only moves value between two balances.
+function lend(state, next, tx, body) {
+  const objectIdHex = body.object;
+  const object = state.objects.get(objectIdHex);
+  if (!object) reject('ObjectNotFound', `object ${objectIdHex} missing`);
+  // This JS model keeps objects implicit in the state's single domain; an
+  // object with no recorded domain belongs to this one.
+  if ((object.domain ?? state.domain) !== state.domain) {
+    reject('DomainMismatch', `object ${objectIdHex} belongs to another domain`);
+  }
+  if (object.state !== 0) reject('DoubleSpend', `object ${objectIdHex} already spent`);
+  if (object.lock !== null) {
+    const l = state.locks.get(object.lock);
+    const active = !l || l.expiresAt === null || tx.timestamp < l.expiresAt;
+    if (active) reject('ObjectLocked', `object ${objectIdHex} already encumbered`);
+  }
+  for (const loan of state.loans.values()) {
+    if (loan.object === objectIdHex) reject('ObjectOnLoan', 'the object is already on loan');
+  }
+  const owner = object.owner;
+  if (!identityAuthorised(state, owner, tx.signers)) reject('NoAuthority', 'only the owner may lend its object');
+  if (!state.identities.has(body.borrower)) reject('UnknownIdentity', 'unknown borrower');
+  if (body.borrower === owner) reject('LendToOwner', 'a loan must name a counterparty other than the owner');
+  if (body.due <= tx.timestamp) reject('LoanDue', "a loan's due date must be in the future");
+  for (const loan of state.loans.values()) {
+    if (loan.borrower === body.borrower && loan.due <= tx.timestamp) {
+      reject('BorrowerInDefault', 'the borrower has an outstanding loan past its due date');
+    }
+  }
+  const lent = next.objects.get(objectIdHex);
+  if (lent) lent.owner = body.borrower;
+  next.loans.set(objectIdHex, { id: objectIdHex, object: objectIdHex, lender: owner, borrower: body.borrower, due: body.due });
+}
+
 // --------------------------------------------------------------------------
 // Vector runners
 // --------------------------------------------------------------------------
@@ -1193,6 +1318,20 @@ function runScenario(root) {
         const [amount, to] = r.outs[ref.index];
         const object = objectId(r.asset, amount, to, r.txId, ref.index);
         body = { kind: 'Lease', object, lessee: ensure(op.lessee), expiresAt: op.expires_at };
+      } else if (op.op === 'pledge') {
+        const ref = op.object;
+        const r = refs.get(ref.op);
+        if (!r) throw new Error(`unknown op ref ${ref.op}`);
+        const [amount, to] = r.outs[ref.index];
+        const object = objectId(r.asset, amount, to, r.txId, ref.index);
+        body = { kind: 'Pledge', object, pledgee: ensure(op.pledgee) };
+      } else if (op.op === 'lend') {
+        const ref = op.object;
+        const r = refs.get(ref.op);
+        if (!r) throw new Error(`unknown op ref ${ref.op}`);
+        const [amount, to] = r.outs[ref.index];
+        const object = objectId(r.asset, amount, to, r.txId, ref.index);
+        body = { kind: 'Lend', object, borrower: ensure(op.borrower), due: op.due };
       } else {
         throw new Error(`unknown op ${op.op}`);
       }
@@ -1222,6 +1361,7 @@ function runScenario(root) {
         mandateSpent: nxt.mandateSpent,
         revoked: nxt.revoked,
         locks: nxt.locks,
+        loans: nxt.loans,
         applied: nxt.applied,
       });
       accepted = true;
