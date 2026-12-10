@@ -2981,3 +2981,132 @@ fn the_attestations_registry_is_part_of_the_state() {
     assert_eq!(back, ctx.state);
     assert_eq!(back.attestations.len(), 1);
 }
+
+// ---------------------------------------------------------------------------
+// PROVE (INV-03) -- presenting a recorded attestation. It is the only
+// instruction whose effect is ENTIRELY the transaction itself: it writes no
+// registry, moves no value and returns no next state. Two gates -- the
+// attestation must be recorded, and the presenter must be its attester -- and
+// then nothing. Each test below names the mutant it kills.
+// ---------------------------------------------------------------------------
+
+/// Positive: the attester presents a recorded attestation, and NOTHING changes
+/// -- not the registry, not a balance, not the commitment (beyond the applied
+/// set and the sequence number, which every accepted transaction touches).
+/// Kills a mutant that makes `apply_prove` write something.
+#[test]
+fn a_proof_presents_a_recorded_attestation_and_writes_nothing() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(
+        TxBody::Attest {
+            attester: eid(2),
+            subject: eid(3),
+            digest: digest(0x11),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    let id = Attestation::derive_id(eid(2), eid(3), digest(0x11));
+    let registry_before = ctx.state.attestations.clone();
+    let supply_before = ctx.state.total_supply(asset());
+    let seq_before = ctx.state.seq;
+    ctx.submit(TxBody::Prove { attestation: id }, &[(2, 2)])
+        .unwrap();
+    assert_eq!(ctx.state.attestations, registry_before, "the registry is untouched");
+    assert_eq!(ctx.state.attestations.len(), 1, "no second record");
+    assert_eq!(ctx.state.total_supply(asset()), supply_before);
+    assert_eq!(ctx.state.objects[&o].state, ObjectState::Unspent);
+    assert_eq!(ctx.state.seq, seq_before + 1, "the presentation is a transaction");
+}
+
+/// Positive: proving is REPEATABLE -- the same attestation may be presented as
+/// often as its attester likes, because a proof records nothing. This is what
+/// distinguishes PROVE from ATTEST, whose second identical act is
+/// `AttestationExists`. Kills a mutant that guards the proof with an
+/// already-proved check.
+#[test]
+fn a_proof_may_be_presented_again() {
+    let mut ctx = Ctx::new();
+    ctx.submit(
+        TxBody::Attest {
+            attester: eid(2),
+            subject: eid(3),
+            digest: digest(0x22),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    let id = Attestation::derive_id(eid(2), eid(3), digest(0x22));
+    for _ in 0..3 {
+        ctx.submit(TxBody::Prove { attestation: id }, &[(2, 2)])
+            .unwrap();
+    }
+    assert_eq!(ctx.state.attestations.len(), 1);
+}
+
+/// Negative: an attestation the state does not hold cannot be proved -- showing
+/// something nobody recorded proves nothing. Kills the `attestations.get(...)`
+/// lookup and its `ok_or_else` arm (a mutant that returns `Ok(())` for a missing
+/// record would accept a proof of anything).
+#[test]
+fn a_proof_of_an_unrecorded_attestation_is_refused() {
+    let mut ctx = Ctx::new();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Prove {
+                attestation: Attestation::derive_id(eid(2), eid(3), digest(0x33)),
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::AttestationNotFound)
+    );
+}
+
+/// Negative: only the attestation's own attester may present it. Identity 4
+/// signs a proof of identity 2's attestation. Kills `delete ! in apply_prove` --
+/// without that gate anyone could present anyone's statement as their own.
+#[test]
+fn only_the_attester_may_prove() {
+    let mut ctx = Ctx::new();
+    ctx.submit(
+        TxBody::Attest {
+            attester: eid(2),
+            subject: eid(3),
+            digest: digest(0x44),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    let id = Attestation::derive_id(eid(2), eid(3), digest(0x44));
+    assert_eq!(
+        ctx.submit(TxBody::Prove { attestation: id }, &[(4, 4)]),
+        Err(RejectionCode::NoAuthority)
+    );
+    // The attester may, whoever the subject was.
+    ctx.submit(TxBody::Prove { attestation: id }, &[(2, 2)])
+        .unwrap();
+}
+
+/// Negative: the attester is read from the RECORD, not from the body. A proof
+/// signed by an identity that is not the record's attester is refused even when
+/// that identity is the statement's SUBJECT. Kills a mutant that authorises
+/// against `record.subject` instead of `record.attester`.
+#[test]
+fn the_subject_of_an_attestation_may_not_prove_it() {
+    let mut ctx = Ctx::new();
+    ctx.submit(
+        TxBody::Attest {
+            attester: eid(2),
+            subject: eid(3),
+            digest: digest(0x55),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    let id = Attestation::derive_id(eid(2), eid(3), digest(0x55));
+    assert_eq!(
+        ctx.submit(TxBody::Prove { attestation: id }, &[(3, 3)]),
+        Err(RejectionCode::NoAuthority)
+    );
+}

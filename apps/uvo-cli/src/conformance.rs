@@ -434,6 +434,9 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
     // Track created outputs so later operations can reference them.
     let mut refs: BTreeMap<String, (AssetClassId, Vec<(Quantity, EntityId)>, TxId)> =
         BTreeMap::new();
+    // Track recorded attestations so a `prove` op can reference one by the op
+    // that recorded it, instead of embedding a hash in the scenario.
+    let mut attested: BTreeMap<String, Hash32> = BTreeMap::new();
 
     /// Build one leg of an exchange: resolve its inputs from earlier ops' outputs
     /// and its outputs to named entities. Mirrors the `burn`/`consume` input
@@ -506,6 +509,9 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
             // The outputs this operation creates, so later operations can reference
             // them by (op id, index).
             let mut created: Option<(AssetClassId, Vec<(Quantity, EntityId)>)> = None;
+        // The attestation this operation records, if it is an `attest` that the
+        // engine accepts.
+        let mut attest_created: Option<Hash32> = None;
         let body: TxBody = match kind {
             "identity" | "identity_update" => {
                 let name = match name_of(&op, "name") {
@@ -874,11 +880,61 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                         continue;
                     }
                 };
+                let digest = Hash32::from_bytes(bytes);
+                // The engine keys the registry by this derived id; recording it
+                // here is what lets a later `prove` op name the attestation
+                // without the scenario embedding a hash.
+                attest_created = Some(uvo_state::Attestation::derive_id(attester, subject, digest));
                 TxBody::Attest {
                     attester,
                     subject,
-                    digest: Hash32::from_bytes(bytes),
+                    digest,
                 }
+            }
+            "prove" => {
+                let reference = op.get("attestation").cloned().unwrap_or(Value::Null);
+                let attestation = if let Some(hex) =
+                    reference.get("id").and_then(Value::as_str)
+                {
+                    match hex_bytes(hex) {
+                        Ok(bytes) if bytes.len() == 32 => {
+                            let mut raw = [0u8; 32];
+                            raw.copy_from_slice(&bytes);
+                            Hash32::from_bytes(raw)
+                        }
+                        Ok(bytes) => {
+                            fail(
+                                &mut results,
+                                &mut all_ok,
+                                &op_id,
+                                format!(
+                                    "prove attestation must be 32 bytes, got {}",
+                                    bytes.len()
+                                ),
+                            );
+                            continue;
+                        }
+                        Err(error) => {
+                            fail(&mut results, &mut all_ok, &op_id, error);
+                            continue;
+                        }
+                    }
+                } else {
+                    let from = reference.get("op").and_then(Value::as_str).unwrap_or("");
+                    match attested.get(from) {
+                        Some(id) => *id,
+                        None => {
+                            fail(
+                                &mut results,
+                                &mut all_ok,
+                                &op_id,
+                                format!("unknown attestation reference {from}"),
+                            );
+                            continue;
+                        }
+                    }
+                };
+                TxBody::Prove { attestation }
             }
             other => {
                 fail(
@@ -929,6 +985,9 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
         if let Ok((id, created)) = &outcome {
             if let Some((asset, outs)) = created {
                 refs.insert(op_id.clone(), (*asset, outs.clone(), *id));
+            }
+            if let Some(attestation) = attest_created {
+                attested.insert(op_id.clone(), attestation);
             }
         }
 
@@ -1027,7 +1086,7 @@ mod tests {
         serde_json::from_str(&report).expect("report is JSON")
     }
 
-    /// The twelve frozen vector files each pass, report their own kind, and every
+    /// The thirteen frozen vector files each pass, report their own kind, and every
     /// case inside them is ok.
     #[test]
     fn every_frozen_vector_passes() {
@@ -1045,6 +1104,7 @@ mod tests {
             ("conformance/scenarios/pledge.json", "scenario"),
             ("conformance/scenarios/lend.json", "scenario"),
             ("conformance/scenarios/attest.json", "scenario"),
+            ("conformance/scenarios/prove.json", "scenario"),
         ] {
             let verdict = verdict_of(&root.join(rel));
             assert_eq!(verdict["kind"].as_str(), Some(kind), "{rel}: kind");
@@ -1063,7 +1123,7 @@ mod tests {
     #[test]
     fn verify_dir_walks_a_tree() {
         let root = repo_root();
-        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 9)] {
+        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 10)] {
             let report =
                 verify_dir(&root.join(rel).to_string_lossy()).expect("verify_dir succeeds");
             let verdict: Value = serde_json::from_str(&report).expect("report is JSON");
@@ -1573,6 +1633,44 @@ mod tests {
             .find(|detail| detail.contains("must be 32 bytes"))
             .unwrap_or_else(|| panic!("the failure must name the digest length: {report}"));
         assert!(detail.contains("got 2"), "the detail names the length: {detail}");
+        let _ = fs::remove_dir_all(&scratch);
+    }
+
+    /// Kills the same mutant class in the `prove` op's id path
+    /// (`replace match guard bytes.len() == 32 with true in run_scenario`) and
+    /// the one that swallows the hex error: a `prove` whose attestation id is
+    /// short, or is not hex at all, must be REPORTED as a failing case rather
+    /// than copied into a fixed-size buffer (which would panic).
+    #[test]
+    fn a_bad_prove_attestation_id_is_reported_not_panicked() {
+        let scratch = repo_root().join("target/conformance-tests/bad-prove-id");
+        fs::create_dir_all(&scratch).expect("scratch dir");
+        let scenario = scratch.join("bad-prove-id.json");
+        fs::write(
+            &scenario,
+            r#"{"kind":"scenario","id":"bad-prove-id","assets":[{"name":"test","symbol":"TEST","decimals":0,"issuer":"emitter"}],"ops":[{"id":"bind_alice","op":"identity","name":"alice","devices":["alice_p"],"signers":[{"identity":"alice","device":"alice_p"}]},{"id":"short_id","op":"prove","attestation":{"id":"aabb"},"signers":[{"identity":"alice","device":"alice_p"}]},{"id":"not_hex","op":"prove","attestation":{"id":"zz"},"signers":[{"identity":"alice","device":"alice_p"}]}]}"#,
+        )
+        .expect("write");
+        let report = run_file(&scenario.to_string_lossy()).expect("run_file succeeds");
+        let verdict: Value = serde_json::from_str(&report).expect("report is JSON");
+        assert_eq!(
+            verdict["passed"].as_bool(),
+            Some(false),
+            "a malformed id must fail the run: {report}"
+        );
+        let results = verdict["results"].as_array().expect("results is an array");
+        let details: Vec<&str> = results
+            .iter()
+            .filter_map(|case| case["detail"].as_str())
+            .collect();
+        assert!(
+            details.iter().any(|detail| detail.contains("must be 32 bytes")),
+            "the length problem must be named: {report}"
+        );
+        assert!(
+            details.iter().any(|detail| detail.contains("invalid hex")),
+            "the hex problem must be named: {report}"
+        );
         let _ = fs::remove_dir_all(&scratch);
     }
 }

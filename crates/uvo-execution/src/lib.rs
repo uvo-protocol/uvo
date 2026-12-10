@@ -129,6 +129,8 @@ pub enum RejectionCode {
     BorrowerInDefault,
     /// The same attestation is already recorded (INV-03).
     AttestationExists,
+    /// A proof names an attestation the state does not hold (INV-03).
+    AttestationNotFound,
 }
 
 impl core::fmt::Display for RejectionCode {
@@ -277,6 +279,7 @@ pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State
             subject,
             digest,
         } => apply_attest(state, &mut next, tx, *attester, *subject, *digest)?,
+        TxBody::Prove { attestation } => apply_prove(state, tx, *attestation)?,
     }
 
     next.applied.insert(tx_id);
@@ -1086,6 +1089,44 @@ fn apply_attest(
             digest,
         },
     );
+    Ok(())
+}
+
+/// PROVE: present a recorded attestation.
+///
+/// The only instruction whose effect is **entirely the transaction itself**. It
+/// writes no registry, moves no value and returns no next state: what it does is
+/// put a signed presentation of an attestation into the history, which is what a
+/// verifier reads. That is why it takes `state` and `tx` and no `next` -- there
+/// is nothing to mutate -- and why presenting the same attestation twice is not
+/// an error: an attestation is recorded once (ATTEST, `AttestationExists`), but
+/// it may be *shown* as often as its attester likes.
+///
+/// Two gates, in order. The attestation MUST be in the state
+/// (`AttestationNotFound`), because presenting something nobody recorded proves
+/// nothing; and a signer MUST be the attestation's attester (`NoAuthority`),
+/// because a proof is the attester's own act. Note the asymmetry with ATTEST:
+/// there the authority is over a *statement being created*, here over a
+/// statement already made, and the engine reads the attester from the record
+/// rather than from the body -- a body cannot name someone else's attestation as
+/// its own.
+fn apply_prove(
+    state: &State,
+    tx: &Transaction,
+    attestation: uvo_types::Hash32,
+) -> Result<(), Rejection> {
+    let record = state.attestations.get(&attestation).ok_or_else(|| {
+        Rejection::new(
+            RejectionCode::AttestationNotFound,
+            "the attestation is not recorded",
+        )
+    })?;
+    if !identity_authorised(state, record.attester, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::NoAuthority,
+            "only the attester may prove",
+        ));
+    }
     Ok(())
 }
 

@@ -202,6 +202,7 @@ fn instruction_name(body: &TxBody) -> &'static str {
         TxBody::Pledge { .. } => "pledge",
         TxBody::Lend { .. } => "lend",
         TxBody::Attest { .. } => "attest",
+        TxBody::Prove { .. } => "prove",
     }
 }
 
@@ -356,6 +357,9 @@ fn body_json(body: &TxBody) -> String {
         } => format!(
             "{{\"kind\":\"attest\",\"attester\":\"{attester}\",\"subject\":\"{subject}\",\"digest\":\"{digest}\"}}"
         ),
+        TxBody::Prove { attestation } => {
+            format!("{{\"kind\":\"prove\",\"attestation\":\"{attestation}\"}}")
+        }
     }
 }
 
@@ -719,6 +723,12 @@ mod tests {
             }),
             "attest"
         );
+        assert_eq!(
+            instruction_name(&TxBody::Prove {
+                attestation: Hash32::from_bytes([5u8; 32])
+            }),
+            "prove"
+        );
     }
 
     #[test]
@@ -797,6 +807,15 @@ mod tests {
                 entity(1),
                 entity(2),
                 Hash32::from_bytes([4u8; 32]),
+            )
+        );
+        assert_eq!(
+            body_json(&TxBody::Prove {
+                attestation: Hash32::from_bytes([6u8; 32])
+            }),
+            format!(
+                "{{\"kind\":\"prove\",\"attestation\":\"{}\"}}",
+                Hash32::from_bytes([6u8; 32]),
             )
         );
     }

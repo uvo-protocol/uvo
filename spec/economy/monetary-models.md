@@ -165,6 +165,7 @@ different classes do not combine (INV-14).
 | `Pledge` | 0 | 0 | unchanged: the object is encumbered as collateral, not moved (`Q_out(a) = Q_in(a)`) | INV-01, INV-13 |
 | `Lend` | 0 | 0 | unchanged: a loan moves possession and records a debt, it creates and destroys nothing (`Q_out(a) = Q_in(a)`) | INV-01, INV-13 |
 | `Attest` | 0 | 0 | unchanged: an attestation is a statement, it touches no balance at all | INV-01, INV-03 |
+| `Prove` | 0 | 0 | unchanged: a proof is a presentation, it touches nothing | INV-01, INV-03 |
 
 For a `Transfer` the engine enforces `Σ inputs = Σ outputs` and otherwise
 returns `RejectionCode::ConservationViolation` (VERIFIED,

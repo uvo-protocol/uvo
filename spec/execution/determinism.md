@@ -269,6 +269,7 @@ without extending the spec.
 | `LoanDue` | INV-13 | a `Lend`'s due date is not strictly in the future at `tx.timestamp` (a loan is time-bounded). |
 | `BorrowerInDefault` | INV-13 | the borrower of a `Lend` already holds an outstanding loan whose due date has arrived (`due <= tx.timestamp`). |
 | `AttestationExists` | INV-03 | an `Attest` records a triple `(attester, subject, digest)` that is already in the attestations registry: the registry is a set of statements, not a log. |
+| `AttestationNotFound` | INV-03 | a `Prove` presents an attestation the state does not hold (the presentation proves nothing). |
 | `ZeroAmount` | INV-01 / INV-04 | a quantity is zero where a positive amount is required (an issue amount, or a transfer output amount). |
 
 Notes on the mapping:

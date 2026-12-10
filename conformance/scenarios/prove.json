@@ -1,0 +1,27 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "scenario",
+  "id": "prove",
+  "note": "PROVE (kind 15) exercised across every acceptance and refusal. A proof PRESENTS an attestation that is already recorded: the presenter must be the attestation's attester, the attestation must exist, and presenting it changes nothing at all -- it records no registry entry, moves no value and can be repeated as often as the attester likes (which is what distinguishes it from ATTEST, the instruction that writes). Its whole purpose is to put the presentation into the signed history.",
+  "assets": [
+    { "name": "test", "symbol": "TEST", "decimals": 0, "issuer": "emitter" }
+  ],
+  "ops": [
+    { "id": "bind_emitter", "op": "identity", "name": "emitter", "devices": ["emitter_p"], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "bind_alice", "op": "identity", "name": "alice", "devices": ["alice_p"], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "bind_bob", "op": "identity", "name": "bob", "devices": ["bob_p"], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "issue_t1", "op": "issue", "asset": "test", "to": "alice", "amount": "1000", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "attest_alice", "op": "attest", "attester": "alice", "subject": "bob", "digest": "1111111111111111111111111111111111111111111111111111111111111111", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "prove_ok", "op": "prove", "attestation": { "op": "attest_alice" }, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "prove_again_ok", "op": "prove", "attestation": { "op": "attest_alice" }, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "prove_by_stranger_refused", "op": "prove", "attestation": { "op": "attest_alice" }, "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "NoAuthority" } },
+    { "id": "prove_unknown_refused", "op": "prove", "attestation": { "id": "9999999999999999999999999999999999999999999999999999999999999999" }, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "AttestationNotFound" } },
+    { "id": "attest_bob", "op": "attest", "attester": "bob", "subject": "alice", "digest": "7777777777777777777777777777777777777777777777777777777777777777", "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "prove_bob_ok", "op": "prove", "attestation": { "op": "attest_bob" }, "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "prove_cross_refused", "op": "prove", "attestation": { "op": "attest_bob" }, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "NoAuthority" } }
+  ],
+  "expect": {
+    "final": { "alice": "1000", "bob": "0" },
+    "total": "1000"
+  }
+}

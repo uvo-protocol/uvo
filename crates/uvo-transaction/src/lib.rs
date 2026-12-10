@@ -62,6 +62,9 @@ pub enum Instruction {
     /// Record a signed statement one identity publishes about another: a triple
     /// (attester, subject, digest) the engine keeps but never interprets.
     Attest,
+    /// Present a recorded attestation: authorised by its attester and, on its
+    /// own, effectless -- the presentation is the transaction itself.
+    Prove,
 }
 
 impl Encode for Instruction {
@@ -88,6 +91,7 @@ impl Decode for Instruction {
             12 => Ok(Instruction::Pledge),
             13 => Ok(Instruction::Lend),
             14 => Ok(Instruction::Attest),
+            15 => Ok(Instruction::Prove),
             _ => Err(UvoError::Malformed("unknown Instruction")),
         }
     }
@@ -271,6 +275,14 @@ pub enum TxBody {
         /// The statement, opaque to the engine.
         digest: Hash32,
     },
+    /// Prove: present an attestation that is already recorded. The presenter
+    /// MUST be the attestation's attester. Nothing changes: PROVE is the
+    /// instruction whose whole content is the signed presentation itself, which
+    /// is why it may be repeated as often as its attester likes.
+    Prove {
+        /// The recorded attestation being presented.
+        attestation: Hash32,
+    },
 }
 
 impl TxBody {
@@ -292,6 +304,7 @@ impl TxBody {
             TxBody::Pledge { .. } => Instruction::Pledge,
             TxBody::Lend { .. } => Instruction::Lend,
             TxBody::Attest { .. } => Instruction::Attest,
+            TxBody::Prove { .. } => Instruction::Prove,
         }
     }
 
@@ -422,6 +435,10 @@ impl TxBody {
                 encoder.uint(4);
                 digest.encode(encoder);
             }
+            TxBody::Prove { attestation } => {
+                encoder.uint(2);
+                attestation.encode(encoder);
+            }
         }
     }
 
@@ -442,6 +459,7 @@ impl TxBody {
             TxBody::Pledge { .. } => 2,
             TxBody::Lend { .. } => 3,
             TxBody::Attest { .. } => 3,
+            TxBody::Prove { .. } => 1,
         }
     }
 }
@@ -488,6 +506,7 @@ impl Decode for TxBody {
         let mut pledgee = None;
         let mut subject_entity = None;
         let mut digest = None;
+        let mut attestation_ref = None;
         while let Some(key) = reader.key(decoder)? {
             match key {
                 1 => kind = Some(decoder.uint()?),
@@ -509,6 +528,7 @@ impl Decode for TxBody {
                         13 => lease_object = Some(ObjectId::decode(decoder)?),
                         // ATTEST's key 2 is an identity, not an object.
                         14 => identity = Some(EntityId::decode(decoder)?),
+                        15 => attestation_ref = Some(Hash32::decode(decoder)?),
                         _ => return Err(UvoError::Malformed("unknown TxBody kind")),
                     }
                 }
@@ -625,6 +645,10 @@ impl Decode for TxBody {
                 subject: subject_entity
                     .ok_or(UvoError::MissingField("Attest.subject"))?,
                 digest: digest.ok_or(UvoError::MissingField("Attest.digest"))?,
+            }),
+            15 => Ok(TxBody::Prove {
+                attestation: attestation_ref
+                    .ok_or(UvoError::MissingField("Prove.attestation"))?,
             }),
             _ => Err(UvoError::Malformed("unknown TxBody kind")),
         }
