@@ -4,11 +4,12 @@ import starlight from '@astrojs/starlight';
 
 // UVO documentation site.
 //
-// `site` is a placeholder (the ".example" TLD is reserved for exactly this) and
-// must be replaced with the canonical domain once one is chosen. The name "UVO"
-// is itself provisional — see docs/limitations.md.
+// `site` is the public address of this site. It is currently the Codwen-managed
+// subdomain `uvo.apps.codwen.com` (owner decision, 2026-12-10), used until a
+// canonical domain is chosen; the name "UVO" is itself provisional — see
+// docs/limitations.md. Change this value and `site/README.md` together.
 export default defineConfig({
-  site: 'https://uvo.example',
+  site: 'https://uvo.apps.codwen.com',
   integrations: [
     starlight({
       title: 'UVO',

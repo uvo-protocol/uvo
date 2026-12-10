@@ -60,5 +60,7 @@ package.json         astro + @astrojs/starlight
 ## Notes
 
 - The name "UVO" is provisional and collides with an automotive mark (see
-  `../docs/limitations.md`). The `site` value in `astro.config.mjs` is a
-  placeholder and must be replaced when a canonical domain is chosen.
+  `../docs/limitations.md`). The `site` value in `astro.config.mjs` is the public
+  address of this site: `https://uvo.apps.codwen.com` (a Codwen-managed
+  subdomain, owner decision 2026-12-10), to be replaced when a canonical domain
+  is chosen. Change it there and here together.
