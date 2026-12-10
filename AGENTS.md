@@ -26,7 +26,7 @@ Run these from the repository root. Rust workspace, pinned by `rust-toolchain.to
     cargo run -p uvo-cli -- genesis            # the Genesis scenario; prints the conservation proof
     cargo run -p uvo-cli -- conformance run    # run the frozen vectors against the Rust reference
 
-    # The differential harness: both implementations must agree on every frozen vector.
+    # The differential harness: every registered implementation must agree on every frozen vector.
     # Set UVO_CLI_BIN to target\debug\uvo.exe to reuse a built binary instead of rebuilding.
     node conformance/harness/run.mjs --require-complete
 
@@ -50,7 +50,7 @@ Run these from the repository root. Rust workspace, pinned by `rust-toolchain.to
     apps/            uvo-cli (the Genesis + conformance CLI); uvo-node (local experimental HTTP service)
     spec/            the normative specification: UVO-0000..UVO-00NN, indexed by spec/registry.json
     conformance/     frozen vectors (encoding, rejections, scenarios) + the differential harness
-                     and implementations/independent-js, a second implementation that imports no uvo-* crate
+                     and implementations/{independent-js,independent-go}, two independent implementations that import no uvo-* crate
     sdk/             node, python, go, wasm - each checked against the same frozen vectors
     formal/          the TLA+ transition model and the invariant catalogue
     fuzz/            cargo-fuzz targets with a seeded corpus
@@ -76,7 +76,7 @@ Rules that are cheap to follow and expensive to get wrong.
 - **AI has no implicit authority.** Every authority, human or machine, is a signed, scoped,
   revocable mandate; `uvo-authority::evaluate` is pure and denies by default.
 - **Two implementations must keep agreeing.** A change to the encoding or the execution rules is
-  not done until `conformance/implementations/independent-js` agrees on the frozen vectors again.
+  not done until every implementation listed in `conformance/harness/implementations.json` agrees on the frozen vectors again.
   A single-implementation "standard" is not a standard.
 - **This implementation issues nothing.** The standard may describe a native-asset profile
   (`governance/DECISIONS.md`, GD-0002), but the code in this repository ships no token, runs no
