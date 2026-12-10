@@ -11,9 +11,10 @@ Two rules apply throughout (`../GOVERNANCE.md`):
   own artefacts, which concern the *local deterministic engine* only.
 - **A level is met only if a command shows it.** A written claim is not a level.
 
-State as of **2026-12-08**. The repository has commits on `main`, four green CI
-gates (`conformance`, `mutation`, `mutation-surfaces`, `codwen`), and `main`
-requires the two mutation jobs before a merge. Where this document did not run the
+State as of **2026-12-08**. The repository has commits on `main` and six green CI
+jobs (`conformance`, `mutation`, `mutation-surfaces`, `mutation-record`, `site`,
+`codwen`; 6/6 green on run `48140143671` at `58f828d`, re-read 2026-12-10), and
+`main` requires the two mutation jobs before a merge. Where this document did not run the
 command itself, it says so and tags the claim **EXPECTED**; a claim backed by a
 file that exists is **VERIFIED** by reading it.
 
