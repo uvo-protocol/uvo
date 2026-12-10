@@ -15,6 +15,13 @@
     { "id": "descending-map-keys", "canonical_hex": "a202000100", "reason": "map keys must be ascending" },
     { "id": "undefined-simple", "canonical_hex": "f7", "reason": "only false, true and null are supported simple values" },
     { "id": "float16", "canonical_hex": "f93c00", "reason": "floats are not allowed in an economic payload" },
-    { "id": "reserved-additional-info", "canonical_hex": "9c", "reason": "additional information 28 is reserved" }
+    { "id": "reserved-additional-info", "canonical_hex": "9c", "reason": "additional information 28 is reserved" },
+    { "id": "empty-input", "canonical_hex": "", "reason": "an empty input carries no value" },
+    { "id": "indefinite-text", "canonical_hex": "7fff", "reason": "indefinite-length text strings are forbidden" },
+    { "id": "break-outside-indefinite", "canonical_hex": "ff", "reason": "a break code is only legal inside an indefinite-length item, and those are forbidden" },
+    { "id": "non-shortest-uint-65536", "canonical_hex": "1b0000000000010000", "reason": "65536 written with an eight-byte argument instead of the minimal four" },
+    { "id": "unsupported-simple-16", "canonical_hex": "f0", "reason": "only false, true and null are supported simple values" },
+    { "id": "float64", "canonical_hex": "fb3ff0000000000000", "reason": "floats are not allowed in an economic payload, in any width" },
+    { "id": "negative-bignum", "canonical_hex": "c340", "reason": "tag 3 (negative bignum) is not part of the profile: there are no negative quantities on the wire" }
   ]
 }
