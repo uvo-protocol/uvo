@@ -307,7 +307,7 @@ function decodeValueInner(d) {
 // Transaction encoding (must byte-match the Rust reference: the id depends on it)
 // --------------------------------------------------------------------------
 
-const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8, Redeem: 9 };
+const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8, Redeem: 9, Exchange: 10 };
 
 function encRecipient(e, r) {
   if (r.kind === 'any') {
@@ -451,6 +451,35 @@ function encTxBody(e, body) {
       e.array(body.objects.length);
       for (const id of body.objects) e.bytesOf(id);
       break;
+    case 'Exchange':
+      e.map(5);
+      e.uint(1);
+      e.uint(KIND.Exchange);
+      e.uint(2);
+      e.array(body.legA.inputs.length);
+      for (const id of body.legA.inputs) e.bytesOf(id);
+      e.uint(3);
+      e.array(body.legA.outputs.length);
+      for (const o of body.legA.outputs) {
+        e.map(2);
+        e.uint(1);
+        e.bytesOf(o.to);
+        e.uint(2);
+        e.quantity(o.amount);
+      }
+      e.uint(4);
+      e.array(body.legB.inputs.length);
+      for (const id of body.legB.inputs) e.bytesOf(id);
+      e.uint(5);
+      e.array(body.legB.outputs.length);
+      for (const o of body.legB.outputs) {
+        e.map(2);
+        e.uint(1);
+        e.bytesOf(o.to);
+        e.uint(2);
+        e.quantity(o.amount);
+      }
+      break;
     default:
       throw new Error(`unknown body kind ${body.kind}`);
   }
@@ -584,7 +613,7 @@ function apply(state, tx, auth) {
     }
   }
   const next = state.clone();
-  const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock, Burn: burn, Consume: consume, Redeem: redeem };
+  const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock, Burn: burn, Consume: consume, Redeem: redeem, Exchange: exchange };
   handlers[tx.body.kind](state, next, tx, tx.body);
   next.applied.add(id);
   return next;
@@ -816,6 +845,97 @@ function redeem(state, next, tx, body) {
   }
 }
 
+// EXCHANGE atomically swaps value between two parties. Each leg conserves per
+// asset class (INV-01, INV-14); every input of BOTH legs must be authorised
+// (owner or Transfer mandate) -- the joint two-sided rule. Outputs are numbered
+// with one global index across both legs.
+function resolveLeg(state, tx, leg) {
+  let totalIn = 0n;
+  let asset = null;
+  for (const input of leg.inputs) {
+    const object = state.objects.get(input);
+    if (!object) reject('ObjectNotFound', `object ${input} missing`);
+    if (object.state !== 0) reject('DoubleSpend', `object ${input} already spent`);
+    if (object.lock !== null) {
+      const l = state.locks.get(object.lock);
+      const active = !l || l.expiresAt === null || tx.timestamp < l.expiresAt;
+      if (active) reject('ObjectLocked', `object ${input} locked`);
+    }
+    if (asset === null) asset = object.asset;
+    else if (asset !== object.asset) reject('AssetClassMismatch', 'the inputs of one exchange leg belong to different asset classes');
+    totalIn += object.amount;
+  }
+  let totalOut = 0n;
+  for (const output of leg.outputs) {
+    if (!state.identities.has(output.to)) reject('UnknownIdentity', 'unknown recipient');
+    if (output.amount === 0n) reject('ZeroAmount', 'zero amount');
+    totalOut += output.amount;
+  }
+  if (totalIn !== totalOut) reject('ConservationViolation', `a leg's inputs ${totalIn} != outputs ${totalOut}`);
+  return asset;
+}
+
+function authoriseLeg(state, tx, leg, spentMap) {
+  const delegates = new Set(tx.signers.map((s) => s.identity));
+  for (const input of leg.inputs) {
+    const object = state.objects.get(input);
+    const owner = object.owner;
+    if (identityAuthorised(state, owner, tx.signers)) continue;
+    let mandate = null;
+    for (const m of state.mandates.values()) {
+      if (m.principal === owner && delegates.has(m.delegate) && !state.revoked.has(m.id) && hasTransfer(m)) {
+        mandate = m;
+        break;
+      }
+    }
+    if (!mandate) reject('NoAuthority', `no signer is owner ${owner} or a delegate`);
+    if (!identityAuthorised(state, mandate.delegate, tx.signers)) reject('UntrustedDevice', 'delegate device not trusted');
+    let spent = spentMap.get(mandate.id) ?? 0n;
+    for (const output of leg.outputs) {
+      if (output.to === owner) continue;
+      const denied = evaluate(
+        mandate,
+        { permission: PERM.Transfer, principal: owner, delegate: mandate.delegate, asset: object.asset, amount: output.amount, recipient: output.to, domain: tx.domain, now: tx.timestamp },
+        spent,
+      );
+      if (denied) reject('MandateDenied', `mandate denied: ${denied}`);
+      spent += output.amount;
+    }
+    spentMap.set(mandate.id, spent);
+  }
+}
+
+function addExchangeOutput(next, asset, output, txid, index) {
+  const oid = objectId(asset, output.amount, output.to, txid, index);
+  next.objects.set(oid, { id: oid, asset, amount: output.amount, owner: output.to, lock: null, state: 0, createdBy: txid, index });
+}
+
+function exchange(state, next, tx, body) {
+  if (body.legA.inputs.length === 0 || body.legB.inputs.length === 0) {
+    reject('EmptyTransfer', 'an exchange has two legs, each with at least one input');
+  }
+  const assetA = resolveLeg(state, tx, body.legA);
+  const assetB = resolveLeg(state, tx, body.legB);
+  const spentMap = new Map(state.mandateSpent);
+  authoriseLeg(state, tx, body.legA, spentMap);
+  authoriseLeg(state, tx, body.legB, spentMap);
+  for (const id of [...body.legA.inputs, ...body.legB.inputs]) {
+    const object = next.objects.get(id);
+    if (object) object.state = 1;
+  }
+  const txid = txIdOf(tx);
+  let index = 0;
+  for (const out of body.legA.outputs) {
+    addExchangeOutput(next, assetA, out, txid, index);
+    index += 1;
+  }
+  for (const out of body.legB.outputs) {
+    addExchangeOutput(next, assetB, out, txid, index);
+    index += 1;
+  }
+  next.mandateSpent = spentMap;
+}
+
 // --------------------------------------------------------------------------
 // Vector runners
 // --------------------------------------------------------------------------
@@ -1013,6 +1133,16 @@ function runScenario(root) {
         });
         const kind = op.op === 'burn' ? 'Burn' : op.op === 'consume' ? 'Consume' : 'Redeem';
         body = { kind, objects };
+      } else if (op.op === 'exchange') {
+        const buildLeg = (spec) => ({
+          inputs: (spec && spec.inputs ? spec.inputs : []).map((ref) => {
+            const r = refs.get(ref.op);
+            const [amount, to] = r.outs[ref.index];
+            return objectId(r.asset, amount, to, r.txId, ref.index);
+          }),
+          outputs: (spec && spec.outputs ? spec.outputs : []).map((o) => ({ to: ensure(o.to), amount: BigInt(o.amount) })),
+        });
+        body = { kind: 'Exchange', legA: buildLeg(op.leg_a), legB: buildLeg(op.leg_b) };
       } else {
         throw new Error(`unknown op ${op.op}`);
       }

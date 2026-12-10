@@ -8,7 +8,7 @@ use uvo_authority::{Mandate, Permission, Recipient};
 use uvo_crypto::{Signature, SUITE_HYBRID_ED25519_ML_DSA_65};
 use uvo_format::{from_canonical, to_canonical};
 use uvo_transaction::{
-    Instruction, Output, SignedTransaction, Transaction, TxBody, TxSignature,
+    Instruction, Leg, Output, SignedTransaction, Transaction, TxBody, TxSignature,
 };
 use uvo_types::{
     AssetClassId, ChainId, DeviceId, DomainId, EntityId, Hash32, LockId, MandateId, ObjectId,
@@ -70,13 +70,14 @@ fn every_instruction_round_trips() {
         (Instruction::Burn, 7),
         (Instruction::Consume, 8),
         (Instruction::Redeem, 9),
+        (Instruction::Exchange, 10),
     ];
     for (instruction, discriminant) in cases {
         let bytes = to_canonical(&instruction);
         assert_eq!(bytes, vec![discriminant]);
         assert_eq!(from_canonical::<Instruction>(&bytes).unwrap(), instruction);
     }
-    assert_eq!(from_canonical::<Instruction>(&[10]), Err(UvoError::Malformed("unknown Instruction")));
+    assert_eq!(from_canonical::<Instruction>(&[11]), Err(UvoError::Malformed("unknown Instruction")));
 }
 
 /// Kills the `Output` codec mutants.
@@ -89,8 +90,7 @@ fn an_output_round_trips() {
     assert_eq!(back.amount, Quantity::new(42));
 }
 
-/// Kills a `TxBody` codec mutant that drops a field or a variant: all nine
-/// Kills a `TxBody` codec mutant that drops a field or a variant: all ten
+/// Kills a `TxBody` codec mutant that drops a field or a variant: all eleven
 /// bodies round-trip.
 #[test]
 fn every_tx_body_variant_round_trips() {
@@ -120,6 +120,16 @@ fn every_tx_body_variant_round_trips() {
         },
         TxBody::Consume { objects: vec![ObjectId::from_bytes([9u8; 32])] },
         TxBody::Redeem { objects: vec![ObjectId::from_bytes([10u8; 32])] },
+        TxBody::Exchange {
+            leg_a: Leg {
+                inputs: vec![ObjectId::from_bytes([11u8; 32])],
+                outputs: vec![Output { to: eid(5), amount: Quantity::new(5) }],
+            },
+            leg_b: Leg {
+                inputs: vec![ObjectId::from_bytes([12u8; 32])],
+                outputs: vec![Output { to: eid(6), amount: Quantity::new(5) }],
+            },
+        },
     ];
     for body in bodies {
         let bytes = to_canonical(&body);

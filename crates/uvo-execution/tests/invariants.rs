@@ -6,7 +6,7 @@
 use uvo_authority::{Mandate, Permission, Recipient};
 use uvo_execution::{apply, delta, total_supply_all, validate, AuthReport, RejectionCode};
 use uvo_state::{IdentitySnapshot, State};
-use uvo_transaction::{Output, SignerRef, Transaction, TxBody};
+use uvo_transaction::{Leg, Output, SignerRef, Transaction, TxBody};
 use uvo_types::{
     AssetClassId, ChainId, DeviceId, DomainId, EntityId, Hash32, MandateId, ObjectId, Quantity,
     TxId,
@@ -1563,4 +1563,437 @@ fn a_redeem_of_a_foreign_domain_object_is_refused() {
         ctx.submit(TxBody::Redeem { objects: vec![foreign] }, &[(1, 1), (2, 2)]),
         Err(RejectionCode::DomainMismatch),
     );
+}
+
+// ---------------------------------------------------------------------------
+// EXCHANGE (kind 10) -- the atomic two-sided swap added in this wave. Each leg
+// conserves per asset class (INV-01, INV-14); every input of BOTH legs must be
+// authorised (INV-03) -- the joint rule that distinguishes it from a TRANSFER.
+// ---------------------------------------------------------------------------
+
+fn other_class() -> AssetClassId {
+    AssetClass::new("OTHER", 0, Some(eid(1)), domain()).id
+}
+
+fn leg(inputs: Vec<ObjectId>, outputs: Vec<(u8, u128)>) -> Leg {
+    Leg {
+        inputs,
+        outputs: outputs
+            .into_iter()
+            .map(|(to, amount)| Output { to: eid(to), amount: Quantity::new(amount) })
+            .collect(),
+    }
+}
+
+/// Register OTHER (issuer eid(1)) and issue `amount` of it to `to`.
+fn issue_other(ctx: &mut Ctx, to: u8, amount: u128) -> ObjectId {
+    let class = other_class();
+    ctx.state.register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
+    let id = ctx
+        .submit(
+            TxBody::Issue { asset: class, to: eid(to), amount: Quantity::new(amount) },
+            &[(1, 1)],
+        )
+        .expect("issuer may issue");
+    derive_object_id(class, Quantity::new(amount), eid(to), id, 0)
+}
+
+/// Positive: alice gives TEST, bob gives OTHER, atomically and all-or-nothing.
+/// Kills `replace apply_exchange -> Result<(), Rejection> with Ok(())` and any
+/// mutant that leaves an input unspent or skips creating an output.
+#[test]
+fn an_exchange_swaps_two_classes_atomically() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = issue_other(&mut ctx, 3, 500);
+    ctx.submit(
+        TxBody::Exchange {
+            leg_a: leg(vec![a], vec![(3, 1000)]),
+            leg_b: leg(vec![b], vec![(2, 500)]),
+        },
+        &[(2, 2), (3, 3)],
+    )
+    .unwrap();
+    assert_eq!(ctx.state.objects[&a].state, ObjectState::Spent);
+    assert_eq!(ctx.state.objects[&b].state, ObjectState::Spent);
+    assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::ZERO);
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
+    assert_eq!(ctx.state.balance_of(eid(2), other_class()), Quantity::new(500));
+    assert_eq!(ctx.state.balance_of(eid(3), other_class()), Quantity::ZERO);
+}
+
+/// Negative: an exchange needs two non-empty legs. Kills the `is_empty` guard.
+#[test]
+fn an_exchange_with_an_empty_leg_is_refused() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let _b = issue_other(&mut ctx, 3, 500);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Exchange {
+                leg_a: leg(vec![a], vec![(3, 1000)]),
+                leg_b: Leg { inputs: vec![], outputs: vec![] },
+            },
+            &[(2, 2), (3, 3)],
+        ),
+        Err(RejectionCode::EmptyTransfer),
+    );
+}
+
+/// Negative: a leg must conserve (INV-01). Kills `total_in != total_out`.
+#[test]
+fn an_exchange_leg_must_conserve() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = issue_other(&mut ctx, 3, 500);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Exchange {
+                leg_a: leg(vec![a], vec![(3, 900)]),
+                leg_b: leg(vec![b], vec![(2, 500)]),
+            },
+            &[(2, 2), (3, 3)],
+        ),
+        Err(RejectionCode::ConservationViolation),
+    );
+}
+
+/// Negative: one leg may not mix asset classes (INV-14). Kills the class guard
+/// in `resolve_leg`.
+#[test]
+fn an_exchange_leg_may_not_mix_classes() {
+    let mut ctx = Ctx::new();
+    let t = ctx.issue(2, 1000);
+    let o = issue_other(&mut ctx, 2, 400);
+    let b = issue_other(&mut ctx, 3, 500);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Exchange {
+                leg_a: leg(vec![t, o], vec![(2, 1400)]),
+                leg_b: leg(vec![b], vec![(2, 500)]),
+            },
+            &[(2, 2), (3, 3)],
+        ),
+        Err(RejectionCode::AssetClassMismatch),
+    );
+}
+
+/// Negative: both parties must authorise (joint rule). With only alice signing,
+/// bob's leg is unauthorised. Kills the per-input authority check in
+/// `authorise_leg`.
+#[test]
+fn an_exchange_needs_both_parties() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = issue_other(&mut ctx, 3, 500);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Exchange {
+                leg_a: leg(vec![a], vec![(3, 1000)]),
+                leg_b: leg(vec![b], vec![(2, 500)]),
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::NoAuthority),
+    );
+}
+
+/// Negative: a locked input is refused. Kills the lock gate in `resolve_leg`.
+#[test]
+fn an_exchange_locked_input_is_refused() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = issue_other(&mut ctx, 3, 500);
+    ctx.submit(
+        TxBody::Lock { objects: vec![a], reason: "escrow".to_owned(), expires_at: None },
+        &[(2, 2)],
+    )
+    .unwrap();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Exchange {
+                leg_a: leg(vec![a], vec![(3, 1000)]),
+                leg_b: leg(vec![b], vec![(2, 500)]),
+            },
+            &[(2, 2), (3, 3)],
+        ),
+        Err(RejectionCode::ObjectLocked),
+    );
+}
+
+/// Negative: an output to an unknown identity is refused. Kills `require_known`.
+#[test]
+fn an_exchange_output_to_an_unknown_identity_is_refused() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = issue_other(&mut ctx, 3, 500);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Exchange {
+                leg_a: leg(vec![a], vec![(99, 1000)]),
+                leg_b: leg(vec![b], vec![(2, 500)]),
+            },
+            &[(2, 2), (3, 3)],
+        ),
+        Err(RejectionCode::UnknownIdentity),
+    );
+}
+
+/// Negative: a zero output is refused. Kills the `is_zero` gate.
+#[test]
+fn an_exchange_zero_output_is_refused() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = issue_other(&mut ctx, 3, 500);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Exchange {
+                leg_a: leg(vec![a], vec![(3, 0)]),
+                leg_b: leg(vec![b], vec![(2, 500)]),
+            },
+            &[(2, 2), (3, 3)],
+        ),
+        Err(RejectionCode::ZeroAmount),
+    );
+}
+
+/// Negative: a spent input is refused (INV-02). Kills the unspent gate.
+#[test]
+fn an_exchange_spent_input_is_refused() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = issue_other(&mut ctx, 3, 500);
+    // Spend `a` (transfer it to bob), leaving the tombstone.
+    ctx.transfer(vec![a], vec![(3, 1000)], (2, 2)).unwrap();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Exchange {
+                leg_a: leg(vec![a], vec![(3, 1000)]),
+                leg_b: leg(vec![b], vec![(2, 500)]),
+            },
+            &[(2, 2), (3, 3)],
+        ),
+        Err(RejectionCode::DoubleSpend),
+    );
+}
+
+/// Positive: one leg may merge several inputs of ONE class (a merge inside a
+/// leg). Kills `replace match guard class != object.asset with true in
+/// resolve_leg`, which would refuse any leg that carries more than one input.
+#[test]
+fn an_exchange_leg_may_merge_two_inputs_of_one_class() {
+    let mut ctx = Ctx::new();
+    let a1 = ctx.issue(2, 400);
+    let a2 = ctx.issue(2, 600);
+    let b = issue_other(&mut ctx, 3, 500);
+    ctx.submit(
+        TxBody::Exchange {
+            leg_a: leg(vec![a1, a2], vec![(3, 1000)]),
+            leg_b: leg(vec![b], vec![(2, 500)]),
+        },
+        &[(2, 2), (3, 3)],
+    )
+    .unwrap();
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
+    assert_eq!(ctx.state.balance_of(eid(2), other_class()), Quantity::new(500));
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1000));
+    assert_eq!(ctx.state.total_supply(other_class()), Quantity::new(500));
+}
+
+/// Positive: an exchange may be authorised by a `Transfer` mandate. alice does
+/// not sign; her delegate bob signs, holding a mandate from her, and the value
+/// that leaves alice is charged against the mandate. Kills
+/// `replace == with != in authorise_leg` (the mandate's principal clause) and
+/// `delete ! in authorise_leg` (the delegate-device check).
+#[test]
+fn an_exchange_may_be_authorised_by_a_transfer_mandate() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = issue_other(&mut ctx, 3, 500);
+    ctx.submit(TxBody::Delegate { mandate: mandate(5000, None, None) }, &[(2, 2)]).unwrap();
+    let mandate_id = *ctx.state.mandates.keys().next().unwrap();
+    ctx.submit(
+        TxBody::Exchange {
+            leg_a: leg(vec![a], vec![(3, 1000)]),
+            leg_b: leg(vec![b], vec![(2, 500)]),
+        },
+        &[(3, 3)],
+    )
+    .unwrap();
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
+    assert_eq!(ctx.state.balance_of(eid(2), other_class()), Quantity::new(500));
+    // The 1000 leaving alice is charged against her mandate's limit.
+    assert_eq!(
+        ctx.state
+            .mandate_spent
+            .get(&mandate_id)
+            .copied()
+            .unwrap_or(Quantity::ZERO),
+        Quantity::new(1000)
+    );
+}
+
+/// Negative: a mandate whose principal is someone else does not authorise the
+/// owner's objects. Kills `replace && with || in authorise_leg` (the principal
+/// clause): identity 4 delegates to bob, and bob tries to spend alice's object.
+#[test]
+fn an_exchange_ignores_a_mandate_from_another_principal() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = issue_other(&mut ctx, 3, 500);
+    let foreign = Mandate {
+        id: MandateId::ZERO,
+        principal: eid(4),
+        delegate: eid(3),
+        permissions: vec![Permission::Transfer],
+        limit: Some(Quantity::new(5000)),
+        asset: Some(asset()),
+        domain: domain(),
+        recipients: Recipient::Any,
+        valid_from: 0,
+        expires_at: None,
+        nonce: 11,
+        delegatable: true,
+        parent: None,
+    }
+    .with_id();
+    ctx.submit(TxBody::Delegate { mandate: foreign }, &[(4, 4)]).unwrap();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Exchange {
+                leg_a: leg(vec![a], vec![(3, 1000)]),
+                leg_b: leg(vec![b], vec![(2, 500)]),
+            },
+            &[(3, 3)],
+        ),
+        Err(RejectionCode::NoAuthority),
+    );
+}
+
+/// Negative: a revoked mandate authorises nothing. Kills `replace && with || in
+/// authorise_leg` and `delete ! in authorise_leg` on the revocation clause.
+#[test]
+fn an_exchange_ignores_a_revoked_mandate() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = issue_other(&mut ctx, 3, 500);
+    ctx.submit(TxBody::Delegate { mandate: mandate(5000, None, None) }, &[(2, 2)]).unwrap();
+    let id = *ctx.state.mandates.keys().next().unwrap();
+    ctx.submit(TxBody::RevokeMandate { mandate: id, reason: None }, &[(2, 2)]).unwrap();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Exchange {
+                leg_a: leg(vec![a], vec![(3, 1000)]),
+                leg_b: leg(vec![b], vec![(2, 500)]),
+            },
+            &[(3, 3)],
+        ),
+        Err(RejectionCode::NoAuthority),
+    );
+}
+
+/// Negative: a mandate that does not carry `Transfer` cannot move value out of
+/// the principal's objects. Kills `replace && with || in authorise_leg` on the
+/// permission clause.
+#[test]
+fn an_exchange_ignores_a_mandate_without_transfer_permission() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = issue_other(&mut ctx, 3, 500);
+    let lock_only = Mandate {
+        id: MandateId::ZERO,
+        principal: eid(2),
+        delegate: eid(3),
+        permissions: vec![Permission::Lock],
+        limit: Some(Quantity::new(5000)),
+        asset: Some(asset()),
+        domain: domain(),
+        recipients: Recipient::Any,
+        valid_from: 0,
+        expires_at: None,
+        nonce: 13,
+        delegatable: true,
+        parent: None,
+    }
+    .with_id();
+    ctx.submit(TxBody::Delegate { mandate: lock_only }, &[(2, 2)]).unwrap();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Exchange {
+                leg_a: leg(vec![a], vec![(3, 1000)]),
+                leg_b: leg(vec![b], vec![(2, 500)]),
+            },
+            &[(3, 3)],
+        ),
+        Err(RejectionCode::NoAuthority),
+    );
+}
+
+/// Negative: an output that leaves the owner is charged against the mandate's
+/// limit. Kills `replace != with == in authorise_leg`, which would charge only
+/// outputs that return to the owner (so nothing here, and the limit 400 would
+/// be ignored for the 1000 that leaves alice).
+#[test]
+fn an_exchange_charges_the_mandate_for_value_leaving_the_owner() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 1000);
+    let b = issue_other(&mut ctx, 3, 500);
+    ctx.submit(TxBody::Delegate { mandate: mandate(400, None, None) }, &[(2, 2)]).unwrap();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Exchange {
+                leg_a: leg(vec![a], vec![(3, 1000)]),
+                leg_b: leg(vec![b], vec![(2, 500)]),
+            },
+            &[(3, 3)],
+        ),
+        Err(RejectionCode::MandateDenied),
+    );
+}
+
+/// Positive: two equal outputs in one leg are distinct objects, because the
+/// output index advances across the leg and across both legs. Kills
+/// `replace += with *= in apply_exchange` and `replace += with -= in
+/// apply_exchange` (the index): a frozen index would collide the two equal
+/// outputs into one object, and a decrement would underflow.
+#[test]
+fn an_exchange_numbers_equal_outputs_apart() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 100);
+    let b = issue_other(&mut ctx, 3, 100);
+    ctx.submit(
+        TxBody::Exchange {
+            leg_a: leg(vec![a], vec![(3, 50), (3, 50)]),
+            leg_b: leg(vec![b], vec![(2, 50), (2, 50)]),
+        },
+        &[(2, 2), (3, 3)],
+    )
+    .unwrap();
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(100));
+    assert_eq!(ctx.state.balance_of(eid(2), other_class()), Quantity::new(100));
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::new(100));
+    assert_eq!(ctx.state.total_supply(other_class()), Quantity::new(100));
+}
+
+/// Positive: with ONE first-leg output the second leg starts at index 1, so its
+/// two outputs are numbered 1 and 2 -- and a decrement of the index would
+/// underflow. Kills `replace += with -= in apply_exchange` (the second-leg
+/// index), which the two-equal-outputs case above cannot reach.
+#[test]
+fn an_exchange_numbers_the_second_leg_after_the_first() {
+    let mut ctx = Ctx::new();
+    let a = ctx.issue(2, 100);
+    let b = issue_other(&mut ctx, 3, 100);
+    ctx.submit(
+        TxBody::Exchange {
+            leg_a: leg(vec![a], vec![(3, 100)]),
+            leg_b: leg(vec![b], vec![(2, 50), (2, 50)]),
+        },
+        &[(2, 2), (3, 3)],
+    )
+    .unwrap();
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(100));
+    assert_eq!(ctx.state.balance_of(eid(2), other_class()), Quantity::new(100));
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::new(100));
+    assert_eq!(ctx.state.total_supply(other_class()), Quantity::new(100));
 }

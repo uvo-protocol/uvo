@@ -46,6 +46,9 @@ pub enum Instruction {
     /// Redeem a claim back to its issuer, jointly surrendered by the holder and
     /// honoured by the issuer.
     Redeem,
+    /// Atomically swap value between two parties; conservation per leg, joint
+    /// two-sided authority.
+    Exchange,
 }
 
 impl Encode for Instruction {
@@ -67,6 +70,7 @@ impl Decode for Instruction {
             7 => Ok(Instruction::Burn),
             8 => Ok(Instruction::Consume),
             9 => Ok(Instruction::Redeem),
+            10 => Ok(Instruction::Exchange),
             _ => Err(UvoError::Malformed("unknown Instruction")),
         }
     }
@@ -110,6 +114,17 @@ impl Decode for Output {
             amount: amount.ok_or(UvoError::MissingField("Output.amount"))?,
         })
     }
+}
+
+/// One leg of an [`TxBody::Exchange`]: a self-contained transfer half whose
+/// inputs and outputs conserve per asset class. Both legs of an exchange commit
+/// or fail together (INV-06).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Leg {
+    /// The objects this leg consumes.
+    pub inputs: Vec<ObjectId>,
+    /// The objects this leg creates.
+    pub outputs: Vec<Output>,
 }
 
 /// The body of a transaction. One variant per instruction.
@@ -189,6 +204,15 @@ pub enum TxBody {
         /// The objects redeemed.
         objects: Vec<ObjectId>,
     },
+    /// Atomically swap value between two parties. Each leg conserves per asset
+    /// class; every input of both legs must be authorised (by its owner or a
+    /// `Transfer` mandate). Both legs commit or fail together (INV-06).
+    Exchange {
+        /// The first party's leg.
+        leg_a: Leg,
+        /// The second party's leg.
+        leg_b: Leg,
+    },
 }
 
 impl TxBody {
@@ -205,6 +229,7 @@ impl TxBody {
             TxBody::Burn { .. } => Instruction::Burn,
             TxBody::Consume { .. } => Instruction::Consume,
             TxBody::Redeem { .. } => Instruction::Redeem,
+            TxBody::Exchange { .. } => Instruction::Exchange,
         }
     }
 
@@ -283,6 +308,16 @@ impl TxBody {
                 encoder.uint(2);
                 objects.encode(encoder);
             }
+            TxBody::Exchange { leg_a, leg_b } => {
+                encoder.uint(2);
+                leg_a.inputs.encode(encoder);
+                encoder.uint(3);
+                leg_a.outputs.encode(encoder);
+                encoder.uint(4);
+                leg_b.inputs.encode(encoder);
+                encoder.uint(5);
+                leg_b.outputs.encode(encoder);
+            }
         }
     }
 
@@ -298,6 +333,7 @@ impl TxBody {
             TxBody::Burn { .. } => 1,
             TxBody::Consume { .. } => 1,
             TxBody::Redeem { .. } => 1,
+            TxBody::Exchange { .. } => 4,
         }
     }
 }
@@ -334,6 +370,10 @@ impl Decode for TxBody {
         let mut objects = None;
         let mut lock = None;
         let mut expires_at: Option<Option<u64>> = None;
+        let mut inputs_a = None;
+        let mut outputs_a = None;
+        let mut inputs_b = None;
+        let mut outputs_b = None;
         while let Some(key) = reader.key(decoder)? {
             match key {
                 1 => kind = Some(decoder.uint()?),
@@ -349,6 +389,7 @@ impl Decode for TxBody {
                         5 => objects = Some(Vec::<ObjectId>::decode(decoder)?),
                         6 => lock = Some(LockId::decode(decoder)?),
                         7 | 8 | 9 => objects = Some(Vec::<ObjectId>::decode(decoder)?),
+                        10 => inputs_a = Some(Vec::<ObjectId>::decode(decoder)?),
                         _ => return Err(UvoError::Malformed("unknown TxBody kind")),
                     }
                 }
@@ -360,6 +401,7 @@ impl Decode for TxBody {
                         3 => reason = Some(decoder.text()?.to_owned()),
                         4 => root = Some(Hash32::decode(decoder)?),
                         5 => reason = Some(decoder.text()?.to_owned()),
+                        10 => outputs_a = Some(Vec::<Output>::decode(decoder)?),
                         _ => return Err(UvoError::Malformed("unexpected TxBody field 3")),
                     }
                 }
@@ -370,10 +412,18 @@ impl Decode for TxBody {
                         1 => memo = Some(Option::<String>::decode(decoder)?),
                         4 => devices = Some(Vec::<DeviceId>::decode(decoder)?),
                         5 => expires_at = Some(Option::<u64>::decode(decoder)?),
+                        10 => inputs_b = Some(Vec::<ObjectId>::decode(decoder)?),
                         _ => return Err(UvoError::Malformed("unexpected TxBody field 4")),
                     }
                 }
-                5 => via_recovery = Some(decoder.bool()?),
+                5 => {
+                    let instruction = kind.ok_or(UvoError::MissingField("TxBody.kind"))?;
+                    if instruction == 10 {
+                        outputs_b = Some(Vec::<Output>::decode(decoder)?);
+                    } else {
+                        via_recovery = Some(decoder.bool()?);
+                    }
+                }
                 _ => return Err(UvoError::Malformed("unknown TxBody field")),
             }
         }
@@ -419,6 +469,16 @@ impl Decode for TxBody {
             }),
             9 => Ok(TxBody::Redeem {
                 objects: objects.ok_or(UvoError::MissingField("Redeem.objects"))?,
+            }),
+            10 => Ok(TxBody::Exchange {
+                leg_a: Leg {
+                    inputs: inputs_a.ok_or(UvoError::MissingField("Exchange.leg_a.inputs"))?,
+                    outputs: outputs_a.ok_or(UvoError::MissingField("Exchange.leg_a.outputs"))?,
+                },
+                leg_b: Leg {
+                    inputs: inputs_b.ok_or(UvoError::MissingField("Exchange.leg_b.inputs"))?,
+                    outputs: outputs_b.ok_or(UvoError::MissingField("Exchange.leg_b.outputs"))?,
+                },
             }),
             _ => Err(UvoError::Malformed("unknown TxBody kind")),
         }

@@ -552,6 +552,7 @@ const (
 	kindBurn          = 7
 	kindConsume       = 8
 	kindRedeem        = 9
+	kindExchange      = 10
 )
 
 type recipient struct {
@@ -613,6 +614,16 @@ type txBody struct {
 
 	// Unlock
 	lock string
+
+	// Exchange
+	legA leg
+	legB leg
+}
+
+// leg is one half of an exchange: its inputs and the objects it creates.
+type leg struct {
+	inputs  []string
+	outputs []output
 }
 
 type signer struct {
@@ -815,6 +826,38 @@ func encTxBody(e *encoder, b *txBody) {
 		e.arr(len(b.objects))
 		for _, o := range b.objects {
 			e.bytesOf(hx(o))
+		}
+	case "Exchange":
+		e.mp(5)
+		e.uint(1)
+		e.uint(kindExchange)
+		e.uint(2)
+		e.arr(len(b.legA.inputs))
+		for _, o := range b.legA.inputs {
+			e.bytesOf(hx(o))
+		}
+		e.uint(3)
+		e.arr(len(b.legA.outputs))
+		for _, o := range b.legA.outputs {
+			e.mp(2)
+			e.uint(1)
+			e.bytesOf(hx(o.to))
+			e.uint(2)
+			e.quantity(o.amount)
+		}
+		e.uint(4)
+		e.arr(len(b.legB.inputs))
+		for _, o := range b.legB.inputs {
+			e.bytesOf(hx(o))
+		}
+		e.uint(5)
+		e.arr(len(b.legB.outputs))
+		for _, o := range b.legB.outputs {
+			e.mp(2)
+			e.uint(1)
+			e.bytesOf(hx(o.to))
+			e.uint(2)
+			e.quantity(o.amount)
 		}
 	}
 }
@@ -1105,6 +1148,8 @@ func apply(s *state, t *tx, auth map[string]bool) (*state, error) {
 		err = consume(s, n, t, t.body)
 	case "Redeem":
 		err = redeem(s, n, t, t.body)
+	case "Exchange":
+		err = exchange(s, n, t, t.body)
 	default:
 		err = fmt.Errorf("unknown body kind %q", t.body.kind)
 	}
@@ -1476,6 +1521,144 @@ func consume(st *state, next *state, t *tx, body *txBody) error {
 	return nil
 }
 
+// resolveLeg resolves, class-checks and conserves one leg of an exchange.
+func resolveLeg(st *state, t *tx, l leg) (string, error) {
+	totalIn := new(big.Int)
+	asset := ""
+	haveAsset := false
+	for _, input := range l.inputs {
+		obj, ok := st.objects[input]
+		if !ok {
+			return "", rej("ObjectNotFound", "object "+input+" missing")
+		}
+		if obj.state != 0 {
+			return "", rej("DoubleSpend", "object "+input+" already spent")
+		}
+		if obj.lock != nil {
+			lk, ok := st.locks[*obj.lock]
+			active := !ok || lk.expiresAt == nil || t.timestamp < *lk.expiresAt
+			if active {
+				return "", rej("ObjectLocked", "object "+input+" locked")
+			}
+		}
+		if !haveAsset {
+			asset = obj.asset
+			haveAsset = true
+		} else if asset != obj.asset {
+			return "", rej("AssetClassMismatch", "the inputs of one exchange leg belong to different asset classes")
+		}
+		totalIn.Add(totalIn, obj.amount)
+	}
+	totalOut := new(big.Int)
+	for _, o := range l.outputs {
+		if _, ok := st.identities[o.to]; !ok {
+			return "", rej("UnknownIdentity", "unknown recipient")
+		}
+		if o.amount.Sign() == 0 {
+			return "", rej("ZeroAmount", "zero amount")
+		}
+		totalOut.Add(totalOut, o.amount)
+	}
+	if totalIn.Cmp(totalOut) != 0 {
+		return "", rej("ConservationViolation", fmt.Sprintf("a leg's inputs %s != outputs %s", totalIn.String(), totalOut.String()))
+	}
+	return asset, nil
+}
+
+// authoriseLeg authorises every input of one leg: its owner or a Transfer mandate.
+func authoriseLeg(st *state, t *tx, l leg, spentMap map[string]*big.Int) error {
+	delegates := map[string]bool{}
+	for _, sg := range t.signers {
+		delegates[sg.identity] = true
+	}
+	for _, input := range l.inputs {
+		obj := st.objects[input]
+		owner := obj.owner
+		if identityAuthorised(st, owner, t.signers) {
+			continue
+		}
+		var found *mandate
+		for _, mid := range st.mandateOrder {
+			m := st.mandates[mid]
+			if m.principal == owner && delegates[m.delegate] && !st.revoked[m.id] && hasTransfer(m) {
+				found = m
+				break
+			}
+		}
+		if found == nil {
+			return rej("NoAuthority", "no signer is owner "+owner+" or a delegate")
+		}
+		if !identityAuthorised(st, found.delegate, t.signers) {
+			return rej("UntrustedDevice", "delegate device not trusted")
+		}
+		spent := spentMap[found.id]
+		if spent == nil {
+			spent = new(big.Int)
+		}
+		for _, o := range l.outputs {
+			if o.to == owner {
+				continue
+			}
+			denied := evaluate(found, permTransfer, owner, found.delegate, obj.asset, o.amount, o.to, t.domain, t.timestamp, spent)
+			if denied != "" {
+				return rej("MandateDenied", "mandate denied: "+denied)
+			}
+			spent = new(big.Int).Add(spent, o.amount)
+		}
+		spentMap[found.id] = spent
+	}
+	return nil
+}
+
+// exchange is an atomic two-sided swap; both legs commit or fail together.
+func exchange(st *state, next *state, t *tx, body *txBody) error {
+	if len(body.legA.inputs) == 0 || len(body.legB.inputs) == 0 {
+		return rej("EmptyTransfer", "an exchange has two legs, each with at least one input")
+	}
+	assetA, err := resolveLeg(st, t, body.legA)
+	if err != nil {
+		return err
+	}
+	assetB, err := resolveLeg(st, t, body.legB)
+	if err != nil {
+		return err
+	}
+	spentMap := map[string]*big.Int{}
+	for k, v := range st.mandateSpent {
+		spentMap[k] = v
+	}
+	if err := authoriseLeg(st, t, body.legA, spentMap); err != nil {
+		return err
+	}
+	if err := authoriseLeg(st, t, body.legB, spentMap); err != nil {
+		return err
+	}
+	for _, id := range body.legA.inputs {
+		if o, ok := next.objects[id]; ok {
+			o.state = 1
+		}
+	}
+	for _, id := range body.legB.inputs {
+		if o, ok := next.objects[id]; ok {
+			o.state = 1
+		}
+	}
+	txid := txIDOf(t)
+	index := uint64(0)
+	for _, o := range body.legA.outputs {
+		oid := objectID(assetA, o.amount, o.to, txid, index)
+		next.objects[oid] = &object{asset: assetA, amount: o.amount, owner: o.to, state: 0, createdBy: txid, index: index}
+		index++
+	}
+	for _, o := range body.legB.outputs {
+		oid := objectID(assetB, o.amount, o.to, txid, index)
+		next.objects[oid] = &object{asset: assetB, amount: o.amount, owner: o.to, state: 0, createdBy: txid, index: index}
+		index++
+	}
+	next.mandateSpent = spentMap
+	return nil
+}
+
 // redeem returns a claim to its issuer. It is a two-sided discharge: the holder
 // surrenders (the Redeem right) and the issuer honours the claim, so BOTH must
 // sign -- the one rule that distinguishes it from BURN (issuer only) and CONSUME
@@ -1657,6 +1840,11 @@ type refDef struct {
 	Index int    `json:"index"`
 }
 
+type legDef struct {
+	Inputs  []refDef `json:"inputs"`
+	Outputs []outDef `json:"outputs"`
+}
+
 type outDef struct {
 	To     string          `json:"to"`
 	Amount json.RawMessage `json:"amount"`
@@ -1692,6 +1880,9 @@ type opDef struct {
 
 	Objects []refDef `json:"objects"`
 	Reason  string   `json:"reason"`
+
+	LegA *legDef `json:"leg_a"`
+	LegB *legDef `json:"leg_b"`
 
 	ViaRecovery      *bool    `json:"via_recovery"`
 	SignatureInvalid []string `json:"signature_invalid"`
@@ -1922,6 +2113,37 @@ func runScenario(raw []byte) *outcome {
 					kind = "Redeem"
 				}
 				body = &txBody{kind: kind, objects: objects}
+			case "exchange":
+				buildLeg := func(spec *legDef) (leg, error) {
+					var l leg
+					if spec != nil {
+						for _, ref := range spec.Inputs {
+							r, ok := refs[ref.Op]
+							if !ok {
+								return leg{}, fmt.Errorf("unknown op ref %s", ref.Op)
+							}
+							ro := r.outs[ref.Index]
+							l.inputs = append(l.inputs, objectID(r.asset, ro.amount, ro.to, r.txID, uint64(ref.Index)))
+						}
+						for _, o := range spec.Outputs {
+							amt, err := parseBig(o.Amount)
+							if err != nil {
+								return leg{}, err
+							}
+							l.outputs = append(l.outputs, output{to: ensure(o.To), amount: amt})
+						}
+					}
+					return l, nil
+				}
+				legA, err := buildLeg(op.LegA)
+				if err != nil {
+					return err
+				}
+				legB, err := buildLeg(op.LegB)
+				if err != nil {
+					return err
+				}
+				body = &txBody{kind: "Exchange", legA: legA, legB: legB}
 			default:
 				return fmt.Errorf("unknown op %s", op.Op)
 			}

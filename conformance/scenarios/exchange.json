@@ -1,0 +1,33 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "scenario",
+  "id": "exchange",
+  "note": "EXCHANGE (kind 10) exercised across every acceptance and refusal. An exchange is one transaction that atomically swaps value between two parties: each leg conserves per asset class (INV-01, INV-14), and EVERY input of BOTH legs must be authorised by its owner (or a Transfer mandate) -- the joint two-sided rule that distinguishes it from a TRANSFER. Both legs commit or fail together (INV-06). Supply is unchanged by an exchange. Exchange outputs are not re-spent in this scenario (proofs use outputs of issue/transfer); they are counted in the final balances.",
+  "assets": [
+    { "name": "test", "symbol": "TEST", "decimals": 0, "issuer": "emitter" },
+    { "name": "other", "symbol": "OTHER", "decimals": 0, "issuer": "emitter" }
+  ],
+  "ops": [
+    { "id": "bind_emitter", "op": "identity", "name": "emitter", "devices": ["emitter_p"], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "bind_alice", "op": "identity", "name": "alice", "devices": ["alice_p"], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "bind_bob", "op": "identity", "name": "bob", "devices": ["bob_p"], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "issue_tA", "op": "issue", "asset": "test", "to": "alice", "amount": "1000", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_oA", "op": "issue", "asset": "other", "to": "bob", "amount": "500", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t1", "op": "issue", "asset": "test", "to": "alice", "amount": "400", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_o1", "op": "issue", "asset": "other", "to": "bob", "amount": "600", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t2", "op": "issue", "asset": "test", "to": "alice", "amount": "250", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_o2", "op": "issue", "asset": "other", "to": "bob", "amount": "250", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "exchange_ok", "op": "exchange", "leg_a": { "inputs": [{ "op": "issue_tA", "index": 0 }], "outputs": [{ "to": "bob", "amount": "300" }, { "to": "alice", "amount": "700" }] }, "leg_b": { "inputs": [{ "op": "issue_oA", "index": 0 }], "outputs": [{ "to": "alice", "amount": "200" }, { "to": "bob", "amount": "300" }] }, "signers": [{ "identity": "alice", "device": "alice_p" }, { "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "exchange_one_leg", "op": "exchange", "leg_a": { "inputs": [{ "op": "issue_t1", "index": 0 }], "outputs": [{ "to": "bob", "amount": "400" }] }, "leg_b": { "inputs": [], "outputs": [] }, "signers": [{ "identity": "alice", "device": "alice_p" }, { "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "EmptyTransfer" } },
+    { "id": "exchange_bad_conservation", "op": "exchange", "leg_a": { "inputs": [{ "op": "issue_t1", "index": 0 }], "outputs": [{ "to": "bob", "amount": "300" }] }, "leg_b": { "inputs": [{ "op": "issue_o1", "index": 0 }], "outputs": [{ "to": "alice", "amount": "600" }] }, "signers": [{ "identity": "alice", "device": "alice_p" }, { "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "ConservationViolation" } },
+    { "id": "exchange_mixed_leg", "op": "exchange", "leg_a": { "inputs": [{ "op": "issue_t1", "index": 0 }, { "op": "issue_o1", "index": 0 }], "outputs": [{ "to": "alice", "amount": "1000" }] }, "leg_b": { "inputs": [{ "op": "issue_o2", "index": 0 }], "outputs": [{ "to": "bob", "amount": "250" }] }, "signers": [{ "identity": "alice", "device": "alice_p" }, { "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "AssetClassMismatch" } },
+    { "id": "exchange_missing_counterparty", "op": "exchange", "leg_a": { "inputs": [{ "op": "issue_t1", "index": 0 }], "outputs": [{ "to": "bob", "amount": "400" }] }, "leg_b": { "inputs": [{ "op": "issue_o1", "index": 0 }], "outputs": [{ "to": "alice", "amount": "600" }] }, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "NoAuthority" } },
+    { "id": "lock_t2", "op": "lock", "objects": [{ "op": "issue_t2", "index": 0 }], "reason": "escrow", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "exchange_locked", "op": "exchange", "leg_a": { "inputs": [{ "op": "issue_t2", "index": 0 }], "outputs": [{ "to": "bob", "amount": "250" }] }, "leg_b": { "inputs": [{ "op": "issue_o2", "index": 0 }], "outputs": [{ "to": "alice", "amount": "250" }] }, "signers": [{ "identity": "alice", "device": "alice_p" }, { "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "ObjectLocked" } },
+    { "id": "exchange_empty_both", "op": "exchange", "leg_a": { "inputs": [], "outputs": [] }, "leg_b": { "inputs": [], "outputs": [] }, "signers": [{ "identity": "alice", "device": "alice_p" }, { "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "EmptyTransfer" } }
+  ],
+  "expect": {
+    "final": { "alice": "1550", "bob": "1450" },
+    "total": "3000"
+  }
+}

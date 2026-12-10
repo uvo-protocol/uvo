@@ -19,7 +19,7 @@ Where a test lives:
 
 | ID | Property | Enforced in | Positive test | Negative test | Status |
 |---|---|---|---|---|---|
-| INV-01 | Quantity conservation per asset class | `uvo-execution::apply_transfer`; `apply_burn`/`apply_consume`/`apply_redeem` destroy objects (B > 0) | `inv01_conservation_positive`, `burn_by_the_issuer_reduces_the_supply`, `consume_by_the_owner_reduces_the_supply`, `redeem_by_the_owner_and_the_issuer_reduces_the_supply` | `inv01_conservation_negative`, `a_burn_not_signed_by_the_issuer_is_refused`, `a_redeem_without_the_issuer_is_refused` | tested |
+| INV-01 | Quantity conservation per asset class | `uvo-execution::apply_transfer`; `apply_burn`/`apply_consume`/`apply_redeem` destroy objects (B > 0); `apply_exchange` conserves each leg (I = B = 0) | `inv01_conservation_positive`, `burn_by_the_issuer_reduces_the_supply`, `consume_by_the_owner_reduces_the_supply`, `redeem_by_the_owner_and_the_issuer_reduces_the_supply`, `an_exchange_swaps_two_classes_atomically` | `inv01_conservation_negative`, `a_burn_not_signed_by_the_issuer_is_refused`, `a_redeem_without_the_issuer_is_refused`, `an_exchange_leg_must_conserve` | tested |
 | INV-02 | No double-spend of finalized objects | `uvo-execution::apply_transfer` (spent tombstone) | `inv02_double_spend_positive` | `inv02_double_spend_negative` | tested |
 | INV-03 | Every operation is authorized | `uvo-execution::apply` + `identity_authorised` | `inv03_authorization_positive` | `inv03_authorization_negative` | tested |
 | INV-04 | No unauthorized issuance | `uvo-execution::apply_issue` (issuer check); `apply_burn` (issuer check); `apply_redeem` (issuer must honour the claim) | `inv04_issuance_positive`, `burn_by_the_issuer_reduces_the_supply` | `inv04_issuance_negative`, `a_burn_not_signed_by_the_issuer_is_refused`, `a_redeem_without_the_issuer_is_refused` | tested |
@@ -31,8 +31,8 @@ Where a test lives:
 | INV-10 | Economic domains are separated | `apply` domain gate | `inv10_domain_positive` | `inv10_domain_negative` | tested |
 | INV-11 | No unauthorized negative balances | unsigned `Quantity` + conservation | `inv11_overdraw_positive` | `inv11_overdraw_negative` | tested |
 | INV-12 | No reuse of finalized transactions | `State::applied` set | `inv12_replay_positive` | `inv12_replay_negative` | tested |
-| INV-13 | Locks/encumbrances respected | `apply_transfer` lock gate, `apply_lock`, `apply_burn`/`apply_consume`/`apply_redeem` | `inv13_locks_positive` | `inv13_locks_negative`, `a_burn_of_a_locked_object_is_refused`, `a_redeem_of_a_locked_object_is_refused` | tested |
-| INV-14 | Assets of different issuers are distinct | asset-class equality in `apply_transfer` | `inv14_asset_distinct_positive` | `inv14_asset_distinct_negative` | tested |
+| INV-13 | Locks/encumbrances respected | `apply_transfer` lock gate, `apply_lock`, `apply_burn`/`apply_consume`/`apply_redeem`, `apply_exchange` | `inv13_locks_positive` | `inv13_locks_negative`, `a_burn_of_a_locked_object_is_refused`, `a_redeem_of_a_locked_object_is_refused`, `an_exchange_locked_input_is_refused` | tested |
+| INV-14 | Assets of different issuers are distinct | asset-class equality in `apply_transfer` / `apply_exchange` | `inv14_asset_distinct_positive` | `inv14_asset_distinct_negative`, `an_exchange_leg_may_not_mix_classes` | tested |
 | INV-15 | Binary representation compatibility | canonical CBOR codec | `inv15_binary_positive` | `inv15_binary_negative` | tested |
 | INV-16 | Expiry conditions respected | `uvo-authority::evaluate` (`valid_from`/`expires_at`) | `inv16_expiry_positive` | `inv16_expiry_negative` | tested |
 | INV-17 | No privilege amplification via delegation | `uvo-authority::check_no_amplification` | `inv17_amplification_positive` | `inv17_amplification_negative` | tested |

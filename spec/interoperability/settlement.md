@@ -1,7 +1,7 @@
 # UVO-0012 — Settlement and atomic exchange
 
 - **Identifier:** UVO-0012
-- **Status:** specified, partial — the replay binding to `(domain, chain, entrypoint)` is implemented and covered by a test; real **cross-party settlement is not implemented**. There is no escrow, no conditional transfer between independent parties, no atomic swap and no settlement into external rails. The normative text below is complete; the build column stays honest where the proof layer is not built.
+- **Status:** specified, partial — the replay binding to `(domain, chain, entrypoint)` is implemented and covered by a test, and the **atomic local exchange** between independent principals is now an engine instruction (`EXCHANGE`/`SWAP`, kind 10, GD-0006). Real **cross-party settlement into external rails is not implemented**: there is no escrow, no conditional transfer and no settlement into an external rail. The normative text below is complete; the build column stays honest where the proof layer is not built.
 - **Normative:** yes — normative for the parts marked *built*; the parts marked *not built* are requirements on a future settlement layer, not descriptions of code.
 - **Scope:** what "settlement" means; atomic local settlement (all-or-nothing); the replay binding to `(domain, chain, entrypoint)`; the settlement finality predicate; what cross-party and cross-domain settlement still lack.
 - **Invariants:** INV-06 (atomicity), INV-07 (history integrity), INV-10 (domain separation), INV-12 (no reuse of finalized transactions); touching INV-01, INV-02, INV-20.
@@ -30,7 +30,8 @@ Every term used normatively below.
   because all three are inside the bytes that are hashed and signed.
 - **Entrypoint** — the instruction variant of a transaction: `TxBody::instruction()`
   ∈ {`Issue`, `Transfer`, `Delegate`, `RevokeMandate`, `BindIdentity`, `Lock`,
-  `Unlock`} (`crates/uvo-transaction/src/lib.rs`).
+  `Unlock`, `Burn`, `Consume`, `Redeem`, `Exchange`}
+  (`crates/uvo-transaction/src/lib.rs`).
 - **TxId** — `Transaction::id`: the SHA-256 over the canonical body.
 - **Transaction log** — the append-only record of transactions
   (`transactions.log`, `uvo_storage::Store::read_log`).
@@ -58,7 +59,9 @@ as described in RFC 2119. Each rule names its **build status**.
 - **SR-5** An atomic exchange between two *independent principals* (escrow, an
   atomic swap, a conditional transfer) **MUST** be expressible as transitions that
   either all commit or none commit, and **MUST** carry the replay binding of §2.2.
-  **Not built** — no escrow, no conditional transfer, no swap exists.
+  **Partially built** — the atomic *local* exchange is the `EXCHANGE` instruction
+  (GD-0006): two legs commit together or the whole transition is refused. Escrow,
+  conditional transfer and exchange against an external rail are still not built.
 
 ### 2.2 The replay binding to `(domain, chain, entrypoint)` (built)
 
@@ -309,10 +312,11 @@ in UVO-0015 and **not built** (see below).
 
 Stated plainly, so no reader assumes more than the code provides:
 
-- **No cross-party settlement.** There is no escrow, no conditional transfer, no
-  atomic swap between two independent principals, and no dispute flow. The engine
-  moves value under authority inside one domain; it does not broker an exchange
-  between strangers.
+- **No cross-party settlement beyond the local swap.** An *atomic local exchange*
+  between two independent principals is built (`EXCHANGE`, GD-0006): two legs of
+  value objects commit together or the whole transition is refused. There is still
+  no escrow, no *conditional* transfer and no dispute flow, and the engine does not
+  broker an exchange across domains or between strangers.
 - **No settlement into external rails.** There is no bridge to a banking rail or
   another chain and no ISO 20022 mapping in code. ISO 20022 is noted in the
   research as the *settlement-domain vocabulary* a future profile could map to

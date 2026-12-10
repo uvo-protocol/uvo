@@ -18,15 +18,15 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uvo_authority::{
     evaluate, check_no_amplification, AuthorityRequest, DenyReason, Mandate, Permission,
 };
 use uvo_ownership::Lock;
 use uvo_state::{IdentitySnapshot, State};
-use uvo_transaction::{Output, Transaction, TxBody};
+use uvo_transaction::{Leg, Output, Transaction, TxBody};
 use uvo_types::{
-    AssetClassId, DeviceId, EntityId, Hash32, ObjectId, Quantity, TxId, UvoError,
+    AssetClassId, DeviceId, EntityId, Hash32, MandateId, ObjectId, Quantity, TxId, UvoError,
 };
 use uvo_value::{derive_object_id, ObjectState, ValueObject};
 
@@ -244,6 +244,7 @@ pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State
         TxBody::Burn { objects } => apply_burn(state, &mut next, tx, objects)?,
         TxBody::Consume { objects } => apply_consume(state, &mut next, tx, objects)?,
         TxBody::Redeem { objects } => apply_redeem(state, &mut next, tx, objects)?,
+        TxBody::Exchange { leg_a, leg_b } => apply_exchange(state, &mut next, tx, leg_a, leg_b)?,
     }
 
     next.applied.insert(tx_id);
@@ -935,6 +936,231 @@ fn apply_redeem(
         }
     }
     Ok(())
+}
+
+/// Resolve, class-check and conserve one leg of an exchange.
+///
+/// Mirrors the input loop of `apply_transfer`: every input MUST exist, belong to
+/// this domain, be unspent and carry no active lock; all inputs of the leg MUST
+/// share one asset class (INV-14); and the leg's outputs MUST reconstruct
+/// exactly the leg's inputs (INV-01). Returns the leg's asset class.
+fn resolve_leg(
+    state: &State,
+    tx: &Transaction,
+    inputs: &[ObjectId],
+    outputs: &[Output],
+) -> Result<AssetClassId, Rejection> {
+    let mut total_in = Quantity::ZERO;
+    let mut asset: Option<AssetClassId> = None;
+    for input in inputs {
+        let object = state.objects.get(input).ok_or_else(|| {
+            Rejection::new(RejectionCode::ObjectNotFound, format!("object {input} does not exist"))
+        })?;
+        if object.domain != state.domain {
+            return Err(Rejection::new(
+                RejectionCode::DomainMismatch,
+                format!("object {input} belongs to another domain"),
+            ));
+        }
+        if object.state != ObjectState::Unspent {
+            return Err(Rejection::new(
+                RejectionCode::DoubleSpend,
+                format!("object {input} is already spent"),
+            ));
+        }
+        if let Some(lock_id) = object.lock {
+            let active = state
+                .locks
+                .get(&lock_id)
+                .map_or(true, |lock| lock.is_active(tx.timestamp));
+            if active {
+                return Err(Rejection::new(
+                    RejectionCode::ObjectLocked,
+                    format!("object {input} is locked"),
+                ));
+            }
+        }
+        match asset {
+            None => asset = Some(object.asset),
+            Some(class) if class != object.asset => {
+                return Err(Rejection::new(
+                    RejectionCode::AssetClassMismatch,
+                    "the inputs of one exchange leg belong to different asset classes",
+                ))
+            }
+            _ => {}
+        }
+        total_in = total_in
+            .checked_add(object.amount)
+            .map_err(|_| Rejection::new(RejectionCode::ConservationViolation, "input overflow"))?;
+    }
+    let asset = asset.expect("the caller checked the leg is non-empty");
+
+    let mut total_out = Quantity::ZERO;
+    for output in outputs {
+        require_known(state, output.to)?;
+        if output.amount.is_zero() {
+            return Err(Rejection::new(
+                RejectionCode::ZeroAmount,
+                "an output must be a positive amount",
+            ));
+        }
+        total_out = total_out
+            .checked_add(output.amount)
+            .map_err(|_| Rejection::new(RejectionCode::ConservationViolation, "output overflow"))?;
+    }
+    if total_in != total_out {
+        return Err(Rejection::new(
+            RejectionCode::ConservationViolation,
+            format!("a leg's inputs sum to {total_in} but its outputs sum to {total_out}"),
+        ));
+    }
+    Ok(asset)
+}
+
+/// Authorise every input of one leg: its owner directly, or a `Transfer` mandate.
+///
+/// Identical to the mandate path of `apply_transfer`; only outputs that leave
+/// the owner count against the mandate's limit.
+fn authorise_leg(
+    state: &State,
+    tx: &Transaction,
+    inputs: &[ObjectId],
+    outputs: &[Output],
+    new_spent: &mut BTreeMap<MandateId, Quantity>,
+) -> Result<(), Rejection> {
+    for input in inputs {
+        let object = state
+            .objects
+            .get(input)
+            .expect("resolved before authorisation; the state does not change");
+        let owner = object.owner;
+        if identity_authorised(state, owner, &tx.signers) {
+            continue;
+        }
+        let delegates = signer_identities(&tx.signers);
+        let mandate = state.mandates.values().find(|m| {
+            m.principal == owner
+                && delegates.contains(&m.delegate)
+                && !state.revoked_mandates.contains(&m.id)
+                && m.permissions.contains(&Permission::Transfer)
+        });
+        let mandate = mandate.ok_or_else(|| {
+            Rejection::new(
+                RejectionCode::NoAuthority,
+                format!("no signer is the owner {owner} or an authorised delegate"),
+            )
+        })?;
+        if !identity_authorised(state, mandate.delegate, &tx.signers) {
+            return Err(Rejection::new(
+                RejectionCode::UntrustedDevice,
+                "the delegate's device is not trusted",
+            ));
+        }
+        let mut spent = new_spent.get(&mandate.id).copied().unwrap_or(Quantity::ZERO);
+        for output in outputs.iter().filter(|output| output.to != owner) {
+            let request = AuthorityRequest {
+                permission: Permission::Transfer,
+                principal: owner,
+                delegate: mandate.delegate,
+                asset: Some(object.asset),
+                amount: output.amount,
+                recipient: output.to,
+                domain: tx.domain,
+                now: tx.timestamp,
+            };
+            match evaluate(mandate, &request, spent) {
+                uvo_authority::Decision::Allow => {}
+                uvo_authority::Decision::Deny(DenyReason::LimitExceeded) => {
+                    return Err(Rejection::new(
+                        RejectionCode::MandateDenied,
+                        "the mandate's spending limit would be exceeded",
+                    ))
+                }
+                uvo_authority::Decision::Deny(_) => {
+                    return Err(Rejection::new(
+                        RejectionCode::MandateDenied,
+                        "the mandate does not authorise this payment",
+                    ))
+                }
+            }
+            spent = spent
+                .checked_add(output.amount)
+                .map_err(|_| Rejection::new(RejectionCode::MandateDenied, "limit overflow"))?;
+        }
+        new_spent.insert(mandate.id, spent);
+    }
+    Ok(())
+}
+
+/// EXCHANGE: an atomic two-sided swap.
+///
+/// Each leg conserves per asset class (INV-01, INV-14); every input of **both**
+/// legs must be authorised (its owner, or a `Transfer` mandate) -- the joint
+/// two-sided rule that distinguishes EXCHANGE from a `Transfer`. Both legs
+/// commit or fail together (INV-06). Outputs are numbered with one global index
+/// across the two legs, so two otherwise-equal outputs never collide.
+fn apply_exchange(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    leg_a: &Leg,
+    leg_b: &Leg,
+) -> Result<(), Rejection> {
+    if leg_a.inputs.is_empty() || leg_b.inputs.is_empty() {
+        return Err(Rejection::new(
+            RejectionCode::EmptyTransfer,
+            "an exchange has two legs, each with at least one input",
+        ));
+    }
+    let asset_a = resolve_leg(state, tx, &leg_a.inputs, &leg_a.outputs)?;
+    let asset_b = resolve_leg(state, tx, &leg_b.inputs, &leg_b.outputs)?;
+
+    let mut new_spent = state.mandate_spent.clone();
+    authorise_leg(state, tx, &leg_a.inputs, &leg_a.outputs, &mut new_spent)?;
+    authorise_leg(state, tx, &leg_b.inputs, &leg_b.outputs, &mut new_spent)?;
+
+    for id in leg_a.inputs.iter().chain(leg_b.inputs.iter()) {
+        if let Some(object) = next.objects.get_mut(id) {
+            object.state = ObjectState::Spent;
+        }
+    }
+    let txid = tx.id();
+    let mut index: u32 = 0;
+    for output in &leg_a.outputs {
+        add_exchange_output(next, asset_a, output, txid, index);
+        index += 1;
+    }
+    for output in &leg_b.outputs {
+        add_exchange_output(next, asset_b, output, txid, index);
+        index += 1;
+    }
+    next.mandate_spent = new_spent;
+    Ok(())
+}
+
+fn add_exchange_output(
+    next: &mut State,
+    asset: AssetClassId,
+    output: &Output,
+    txid: TxId,
+    index: u32,
+) {
+    let object_id = derive_object_id(asset, output.amount, output.to, txid, index);
+    next.objects.insert(
+        object_id,
+        ValueObject {
+            id: object_id,
+            asset,
+            amount: output.amount,
+            owner: output.to,
+            domain: next.domain,
+            lock: None,
+            state: ObjectState::Unspent,
+            created_by: txid,
+            index,
+        },
+    );
 }
 
 /// The change in one identity's balance for one asset across a state pair.

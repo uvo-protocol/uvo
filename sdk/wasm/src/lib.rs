@@ -27,7 +27,7 @@ use wasm_bindgen::prelude::*;
 use uvo_execution::{apply, AuthReport};
 use uvo_format::{from_canonical, to_canonical, Decode, Encode};
 use uvo_state::State;
-use uvo_transaction::{SignedTransaction, SignerRef, Transaction, TxBody};
+use uvo_transaction::{Leg, SignedTransaction, SignerRef, Transaction, TxBody};
 use uvo_types::UvoError;
 
 /// Validate that `bytes` is the canonical encoding of a UVO value and return
@@ -197,6 +197,7 @@ fn instruction_name(body: &TxBody) -> &'static str {
         TxBody::Burn { .. } => "burn",
         TxBody::Consume { .. } => "consume",
         TxBody::Redeem { .. } => "redeem",
+        TxBody::Exchange { .. } => "exchange",
     }
 }
 
@@ -302,6 +303,30 @@ fn body_json(body: &TxBody) -> String {
                 .collect::<Vec<_>>()
                 .join(",");
             format!("{{\"kind\":\"redeem\",\"objects\":[{objects_json}]}}")
+        }
+        TxBody::Exchange { leg_a, leg_b } => {
+            let leg_json = |leg: &Leg| {
+                let inputs_json = leg
+                    .inputs
+                    .iter()
+                    .map(|input| format!("\"{input}\""))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let outputs_json = leg
+                    .outputs
+                    .iter()
+                    .map(|output| {
+                        format!("{{\"to\":\"{}\",\"amount\":\"{}\"}}", output.to, output.amount)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("{{\"inputs\":[{inputs_json}],\"outputs\":[{outputs_json}]}}")
+            };
+            format!(
+                "{{\"kind\":\"exchange\",\"leg_a\":{},\"leg_b\":{}}}",
+                leg_json(leg_a),
+                leg_json(leg_b)
+            )
         }
     }
 }
@@ -628,6 +653,13 @@ mod tests {
             }),
             "redeem"
         );
+        assert_eq!(
+            instruction_name(&TxBody::Exchange {
+                leg_a: Leg { inputs: vec![], outputs: vec![] },
+                leg_b: Leg { inputs: vec![], outputs: vec![] }
+            }),
+            "exchange"
+        );
     }
 
     #[test]
@@ -645,6 +677,20 @@ mod tests {
                 objects: vec![ObjectId::from_bytes([7u8; 32])]
             }),
             format!("{{\"kind\":\"redeem\",\"objects\":[\"{}\"]}}", ObjectId::from_bytes([7u8; 32]))
+        );
+        assert_eq!(
+            body_json(&TxBody::Exchange {
+                leg_a: Leg {
+                    inputs: vec![ObjectId::from_bytes([1u8; 32])],
+                    outputs: vec![Output { to: entity(3), amount: Quantity::new(5) }]
+                },
+                leg_b: Leg { inputs: vec![], outputs: vec![] }
+            }),
+            format!(
+                "{{\"kind\":\"exchange\",\"leg_a\":{{\"inputs\":[\"{}\"],\"outputs\":[{{\"to\":\"{}\",\"amount\":\"5\"}}]}},\"leg_b\":{{\"inputs\":[],\"outputs\":[]}}}}",
+                ObjectId::from_bytes([1u8; 32]),
+                entity(3),
+            )
         );
     }
 

@@ -160,6 +160,7 @@ different classes do not combine (INV-14).
 | `Issue` | `amount` | 0 | increases by `amount` | INV-04 (issuer only), `amount > 0` |
 | `Burn` / `Consume` | 0 | `amount` | decreases by `amount` | issuer (BURN) / common owner (CONSUME); INV-01 |
 | `Redeem` | 0 | `amount` | decreases by `amount` | common owner **and** class issuer (joint, GD-0005); INV-01 |
+| `Exchange` (SWAP) | 0 | 0 | unchanged per class: each leg holds its own `Q_out(a) = Q_in(a)` | INV-01, INV-06 |
 
 For a `Transfer` the engine enforces `Σ inputs = Σ outputs` and otherwise
 returns `RejectionCode::ConservationViolation` (VERIFIED,
@@ -167,6 +168,12 @@ returns `RejectionCode::ConservationViolation` (VERIFIED,
 are the `B_a(T) = amount` case: they destroy the covered objects and lower the
 class's supply by their sum, with the authority in the table above (GD-0004,
 GD-0005).
+
+`Exchange` is the `I_a = B_a = 0` case taken to **two** legs: nothing is created
+or destroyed, and **each leg independently conserves** its own class
+(`Σ leg.inputs = Σ leg.outputs`), so the law above holds per class on both sides
+at once. Two classes cross in one atomic step, and no class mixes with another
+(INV-14); the swap is the mechanism of UVO-0012 §2.1 and the object of GD-0006.
 
 UVO does **not** model money supply as a lever (the endogenous-money critique,
 `research/web-research.md` §8.1). Supply is an **output of issuance rules and

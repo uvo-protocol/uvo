@@ -1,7 +1,7 @@
 {
   "apiVersion": "uvo.conformance/v1",
   "kind": "encoding",
-  "note": "The canonical bytes of the BURN (kind 7), CONSUME (kind 8) and REDEEM (kind 9) TxBody maps, frozen so every implementation derives the same transaction id for the three instructions added to UVO-0005. A body is a canonical CBOR map whose key 1 is the instruction kind and whose key 2 is the covered object vector (an array of 32-byte ObjectIds).",
+  "note": "The canonical bytes of the BURN (kind 7), CONSUME (kind 8), REDEEM (kind 9) and EXCHANGE (kind 10) TxBody maps, frozen so every implementation derives the same transaction id for the four instructions added to UVO-0005. A body is a canonical CBOR map whose key 1 is the instruction kind; for the destroy-class bodies (7/8/9) key 2 is the covered object vector (an array of 32-byte ObjectIds), and for EXCHANGE (10) keys 2..5 are leg_a.inputs, leg_a.outputs, leg_b.inputs, leg_b.outputs.",
   "cases": [
     {
       "id": "txbody-burn-one-object",
@@ -60,6 +60,64 @@
         ]
       },
       "canonical_hex": "a2010902815820aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "txbody-exchange-two-legs",
+      "value": {
+        "t": "map",
+        "v": [
+          [{ "t": "uint", "v": 1 }, { "t": "uint", "v": 10 }],
+          [
+            { "t": "uint", "v": 2 },
+            {
+              "t": "array",
+              "v": [
+                { "t": "bytes", "v": "1111111111111111111111111111111111111111111111111111111111111111" }
+              ]
+            }
+          ],
+          [
+            { "t": "uint", "v": 3 },
+            {
+              "t": "array",
+              "v": [
+                {
+                  "t": "map",
+                  "v": [
+                    [{ "t": "uint", "v": 1 }, { "t": "bytes", "v": "3333333333333333333333333333333333333333333333333333333333333333" }],
+                    [{ "t": "uint", "v": 2 }, { "t": "uint", "v": 1 }]
+                  ]
+                }
+              ]
+            }
+          ],
+          [
+            { "t": "uint", "v": 4 },
+            {
+              "t": "array",
+              "v": [
+                { "t": "bytes", "v": "2222222222222222222222222222222222222222222222222222222222222222" }
+              ]
+            }
+          ],
+          [
+            { "t": "uint", "v": 5 },
+            {
+              "t": "array",
+              "v": [
+                {
+                  "t": "map",
+                  "v": [
+                    [{ "t": "uint", "v": 1 }, { "t": "bytes", "v": "4444444444444444444444444444444444444444444444444444444444444444" }],
+                    [{ "t": "uint", "v": 2 }, { "t": "uint", "v": 2 }]
+                  ]
+                }
+              ]
+            }
+          ]
+        ]
+      },
+      "canonical_hex": "a5010a0281582011111111111111111111111111111111111111111111111111111111111111110381a2015820333333333333333333333333333333333333333333333333333333333333333302010481582022222222222222222222222222222222222222222222222222222222222222220581a201582044444444444444444444444444444444444444444444444444444444444444440202"
     }
   ]
 }

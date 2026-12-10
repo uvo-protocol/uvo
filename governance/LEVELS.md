@@ -71,8 +71,8 @@ Refusals, a worked example and a Testability note — and carry no placeholder t
 built`, `UVO-0012` was `partial`. Their **build** axis stays honest
 (`docs/limitations.md`): the network (UVO-0008), cross-domain finality (UVO-0015),
 the simulation (UVO-0018), the monetary model (UVO-0011) and accounting
-(UVO-0018b) are **not built**, the instruction set (UVO-0005) and settlement
-(UVO-0012) are **partial** — but build state is a separate axis and does not hold
+(UVO-0018b) are **not built**, the instruction set (UVO-0005) is **implemented**
+and settlement (UVO-0012) is **partial** — but build state is a separate axis and does not hold
 back Specification Ready.
 
 ## 3. Prototype Ready — Partial
@@ -127,9 +127,10 @@ prevention are implemented and tested, and atomic exchange is complete.
 `spec/interoperability/cross-domain-finality.md` = `not built`.
 
 **Why not met.** The replay binding to `(domain, chain, entrypoint)` **is**
-implemented (the domain and chain are inside the hashed transaction body), but the
-finality **proof** between two independent domains is not (`docs/limitations.md`).
-Something implemented is not the whole criterion.
+implemented (the domain and chain are inside the hashed transaction body) and the
+atomic *local* exchange is built (`EXCHANGE`, GD-0006), but the finality **proof**
+between two independent domains is not (`docs/limitations.md`). Something
+implemented is not the whole criterion.
 
 ## 7. Security Ready — Not met
 
@@ -148,8 +149,8 @@ suites are "shallow relative to a production system". The 20 invariants are
 ## 8. Economic Ready — Not met
 
 **Exit criteria.** The full instruction registry is implemented (including `BURN`,
-`CONSUME` and `REDEEM`); a monetary policy is chosen; metered settlement exists;
-the economic simulation runs.
+`CONSUME`, `REDEEM` and `EXCHANGE`); a monetary policy is chosen; metered
+settlement exists; the economic simulation runs.
 
 **Evidence.** `spec/registry.json`: `UVO-0011` (monetary models) = `draft` ("no
 policy chosen"), `UVO-0018` (simulation) = `not built`; `docs/limitations.md`
@@ -157,13 +158,13 @@ policy chosen"), `UVO-0018` (simulation) = `not built`; `docs/limitations.md`
 
 **Why not met.** A monetary policy is not chosen (`UVO-0011` = "no policy
 chosen"), metered settlement does not exist (`UVO-0012` settlement = `partial`)
-and the economic simulation does not run (`UVO-0018` = `not built`). All ten
-numbered registry entries are now implemented — `BURN` and `CONSUME` (GD-0004)
-and `REDEEM` (GD-0005) were the last built — but three other criteria of this
-level still do not hold, and the names beyond the ten (`LEASE`, `LEND`, `PLEDGE`,
-`EXCHANGE`/`SWAP`, `PROVE`, `ATTEST`, `SETTLE`) remain specified-not-built.
-Mandate evaluation is single-hop, and there is no compute market, order book or
-escrow/dispute flow.
+and the economic simulation does not run (`UVO-0018` = `not built`). All eleven
+numbered registry entries are now implemented — `BURN` and `CONSUME` (GD-0004),
+`REDEEM` (GD-0005) and `EXCHANGE`/`SWAP` (GD-0006) were the last built — but
+three other criteria of this level still do not hold, and the names beyond the
+eleven (`LEASE`, `LEND`, `PLEDGE`, `PROVE`, `ATTEST`, `SETTLE`) remain
+specified-not-built. Mandate evaluation is single-hop, and there is no compute
+market, order book or escrow/dispute flow.
 
 ## 9. Legal Ready — Not met
 

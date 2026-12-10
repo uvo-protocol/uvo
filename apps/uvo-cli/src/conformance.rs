@@ -19,7 +19,7 @@ use uvo_authority::{Mandate, Permission, Recipient};
 use uvo_execution::{apply, AuthReport, Rejection};
 use uvo_format::{decode_value, hex_encode, to_canonical, CborValue};
 use uvo_state::State;
-use uvo_transaction::{Output, SignerRef, Transaction, TxBody};
+use uvo_transaction::{Leg, Output, SignerRef, Transaction, TxBody};
 use uvo_types::{
     AssetClassId, ChainId, DeviceId, DomainId, EntityId, Hash32, MandateId, Quantity, TxId,
 };
@@ -435,6 +435,43 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
     let mut refs: BTreeMap<String, (AssetClassId, Vec<(Quantity, EntityId)>, TxId)> =
         BTreeMap::new();
 
+    /// Build one leg of an exchange: resolve its inputs from earlier ops' outputs
+    /// and its outputs to named entities. Mirrors the `burn`/`consume` input
+    /// resolution and the `transfer` output resolution.
+    fn build_exchange_leg(
+        leg: &Value,
+        refs: &BTreeMap<String, (AssetClassId, Vec<(Quantity, EntityId)>, TxId)>,
+        ctx: &mut Ctx,
+    ) -> Result<Leg, String> {
+        let mut inputs = Vec::new();
+        for reference in leg.get("inputs").and_then(Value::as_array).cloned().unwrap_or_default() {
+            let from = reference.get("op").and_then(Value::as_str).unwrap_or("");
+            let index = reference.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+            match refs.get(from) {
+                Some((ref_asset, outs, tx_id)) => match outs.get(index) {
+                    Some((amount, to)) => {
+                        inputs.push(derive_object_id(*ref_asset, *amount, *to, *tx_id, index as u32));
+                    }
+                    None => return Err(format!("no output {index} on op {from}")),
+                },
+                None => return Err(format!("unknown op reference {from}")),
+            }
+        }
+        let mut outputs = Vec::new();
+        for output in leg.get("outputs").and_then(Value::as_array).cloned().unwrap_or_default() {
+            let to_name = name_of(&output, "to").unwrap_or_default();
+            let to = ctx
+                .entities
+                .get(&to_name)
+                .copied()
+                .unwrap_or_else(|| entity_of(&to_name));
+            ctx.entities.insert(to_name, to);
+            let amount = quantity_of(&output, "amount").unwrap_or(Quantity::ZERO);
+            outputs.push(Output { to, amount });
+        }
+        Ok(Leg { inputs, outputs })
+    }
+
     for op in root
         .get("ops")
         .and_then(Value::as_array)
@@ -698,6 +735,35 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                     TxBody::Consume { objects }
                 }
             }
+            "exchange" => {
+                let leg_a = match op.get("leg_a") {
+                    Some(value) => match build_exchange_leg(value, &refs, &mut ctx) {
+                        Ok(leg) => leg,
+                        Err(error) => {
+                            fail(&mut results, &mut all_ok, &op_id, error);
+                            continue;
+                        }
+                    },
+                    None => {
+                        fail(&mut results, &mut all_ok, &op_id, "exchange needs leg_a".to_owned());
+                        continue;
+                    }
+                };
+                let leg_b = match op.get("leg_b") {
+                    Some(value) => match build_exchange_leg(value, &refs, &mut ctx) {
+                        Ok(leg) => leg,
+                        Err(error) => {
+                            fail(&mut results, &mut all_ok, &op_id, error);
+                            continue;
+                        }
+                    },
+                    None => {
+                        fail(&mut results, &mut all_ok, &op_id, "exchange needs leg_b".to_owned());
+                        continue;
+                    }
+                };
+                TxBody::Exchange { leg_a, leg_b }
+            }
             other => {
                 fail(
                     &mut results,
@@ -845,7 +911,7 @@ mod tests {
         serde_json::from_str(&report).expect("report is JSON")
     }
 
-    /// The seven frozen vector files each pass, report their own kind, and every
+    /// The eight frozen vector files each pass, report their own kind, and every
     /// case inside them is ok.
     #[test]
     fn every_frozen_vector_passes() {
@@ -858,6 +924,7 @@ mod tests {
             ("conformance/scenarios/invariants.json", "scenario"),
             ("conformance/scenarios/burn-consume.json", "scenario"),
             ("conformance/scenarios/redeem.json", "scenario"),
+            ("conformance/scenarios/exchange.json", "scenario"),
         ] {
             let verdict = verdict_of(&root.join(rel));
             assert_eq!(verdict["kind"].as_str(), Some(kind), "{rel}: kind");
@@ -876,7 +943,7 @@ mod tests {
     #[test]
     fn verify_dir_walks_a_tree() {
         let root = repo_root();
-        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 4)] {
+        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 5)] {
             let report =
                 verify_dir(&root.join(rel).to_string_lossy()).expect("verify_dir succeeds");
             let verdict: Value = serde_json::from_str(&report).expect("report is JSON");
