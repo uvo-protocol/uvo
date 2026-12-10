@@ -553,6 +553,7 @@ const (
 	kindConsume       = 8
 	kindRedeem        = 9
 	kindExchange      = 10
+	kindLease         = 11
 )
 
 type recipient struct {
@@ -618,6 +619,11 @@ type txBody struct {
 	// Exchange
 	legA leg
 	legB leg
+
+	// Lease
+	object    string
+	lessee    string
+	expiresAt uint64
 }
 
 // leg is one half of an exchange: its inputs and the objects it creates.
@@ -859,6 +865,16 @@ func encTxBody(e *encoder, b *txBody) {
 			e.uint(2)
 			e.quantity(o.amount)
 		}
+	case "Lease":
+		e.mp(4)
+		e.uint(1)
+		e.uint(kindLease)
+		e.uint(2)
+		e.bytesOf(hx(b.object))
+		e.uint(3)
+		e.bytesOf(hx(b.lessee))
+		e.uint(4)
+		e.uint(b.expiresAt)
 	}
 }
 
@@ -1150,6 +1166,8 @@ func apply(s *state, t *tx, auth map[string]bool) (*state, error) {
 		err = redeem(s, n, t, t.body)
 	case "Exchange":
 		err = exchange(s, n, t, t.body)
+	case "Lease":
+		err = lease(s, n, t, t.body)
 	default:
 		err = fmt.Errorf("unknown body kind %q", t.body.kind)
 	}
@@ -1659,6 +1677,51 @@ func exchange(st *state, next *state, t *tx, body *txBody) error {
 	return nil
 }
 
+// lease grants a time-bounded right of use over ONE object to a lessee. The
+// object is encumbered for the term by a lock whose holder is the lessee, so
+// the lessee -- not the owner -- is the one who may release it early (INV-13).
+// Every gate that consults the object's lock refuses it while the lease is
+// active. The term is mandatory and must lie in the future. Supply is unchanged.
+func lease(st *state, next *state, t *tx, body *txBody) error {
+	obj, ok := st.objects[body.object]
+	if !ok {
+		return rej("ObjectNotFound", "object "+body.object+" missing")
+	}
+	// This model carries no per-object domain (as in transfer/consume): the
+	// object belongs to the state's domain, checked once in apply.
+	if obj.state != 0 {
+		return rej("DoubleSpend", "object "+body.object+" already spent")
+	}
+	if obj.lock != nil {
+		l, ok := st.locks[*obj.lock]
+		active := !ok || l.expiresAt == nil || t.timestamp < *l.expiresAt
+		if active {
+			return rej("ObjectLocked", "object "+body.object+" is already encumbered")
+		}
+	}
+	owner := obj.owner
+	if !identityAuthorised(st, owner, t.signers) {
+		return rej("NoAuthority", "only the owner may lease its object")
+	}
+	if _, ok := st.identities[body.lessee]; !ok {
+		return rej("UnknownIdentity", "unknown lessee")
+	}
+	if body.lessee == owner {
+		return rej("LeaseToOwner", "a lease must name a counterparty other than the owner")
+	}
+	if body.expiresAt <= t.timestamp {
+		return rej("LeaseExpired", "a lease's term must be in the future")
+	}
+	leaseIDv := lockID([]string{body.object}, body.lessee, "lease", t.nonce)
+	expiresAt := body.expiresAt
+	next.locks[leaseIDv] = &lockSnap{objects: []string{body.object}, holder: body.lessee, reason: "lease", expiresAt: &expiresAt}
+	if o, ok := next.objects[body.object]; ok {
+		lv := leaseIDv
+		o.lock = &lv
+	}
+	return nil
+}
+
 // redeem returns a claim to its issuer. It is a two-sided discharge: the holder
 // surrenders (the Redeem right) and the issuer honours the claim, so BOTH must
 // sign -- the one rule that distinguishes it from BURN (issuer only) and CONSUME
@@ -1883,6 +1946,9 @@ type opDef struct {
 
 	LegA *legDef `json:"leg_a"`
 	LegB *legDef `json:"leg_b"`
+
+	Object *refDef `json:"object"`
+	Lessee string  `json:"lessee"`
 
 	ViaRecovery      *bool    `json:"via_recovery"`
 	SignatureInvalid []string `json:"signature_invalid"`
@@ -2144,6 +2210,21 @@ func runScenario(raw []byte) *outcome {
 					return err
 				}
 				body = &txBody{kind: "Exchange", legA: legA, legB: legB}
+			case "lease":
+				if op.Object == nil {
+					return fmt.Errorf("lease requires an object reference")
+				}
+				r, ok := refs[op.Object.Op]
+				if !ok {
+					return fmt.Errorf("unknown op ref %s", op.Object.Op)
+				}
+				ro := r.outs[op.Object.Index]
+				objectIDv := objectID(r.asset, ro.amount, ro.to, r.txID, uint64(op.Object.Index))
+				expiresAt := uint64(0)
+				if op.ExpiresAt != nil {
+					expiresAt = *op.ExpiresAt
+				}
+				body = &txBody{kind: "Lease", object: objectIDv, lessee: ensure(op.Lessee), expiresAt: expiresAt}
 			default:
 				return fmt.Errorf("unknown op %s", op.Op)
 			}

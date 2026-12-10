@@ -101,7 +101,7 @@ Command -- the gate, with the parallel-jobs option used for this run:
   node scripts/check-mutants.mjs --jobs 6
 
 Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
-`target` directory. Runtime: **15m for the whole 14-file scope** (parallelised
+`target` directory. Runtime: **13m for the whole 14-file scope** (parallelised
 with `--jobs 6`; the serial run is several times that). Source: a local gate run
 on 2026-12-10 -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
@@ -109,13 +109,13 @@ this section against.
 
 Summary line (verbatim):
 
-  713 mutants tested in 15m: 640 caught, 73 unviable
+  724 mutants tested in 13m: 651 caught, 73 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 713
-    caught    : 640
+    generated : 724
+    caught    : 651
     missed    : 0
     unviable  : 73
     timeout   : 0
@@ -125,14 +125,14 @@ The wrapper's own summary (verbatim), and its exit status:
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 713   | mutants the tool created from the 14 files in the scope           |
-| caught    | 640   | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 724   | mutants the tool created from the 14 files in the scope           |
+| caught    | 651   | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
 | unviable  | 73    | the mutated code did not compile (not a test-quality signal)      |
 | timeout   | 0     | no mutant exceeded the 120 s bound                                |
 
-Mutation score (caught / viable mutants) = **640 / 640 = 100 %**. Counting the
-73 unviable mutants as generated code, 640 / 713 = 89.8 % of all mutants were
+Mutation score (caught / viable mutants) = **651 / 651 = 100 %**. Counting the
+73 unviable mutants as generated code, 651 / 724 = 89.9 % of all mutants were
 caught.
 
 The 73 unviable mutants are all the same mutator family -- "replace the body
@@ -146,7 +146,13 @@ cannot compile because `&ValueObject` has no `Default`. The two added by the
 EXCHANGE wave (GD-0006) are `resolve_leg -> Ok(Default::default())` (its
 `AssetClassId` result has no `Default`) and
 `run_scenario::build_exchange_leg -> Ok(Default::default())` (its `Leg` result
-has none either).
+has none either). They also include the **11 the LEASE wave (GD-0007) added** on
+2026-12-10: `apply_lease`, the `LeaseExpired` and `LeaseToOwner` codes, the
+`TxBody::Lease` variant, the `Lease` discriminant and its encoder arm, the
+`lease` scenario op -- every one caught by the tests added in
+`crates/uvo-execution/tests/invariants.rs` and
+`crates/uvo-transaction/tests/mutation_coverage.rs`, with no survivor on the
+first run.
 
 The 683 generated mutants include the **22 the BURN/CONSUME wave added**
 (GD-0004): `apply_burn`, `apply_consume`, `resolve_destroyable`, the
@@ -189,12 +195,12 @@ totals, each from its own run:
 | 3 | + `uvo-authority`, `uvo-transaction` | 361 | 318 | 43 | 0 |
 | 4 | + `uvo-format` | 173 | 167 | 6 | 0 |
 | 5 | + `uvo-hide`, the CLI | 109 | 88 | 21 | 0 |
-| all | the 14 files, the gate itself | 713 | 640 | 73 | 0 |
+| all | the 14 files, the gate itself | 724 | 651 | 73 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever
 the covered code changes; the value above is the 2026-12-10 run, re-measured
-after the EXCHANGE wave (GD-0006) added code to `uvo-execution`,
+after the LEASE wave (GD-0007) added code to `uvo-execution`,
 `uvo-transaction` and the CLI. The date, the numbers and the size of the scope are
 checked against `docs/mutation-latest.json` by `scripts/check-mutation-doc.mjs`
 in CI, so this table cannot drift from the recorded run unnoticed.

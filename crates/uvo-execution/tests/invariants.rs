@@ -1997,3 +1997,244 @@ fn an_exchange_numbers_the_second_leg_after_the_first() {
     assert_eq!(ctx.state.total_supply(asset()), Quantity::new(100));
     assert_eq!(ctx.state.total_supply(other_class()), Quantity::new(100));
 }
+
+// ---------------------------------------------------------------------------
+// LEASE (INV-13) -- the owner grants a time-bounded right of use over ONE
+// object to a lessee. The engine records it as a lock whose holder is the
+// LESSEE, so the object is encumbered for the term and the lessee -- not the
+// owner -- is the one who may release it. Supply is unchanged.
+// ---------------------------------------------------------------------------
+
+/// Positive: the owner leases one object; the object is encumbered (a transfer
+/// is refused), supply is unchanged, the OWNER may not release it, and the
+/// LESSEE may -- after which the object moves again. Kills
+/// `replace apply_lease -> Result<(), Rejection> with Ok(())`, the lock
+/// insertion and the object's `lock` assignment.
+#[test]
+fn a_lease_encumbers_the_object_and_the_lessee_releases_it() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(
+        TxBody::Lease {
+            object: o,
+            lessee: eid(3),
+            expires_at: 10_000,
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1000));
+    assert!(ctx.state.objects[&o].lock.is_some());
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)),
+        Err(RejectionCode::ObjectLocked)
+    );
+    let lease_id = ctx.state.objects[&o].lock.unwrap();
+    // Only the holder may unlock, and the holder is the LESSEE.
+    assert_eq!(
+        ctx.submit(TxBody::Unlock { lock: lease_id }, &[(2, 2)]),
+        Err(RejectionCode::NotLockOwner)
+    );
+    ctx.submit(TxBody::Unlock { lock: lease_id }, &[(3, 3)]).unwrap();
+    assert!(ctx.state.objects[&o].lock.is_none());
+    ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
+}
+
+/// Negative: an object that does not exist cannot be leased.
+#[test]
+fn a_lease_of_an_unknown_object_is_refused() {
+    let mut ctx = Ctx::new();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Lease {
+                object: ObjectId::from_bytes([9u8; 32]),
+                lessee: eid(3),
+                expires_at: 100,
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::ObjectNotFound)
+    );
+}
+
+/// Negative: a spent object cannot be leased (INV-02).
+#[test]
+fn a_lease_of_a_spent_object_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Lease {
+                object: o,
+                lessee: eid(3),
+                expires_at: 100,
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::DoubleSpend)
+    );
+}
+
+/// Negative: an object already encumbered by an active lock cannot be leased
+/// (INV-13).
+#[test]
+fn a_lease_of_a_locked_object_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(
+        TxBody::Lock {
+            objects: vec![o],
+            reason: "escrow".to_owned(),
+            expires_at: None,
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    assert_eq!(
+        ctx.submit(
+            TxBody::Lease {
+                object: o,
+                lessee: eid(3),
+                expires_at: 100,
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::ObjectLocked)
+    );
+}
+
+/// Positive: a lock whose term has passed no longer encumbers the object, so it
+/// may be leased. Kills a `lock.is_active` predicate that ignores the expiry.
+#[test]
+fn a_lease_may_follow_an_expired_lock() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(
+        TxBody::Lock {
+            objects: vec![o],
+            reason: "escrow".to_owned(),
+            expires_at: Some(50),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    ctx.at(
+        TxBody::Lease {
+            object: o,
+            lessee: eid(3),
+            expires_at: 200,
+        },
+        &[(2, 2)],
+        100,
+    )
+    .unwrap();
+    assert!(ctx.state.objects[&o].lock.is_some());
+}
+
+/// Negative: only the owner may lease (INV-03, INV-13).
+#[test]
+fn a_lease_by_a_non_owner_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Lease {
+                object: o,
+                lessee: eid(3),
+                expires_at: 100,
+            },
+            &[(3, 3)],
+        ),
+        Err(RejectionCode::NoAuthority)
+    );
+}
+
+/// Negative: the lessee must be a known identity.
+#[test]
+fn a_lease_to_an_unknown_lessee_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Lease {
+                object: o,
+                lessee: eid(99),
+                expires_at: 100,
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::UnknownIdentity)
+    );
+}
+
+/// Negative: a lease must name a counterparty other than the owner.
+#[test]
+fn a_lease_to_its_own_owner_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.submit(
+            TxBody::Lease {
+                object: o,
+                lessee: eid(2),
+                expires_at: 100,
+            },
+            &[(2, 2)],
+        ),
+        Err(RejectionCode::LeaseToOwner)
+    );
+}
+
+/// Negative: a lease is time-bounded; a term that is not strictly in the future
+/// is refused. Kills the `expires_at <= tx.timestamp` guard.
+#[test]
+fn a_lease_whose_term_is_not_in_the_future_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let now = ctx.nonce + 1;
+    assert_eq!(
+        ctx.at(
+            TxBody::Lease {
+                object: o,
+                lessee: eid(3),
+                expires_at: now,
+            },
+            &[(2, 2)],
+            now,
+        ),
+        Err(RejectionCode::LeaseExpired)
+    );
+}
+
+/// Positive: once the term passes the encumbrance lapses and the object moves
+/// again, without anyone unlocking it.
+#[test]
+fn a_lease_lapses_when_its_term_passes() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.submit(
+        TxBody::Lease {
+            object: o,
+            lessee: eid(3),
+            expires_at: 10_050,
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    ctx.at(
+        TxBody::Transfer {
+            inputs: vec![o],
+            outputs: vec![Output {
+                to: eid(3),
+                amount: Quantity::new(1000),
+            }],
+            memo: None,
+        },
+        &[(2, 2)],
+        10_100,
+    )
+    .unwrap();
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
+}

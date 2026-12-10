@@ -161,6 +161,7 @@ different classes do not combine (INV-14).
 | `Burn` / `Consume` | 0 | `amount` | decreases by `amount` | issuer (BURN) / common owner (CONSUME); INV-01 |
 | `Redeem` | 0 | `amount` | decreases by `amount` | common owner **and** class issuer (joint, GD-0005); INV-01 |
 | `Exchange` (SWAP) | 0 | 0 | unchanged per class: each leg holds its own `Q_out(a) = Q_in(a)` | INV-01, INV-06 |
+| `Lease` | 0 | 0 | unchanged: the object is encumbered, not moved (`Q_out(a) = Q_in(a)`) | INV-01, INV-13 |
 
 For a `Transfer` the engine enforces `Σ inputs = Σ outputs` and otherwise
 returns `RejectionCode::ConservationViolation` (VERIFIED,
@@ -174,6 +175,12 @@ or destroyed, and **each leg independently conserves** its own class
 (`Σ leg.inputs = Σ leg.outputs`), so the law above holds per class on both sides
 at once. Two classes cross in one atomic step, and no class mixes with another
 (INV-14); the swap is the mechanism of UVO-0012 §2.1 and the object of GD-0006.
+
+`Lease` is the `I_a = B_a = 0` case with **no movement at all**: the object stays
+owned by the lessor and only becomes encumbered for the term (INV-13), so supply,
+ownership and the class's identity are all untouched. A lease is therefore
+monetarily neutral by construction -- it is a right of use, not a transfer of
+value -- and the object of GD-0007.
 
 UVO does **not** model money supply as a lever (the endogenous-money critique,
 `research/web-research.md` §8.1). Supply is an **output of issuance rules and

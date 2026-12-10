@@ -307,7 +307,7 @@ function decodeValueInner(d) {
 // Transaction encoding (must byte-match the Rust reference: the id depends on it)
 // --------------------------------------------------------------------------
 
-const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8, Redeem: 9, Exchange: 10 };
+const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8, Redeem: 9, Exchange: 10, Lease: 11 };
 
 function encRecipient(e, r) {
   if (r.kind === 'any') {
@@ -480,6 +480,17 @@ function encTxBody(e, body) {
         e.quantity(o.amount);
       }
       break;
+    case 'Lease':
+      e.map(4);
+      e.uint(1);
+      e.uint(KIND.Lease);
+      e.uint(2);
+      e.bytesOf(body.object);
+      e.uint(3);
+      e.bytesOf(body.lessee);
+      e.uint(4);
+      e.uint(body.expiresAt);
+      break;
     default:
       throw new Error(`unknown body kind ${body.kind}`);
   }
@@ -613,7 +624,7 @@ function apply(state, tx, auth) {
     }
   }
   const next = state.clone();
-  const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock, Burn: burn, Consume: consume, Redeem: redeem, Exchange: exchange };
+  const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock, Burn: burn, Consume: consume, Redeem: redeem, Exchange: exchange, Lease: lease };
   handlers[tx.body.kind](state, next, tx, tx.body);
   next.applied.add(id);
   return next;
@@ -936,6 +947,38 @@ function exchange(state, next, tx, body) {
   next.mandateSpent = spentMap;
 }
 
+// LEASE grants a time-bounded right of use over ONE object to a lessee. It is
+// the owner's act, the lessee must be a known counterparty other than the owner,
+// and the term must be in the future. The engine records it as a lock whose
+// holder is the lessee, so every gate that consults the object's lock refuses
+// the object until the term ends or the LESSEE releases it (INV-13). Supply is
+// unchanged: a lease creates no objects and spends none.
+function lease(state, next, tx, body) {
+  const objectIdHex = body.object;
+  const object = state.objects.get(objectIdHex);
+  if (!object) reject('ObjectNotFound', `object ${objectIdHex} missing`);
+  // This JS model keeps objects implicit in the state's single domain; an
+  // object with no recorded domain belongs to this one.
+  if ((object.domain ?? state.domain) !== state.domain) {
+    reject('DomainMismatch', `object ${objectIdHex} belongs to another domain`);
+  }
+  if (object.state !== 0) reject('DoubleSpend', `object ${objectIdHex} already spent`);
+  if (object.lock !== null) {
+    const l = state.locks.get(object.lock);
+    const active = !l || l.expiresAt === null || tx.timestamp < l.expiresAt;
+    if (active) reject('ObjectLocked', `object ${objectIdHex} already encumbered`);
+  }
+  const owner = object.owner;
+  if (!identityAuthorised(state, owner, tx.signers)) reject('NoAuthority', 'only the owner may lease its object');
+  if (!state.identities.has(body.lessee)) reject('UnknownIdentity', 'unknown lessee');
+  if (body.lessee === owner) reject('LeaseToOwner', 'a lease must name a counterparty other than the owner');
+  if (body.expiresAt <= tx.timestamp) reject('LeaseExpired', "a lease's term must be in the future");
+  const leaseId = lockIdOf([objectIdHex], body.lessee, 'lease', tx.nonce);
+  next.locks.set(leaseId, { id: leaseId, objects: [objectIdHex], holder: body.lessee, reason: 'lease', expiresAt: body.expiresAt });
+  const leased = next.objects.get(objectIdHex);
+  if (leased) leased.lock = leaseId;
+}
+
 // --------------------------------------------------------------------------
 // Vector runners
 // --------------------------------------------------------------------------
@@ -1143,6 +1186,13 @@ function runScenario(root) {
           outputs: (spec && spec.outputs ? spec.outputs : []).map((o) => ({ to: ensure(o.to), amount: BigInt(o.amount) })),
         });
         body = { kind: 'Exchange', legA: buildLeg(op.leg_a), legB: buildLeg(op.leg_b) };
+      } else if (op.op === 'lease') {
+        const ref = op.object;
+        const r = refs.get(ref.op);
+        if (!r) throw new Error(`unknown op ref ${ref.op}`);
+        const [amount, to] = r.outs[ref.index];
+        const object = objectId(r.asset, amount, to, r.txId, ref.index);
+        body = { kind: 'Lease', object, lessee: ensure(op.lessee), expiresAt: op.expires_at };
       } else {
         throw new Error(`unknown op ${op.op}`);
       }

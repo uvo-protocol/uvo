@@ -113,6 +113,10 @@ pub enum RejectionCode {
     /// A redemption is not authorised by the common owner (the `Redeem` right)
     /// or by the asset class's issuer (INV-04).
     UnauthorizedRedemption,
+    /// A lease's term is not in the future; a lease is time-bounded.
+    LeaseExpired,
+    /// A lease names the object's own owner as the lessee.
+    LeaseToOwner,
 }
 
 impl core::fmt::Display for RejectionCode {
@@ -245,6 +249,11 @@ pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State
         TxBody::Consume { objects } => apply_consume(state, &mut next, tx, objects)?,
         TxBody::Redeem { objects } => apply_redeem(state, &mut next, tx, objects)?,
         TxBody::Exchange { leg_a, leg_b } => apply_exchange(state, &mut next, tx, leg_a, leg_b)?,
+        TxBody::Lease {
+            object,
+            lessee,
+            expires_at,
+        } => apply_lease(state, &mut next, tx, *object, *lessee, *expires_at)?,
     }
 
     next.applied.insert(tx_id);
@@ -720,6 +729,89 @@ fn apply_unlock(
                 object.lock = None;
             }
         }
+    }
+    Ok(())
+}
+
+/// LEASE: grant a time-bounded right of use over one object to a lessee.
+///
+/// The object is encumbered for the term by a `Lock` whose holder is the
+/// **lessee**, so the lessee -- not the owner -- is the one who may release it
+/// early (`apply_unlock` refuses any signer that is not the holder). The term is
+/// mandatory, so a lease cannot be perpetual: that would be a transfer. Every
+/// gate that consults `object.lock` (transfer, burn, consume, redeem, exchange,
+/// lock) therefore refuses the object while the lease is active (INV-13).
+fn apply_lease(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    object_id: ObjectId,
+    lessee: EntityId,
+    expires_at: u64,
+) -> Result<(), Rejection> {
+    let object = state.objects.get(&object_id).ok_or_else(|| {
+        Rejection::new(
+            RejectionCode::ObjectNotFound,
+            format!("object {object_id} does not exist"),
+        )
+    })?;
+    if object.domain != state.domain {
+        return Err(Rejection::new(
+            RejectionCode::DomainMismatch,
+            format!("object {object_id} belongs to another domain"),
+        ));
+    }
+    if object.state != ObjectState::Unspent {
+        return Err(Rejection::new(
+            RejectionCode::DoubleSpend,
+            format!("object {object_id} is already spent"),
+        ));
+    }
+    if let Some(lock_id) = object.lock {
+        let active = state
+            .locks
+            .get(&lock_id)
+            .map_or(true, |lock| lock.is_active(tx.timestamp));
+        if active {
+            return Err(Rejection::new(
+                RejectionCode::ObjectLocked,
+                format!("object {object_id} is already encumbered"),
+            ));
+        }
+    }
+    let owner = object.owner;
+    if !identity_authorised(state, owner, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::NoAuthority,
+            "only the owner may lease its object",
+        ));
+    }
+    require_known(state, lessee)?;
+    if lessee == owner {
+        return Err(Rejection::new(
+            RejectionCode::LeaseToOwner,
+            "a lease must name a counterparty other than the owner",
+        ));
+    }
+    if expires_at <= tx.timestamp {
+        return Err(Rejection::new(
+            RejectionCode::LeaseExpired,
+            "a lease's term must be in the future",
+        ));
+    }
+    let lease_id = Lock::derive_id(&[object_id], lessee, "lease", tx.nonce);
+    next.locks.insert(
+        lease_id,
+        Lock {
+            id: lease_id,
+            objects: vec![object_id],
+            holder: lessee,
+            reason: "lease".to_owned(),
+            expires_at: Some(expires_at),
+        },
+    );
+    if let Some(object) = next.objects.get_mut(&object_id) {
+        object.lock = Some(lease_id);
     }
     Ok(())
 }

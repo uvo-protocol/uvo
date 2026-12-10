@@ -198,6 +198,7 @@ fn instruction_name(body: &TxBody) -> &'static str {
         TxBody::Consume { .. } => "consume",
         TxBody::Redeem { .. } => "redeem",
         TxBody::Exchange { .. } => "exchange",
+        TxBody::Lease { .. } => "lease",
     }
 }
 
@@ -328,6 +329,13 @@ fn body_json(body: &TxBody) -> String {
                 leg_json(leg_b)
             )
         }
+        TxBody::Lease {
+            object,
+            lessee,
+            expires_at,
+        } => format!(
+            "{{\"kind\":\"lease\",\"object\":\"{object}\",\"lessee\":\"{lessee}\",\"expires_at\":{expires_at}}}"
+        ),
     }
 }
 
@@ -660,6 +668,14 @@ mod tests {
             }),
             "exchange"
         );
+        assert_eq!(
+            instruction_name(&TxBody::Lease {
+                object: ObjectId::from_bytes([1u8; 32]),
+                lessee: entity(3),
+                expires_at: 1000
+            }),
+            "lease"
+        );
     }
 
     #[test]
@@ -689,6 +705,18 @@ mod tests {
             format!(
                 "{{\"kind\":\"exchange\",\"leg_a\":{{\"inputs\":[\"{}\"],\"outputs\":[{{\"to\":\"{}\",\"amount\":\"5\"}}]}},\"leg_b\":{{\"inputs\":[],\"outputs\":[]}}}}",
                 ObjectId::from_bytes([1u8; 32]),
+                entity(3),
+            )
+        );
+        assert_eq!(
+            body_json(&TxBody::Lease {
+                object: ObjectId::from_bytes([7u8; 32]),
+                lessee: entity(3),
+                expires_at: 1000
+            }),
+            format!(
+                "{{\"kind\":\"lease\",\"object\":\"{}\",\"lessee\":\"{}\",\"expires_at\":1000}}",
+                ObjectId::from_bytes([7u8; 32]),
                 entity(3),
             )
         );

@@ -1,0 +1,29 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "scenario",
+  "id": "lease",
+  "note": "LEASE (kind 11) exercised across every acceptance and refusal. A lease grants a time-bounded right of use over ONE object to a lessee: the owner alone may place it, the lessee must be a known counterparty other than the owner, and the term must be in the future. The engine records it as a lock whose holder is the lessee, so every gate that consults the object's lock (transfer here; burn/consume/redeem/exchange and a second lease too) refuses the object until the term ends or the LESSEE releases it (INV-13). The release rule itself -- the lessee may unlock, the owner may not -- is pinned by the engine invariants, not by this scenario. Supply is unchanged by a lease.",
+  "assets": [
+    { "name": "test", "symbol": "TEST", "decimals": 0, "issuer": "emitter" }
+  ],
+  "ops": [
+    { "id": "bind_emitter", "op": "identity", "name": "emitter", "devices": ["emitter_p"], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "bind_alice", "op": "identity", "name": "alice", "devices": ["alice_p"], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "bind_bob", "op": "identity", "name": "bob", "devices": ["bob_p"], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "issue_t1", "op": "issue", "asset": "test", "to": "alice", "amount": "1000", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t2", "op": "issue", "asset": "test", "to": "alice", "amount": "500", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t3", "op": "issue", "asset": "test", "to": "alice", "amount": "250", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "lease_ok", "op": "lease", "object": { "op": "issue_t1", "index": 0 }, "lessee": "bob", "expires_at": 1000, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "leased_transfer_blocked", "op": "transfer", "inputs": [{ "op": "issue_t1", "index": 0 }], "outputs": [{ "to": "bob", "amount": "1000" }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "ObjectLocked" } },
+    { "id": "leased_again_blocked", "op": "lease", "object": { "op": "issue_t1", "index": 0 }, "lessee": "bob", "expires_at": 2000, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "ObjectLocked" } },
+    { "id": "lease_to_self_refused", "op": "lease", "object": { "op": "issue_t2", "index": 0 }, "lessee": "alice", "expires_at": 1000, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "LeaseToOwner" } },
+    { "id": "lease_expired_refused", "op": "lease", "object": { "op": "issue_t2", "index": 0 }, "lessee": "bob", "expires_at": 0, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "LeaseExpired" } },
+    { "id": "lease_unknown_lessee_refused", "op": "lease", "object": { "op": "issue_t2", "index": 0 }, "lessee": "ghost", "expires_at": 1000, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "UnknownIdentity" } },
+    { "id": "lease_by_stranger_refused", "op": "lease", "object": { "op": "issue_t2", "index": 0 }, "lessee": "bob", "expires_at": 1000, "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "NoAuthority" } },
+    { "id": "lease_t2_ok", "op": "lease", "object": { "op": "issue_t2", "index": 0 }, "lessee": "bob", "expires_at": 1000, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } }
+  ],
+  "expect": {
+    "final": { "alice": "1750", "bob": "0" },
+    "total": "1750"
+  }
+}

@@ -1,6 +1,6 @@
 # UVO-0005 — The Economic Instruction Set (one registry)
 
-**Status:** implemented (the eleven instructions marked *implemented* below exist in
+**Status:** implemented (the twelve instructions marked *implemented* below exist in
 `crates/uvo-transaction` and are enforced by `crates/uvo-execution`).
 **Depends on:** UVO-0001b (state and invariants), UVO-0002 (`value/binary.md`,
 the canonical encoding), UVO-0006 (objects and encumbrance), UVO-0009 (mandates),
@@ -37,10 +37,10 @@ protocol described twice, not two protocols.
 transition with its own authorization rule and its own body shape*. Names that
 describe the **same** transition are aliases, not new entries; names that describe
 a **pattern** of a general instruction are that instruction, not new entries.
-Applying this rule to the union of A and B yields **eleven** instructions, of
-which **eleven** are implemented (see §4). Four of them — `BURN`, `CONSUME`,
-`REDEEM` and `EXCHANGE` — were reserved by the first version of this registry
-and are now built (§4.6, §4.7, §4.8).
+Applying this rule to the union of A and B yields **twelve** instructions, of
+which **twelve** are implemented (see §4). Five of them — `BURN`, `CONSUME`,
+`REDEEM`, `EXCHANGE` and `LEASE` — were reserved by the first version of this
+registry and are now built (§4.6, §4.7, §4.8, §4.9).
 
 ### 1.1 How the seed names collapse
 
@@ -53,14 +53,22 @@ and are now built (§4.6, §4.7, §4.8).
   (§3). `CREATE` is **not** a value transition: identity creation is
   **`BIND_IDENTITY`**; asset-class definition is a domain-registry act
   (§3.2), not a transaction instruction.
-- **Distinct transitions that are named but not built.** `LEASE`, `LEND`,
-  `PLEDGE`, `PROVE`, `ATTEST`, `SETTLE` are recognised names reserved for later
+- **`LEASE` is its own transition, not a lock.** A lease is time-bounded **and**
+  names a counterparty: `LOCK` is the owner encumbering its own object with an
+  optional term, whereas `LEASE` grants a *lessee* a right of use for a
+  **mandatory** term, and the lessee -- not the owner -- is the one who may end
+  it early. The engine records a lease as a lock whose holder is the lessee, so
+  the two share the encumbrance machinery without sharing a name (now built --
+  §4.9).
+- **Distinct transitions that are named but not built.** `LEND`, `PLEDGE`,
+  `PROVE`, `ATTEST`, `SETTLE` are recognised names reserved for later
   specifications (`UVO-0012` settlement, `UVO-0009` mandates). They are
   **specified-not-built**: no `TxBody` variant and no applier exists for them,
   and a registry entry here is a reservation, not a capability. `BURN` and
   `CONSUME` were reserved here too and are now built (§4.6); `REDEEM` was
   reserved and is now built (§4.7); `EXCHANGE` (= `SWAP`) was reserved and is now
-  built (§4.8). Each has a body variant, an applier and frozen vectors.
+  built (§4.8); `LEASE` was reserved and is now built (§4.9). Each has a body
+  variant, an applier and frozen vectors.
 - **One instruction is new (in neither seed list).** `BIND_IDENTITY` — the
   operational form of identity continuity (`INV-18`). `HIDE` fixes identity; UVO
   records *which device set of an identity is trusted now*. `CREATE`, read as
@@ -70,7 +78,7 @@ and are now built (§4.6, §4.7, §4.8).
 
 ## 2. The registry
 
-The registry has exactly eleven entries. Each is a distinct transition with a
+The registry has exactly twelve entries. Each is a distinct transition with a
 distinct authorization rule.
 
 | # | Instruction | Meaning | Implemented | Authorization required |
@@ -86,12 +94,13 @@ distinct authorization rule.
 | 8 | **CONSUME** | Extinguish owned value objects, exercising the `Consume` right over each. | **yes** | A signer that **is the common owner** of the covered objects (UVO-0006 §6); every covered object MUST be unspent and unlocked. |
 | 9 | **REDEEM** | Return a claim to its issuer: the covered objects are spent and the class's supply falls (`Q_out = Q_in − B`). | **yes** | A signer that **is the common owner** of the covered objects (the `Redeem` right, UVO-0006 §6) **and** a signer that **is the asset-class issuer** (who honours the claim); every covered object MUST be unspent, unlocked and of one asset class. |
 | 10 | **EXCHANGE** | Atomically swap value between two parties: each leg conserves per asset class, both legs commit or fail together. Supply is unchanged (`Q_out = Q_in`). | **yes** | For **every** input of **both** legs: the owner is a signer with a trusted device, *or* a non-revoked `Transfer` mandate from the owner; each leg MUST have one asset class (INV-14) and both legs MUST be non-empty. |
+| 11 | **LEASE** | Grant a time-bounded right of use over **one** object to a lessee: the object is encumbered for the term, the lessee (not the owner) may release it, and the term MUST be in the future. Supply is unchanged (`Q_out = Q_in`). | **yes** | A signer that **is the object's owner** (the lessor); the lessee MUST be a known identity other than the owner; the object MUST exist, be unspent and carry no active encumbrance; the term MUST be strictly in the future. |
 | — | `SPLIT` | *(alias — not an instruction)*: a `TRANSFER` with ≥ 1 input and ≥ 2 outputs. | via TRANSFER | as TRANSFER |
 | — | `MERGE` | *(alias — not an instruction)*: a `TRANSFER` with ≥ 2 inputs and ≥ 1 output. | via TRANSFER | as TRANSFER |
 | — | `CREATE` | *(reclassified)*: identity creation → `BIND_IDENTITY`; asset-class definition → domain-registry act (§3.2). | via BIND_IDENTITY | as BIND_IDENTITY |
 | — | `MOVE` | *(alias)* = `TRANSFER`. | via TRANSFER | as TRANSFER |
 | — | `RESERVE`, `ENCUMBER` | *(alias)* = `LOCK`. | via LOCK | as LOCK |
-| — | `LEASE`, `LEND`, `PLEDGE` | Time-scoped transfer of use / loan / collateral. | **no** (specified-not-built) | reserved (would build on `LOCK` + mandates) |
+| — | `LEND`, `PLEDGE` | Loan / collateral over value. | **no** (specified-not-built) | reserved (would build on `LOCK` + mandates) |
 | — | `PROVE`, `ATTEST` | Present or issue a cryptographic attestation about value/identity. | **no** (specified-not-built) | reserved (`HIDE` transparency + `UVO-0009`) |
 | — | `SETTLE` | Reach economic finality across parties/domains. | **no** (specified-not-built) | reserved for `UVO-0012` / `UVO-0015` |
 
@@ -315,6 +324,28 @@ marked `Spent` and every output is created, numbered with one **global** index
 across the two legs so two otherwise-equal outputs never collide. EXCHANGE
 creates and destroys nothing net (`I = B = 0`), so supply is unchanged.
 
+### 4.9 LEASE
+
+`apply_lease` grants a lessee a **time-bounded right of use** over exactly one
+object, without moving ownership and without changing supply. It records the
+lease as a `Lock` whose `holder` is the **lessee**, so every existing gate that
+consults the object's `lock` (transfer, burn, consume, redeem, exchange and a
+second lease) refuses the object while the lease is active (INV-13).
+
+Preconditions, in order: the object MUST exist (`ObjectNotFound`); belong to this
+domain (`DomainMismatch`); be unspent (`DoubleSpend`); carry no **active**
+encumbrance (`ObjectLocked`; a lock entry that is absent counts as active, and a
+lock whose `expires_at` has passed does not); a signer MUST be the object's
+**owner** (`NoAuthority`); the lessee MUST be a known identity
+(`UnknownIdentity`); the lessee MUST NOT be the owner (`LeaseToOwner`); and the
+term MUST be strictly in the future (`LeaseExpired`).
+
+The lease ends in either of two ways: the term passes (the lock is no longer
+active, so the object moves again), or the **lessee** removes it with `UNLOCK`
+(§4.5) -- `apply_unlock` authorises only the lock's holder, so the owner cannot
+end a lease it granted before the term runs. That asymmetry is what a lease is:
+the lessor gives up, for the term, the power to revoke.
+
 ---
 
 ## 5. `TxBody` field layout per variant
@@ -340,6 +371,7 @@ The discriminant of `Instruction` (the value at key `1`) is:
 | 8 | `Consume` |
 | 9 | `Redeem` |
 | 10 | `Exchange` |
+| 11 | `Lease` |
 
 Any other value at key `1` is `Malformed("unknown TxBody kind")`.
 
@@ -461,6 +493,19 @@ An `Output` is the 2-entry map defined in §5.2. Outputs are numbered with one
 **global** index across both legs, so the effective output vector is
 `leg_a.outputs ++ leg_b.outputs`.
 
+### 5.13 `Lease` — kind 11, map length 4
+
+| Key | Field | Type |
+|---|---|---|
+| 1 | kind | uint = `11` |
+| 2 | `object` | `ObjectId` |
+| 3 | `lessee` | `EntityId` |
+| 4 | `expires_at` | uint (the term's end; mandatory, and never null) |
+
+Unlike `Lock.expires_at` (§5.10), a lease's term is **not** optional: a body whose
+key 4 is absent is malformed, and a term that is not in the future is refused
+(`LeaseExpired`).
+
 ---
 
 ## 6. Derived `Instruction` mapping
@@ -480,6 +525,7 @@ Transaction::instruction()  ==  TxBody::instruction()  ==  match body {
     Consume{..}       => Instruction::Consume
     Redeem{..}        => Instruction::Redeem
   Exchange{..}      => Instruction::Exchange
+  Lease{..}         => Instruction::Lease
 }
 ```
 

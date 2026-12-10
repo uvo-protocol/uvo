@@ -49,6 +49,9 @@ pub enum Instruction {
     /// Atomically swap value between two parties; conservation per leg, joint
     /// two-sided authority.
     Exchange,
+    /// Grant a time-bounded right of use over one object to a lessee, who may
+    /// release it; the lessor (owner) may not while the term runs.
+    Lease,
 }
 
 impl Encode for Instruction {
@@ -71,6 +74,7 @@ impl Decode for Instruction {
             8 => Ok(Instruction::Consume),
             9 => Ok(Instruction::Redeem),
             10 => Ok(Instruction::Exchange),
+            11 => Ok(Instruction::Lease),
             _ => Err(UvoError::Malformed("unknown Instruction")),
         }
     }
@@ -213,6 +217,17 @@ pub enum TxBody {
         /// The second party's leg.
         leg_b: Leg,
     },
+    /// Lease one object to a lessee for a bounded term: the object is
+    /// encumbered for the term, the lessee (not the owner) may release it, and
+    /// the term is mandatory.
+    Lease {
+        /// The object leased.
+        object: ObjectId,
+        /// The counterparty granted the right of use.
+        lessee: EntityId,
+        /// The term's end (a transaction timestamp); MUST be in the future.
+        expires_at: u64,
+    },
 }
 
 impl TxBody {
@@ -230,6 +245,7 @@ impl TxBody {
             TxBody::Consume { .. } => Instruction::Consume,
             TxBody::Redeem { .. } => Instruction::Redeem,
             TxBody::Exchange { .. } => Instruction::Exchange,
+            TxBody::Lease { .. } => Instruction::Lease,
         }
     }
 
@@ -318,6 +334,18 @@ impl TxBody {
                 encoder.uint(5);
                 leg_b.outputs.encode(encoder);
             }
+            TxBody::Lease {
+                object,
+                lessee,
+                expires_at,
+            } => {
+                encoder.uint(2);
+                object.encode(encoder);
+                encoder.uint(3);
+                lessee.encode(encoder);
+                encoder.uint(4);
+                encoder.uint(*expires_at);
+            }
         }
     }
 
@@ -334,6 +362,7 @@ impl TxBody {
             TxBody::Consume { .. } => 1,
             TxBody::Redeem { .. } => 1,
             TxBody::Exchange { .. } => 4,
+            TxBody::Lease { .. } => 3,
         }
     }
 }
@@ -374,6 +403,9 @@ impl Decode for TxBody {
         let mut outputs_a = None;
         let mut inputs_b = None;
         let mut outputs_b = None;
+        let mut lease_object = None;
+        let mut lessee = None;
+        let mut lease_expires = None;
         while let Some(key) = reader.key(decoder)? {
             match key {
                 1 => kind = Some(decoder.uint()?),
@@ -390,6 +422,7 @@ impl Decode for TxBody {
                         6 => lock = Some(LockId::decode(decoder)?),
                         7 | 8 | 9 => objects = Some(Vec::<ObjectId>::decode(decoder)?),
                         10 => inputs_a = Some(Vec::<ObjectId>::decode(decoder)?),
+                        11 => lease_object = Some(ObjectId::decode(decoder)?),
                         _ => return Err(UvoError::Malformed("unknown TxBody kind")),
                     }
                 }
@@ -402,6 +435,7 @@ impl Decode for TxBody {
                         4 => root = Some(Hash32::decode(decoder)?),
                         5 => reason = Some(decoder.text()?.to_owned()),
                         10 => outputs_a = Some(Vec::<Output>::decode(decoder)?),
+                        11 => lessee = Some(EntityId::decode(decoder)?),
                         _ => return Err(UvoError::Malformed("unexpected TxBody field 3")),
                     }
                 }
@@ -413,6 +447,7 @@ impl Decode for TxBody {
                         4 => devices = Some(Vec::<DeviceId>::decode(decoder)?),
                         5 => expires_at = Some(Option::<u64>::decode(decoder)?),
                         10 => inputs_b = Some(Vec::<ObjectId>::decode(decoder)?),
+                        11 => lease_expires = Some(decoder.uint()?),
                         _ => return Err(UvoError::Malformed("unexpected TxBody field 4")),
                     }
                 }
@@ -479,6 +514,11 @@ impl Decode for TxBody {
                     inputs: inputs_b.ok_or(UvoError::MissingField("Exchange.leg_b.inputs"))?,
                     outputs: outputs_b.ok_or(UvoError::MissingField("Exchange.leg_b.outputs"))?,
                 },
+            }),
+            11 => Ok(TxBody::Lease {
+                object: lease_object.ok_or(UvoError::MissingField("Lease.object"))?,
+                lessee: lessee.ok_or(UvoError::MissingField("Lease.lessee"))?,
+                expires_at: lease_expires.ok_or(UvoError::MissingField("Lease.expires_at"))?,
             }),
             _ => Err(UvoError::Malformed("unknown TxBody kind")),
         }
