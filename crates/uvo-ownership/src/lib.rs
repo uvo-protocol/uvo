@@ -139,6 +139,70 @@ pub fn identity_owns(object_owner: EntityId, identity: EntityId) -> bool {
     object_owner == identity
 }
 
+/// A loan: the obligation a LEND records.
+///
+/// A loan is **not** an encumbrance. LEASE and PLEDGE both keep the object in
+/// its owner's hands and suspend it with a `Lock`; a LEND *moves possession*, so
+/// the borrower owns the object for the term and may spend it. What the engine
+/// records is the debt: who lent it, who owes it back, and when it is due. The
+/// record is keyed by the object that was lent, which is what makes "at most one
+/// outstanding loan per object" (INV-13) checkable in constant time.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Loan {
+    /// The identity the object must come home to.
+    pub lender: EntityId,
+    /// The identity holding the object and owing it back.
+    pub borrower: EntityId,
+    /// The term end: at or after this timestamp the borrower is in default
+    /// until the object is returned.
+    pub due: u64,
+}
+
+impl Loan {
+    /// True while the borrower is in default: the term end has arrived and the
+    /// object has not come home. Both ends are inclusive, so a loan due exactly
+    /// at `now` is already late.
+    pub fn is_defaulted(&self, now: u64) -> bool {
+        now >= self.due
+    }
+}
+
+impl Encode for Loan {
+    fn encode(&self, encoder: &mut uvo_format::Encoder) {
+        encoder.map(3);
+        encoder.uint(1);
+        self.lender.encode(encoder);
+        encoder.uint(2);
+        self.borrower.encode(encoder);
+        encoder.uint(3);
+        encoder.uint(self.due);
+    }
+}
+
+impl Decode for Loan {
+    fn decode(decoder: &mut uvo_format::Decoder<'_>) -> Result<Self, UvoError> {
+        let len = decoder.map()?;
+        let mut reader = MapReader::begin(decoder, len)?;
+        let mut lender = None;
+        let mut borrower = None;
+        let mut due = None;
+        while let Some(key) = reader.key(decoder)? {
+            match key {
+                1 => lender = Some(EntityId::decode(decoder)?),
+                2 => borrower = Some(EntityId::decode(decoder)?),
+                3 => due = Some(decoder.uint()?),
+                _ => return Err(UvoError::Malformed("unknown Loan field")),
+            }
+        }
+        reader.finish()?;
+        Ok(Loan {
+            lender: lender.ok_or(UvoError::MissingField("Loan.lender"))?,
+            borrower: borrower.ok_or(UvoError::MissingField("Loan.borrower"))?,
+            due: due.ok_or(UvoError::MissingField("Loan.due"))?,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,5 +229,22 @@ mod tests {
         assert_eq!(lock, back);
         assert!(lock.is_active(50));
         assert!(!lock.is_active(100));
+    }
+
+    #[test]
+    fn loan_roundtrips_and_defaults_at_the_term_end() {
+        let loan = Loan {
+            lender: EntityId::from_bytes([1u8; 32]),
+            borrower: EntityId::from_bytes([2u8; 32]),
+            due: 100,
+        };
+        let bytes = uvo_format::to_canonical(&loan);
+        let back: Loan = uvo_format::from_canonical(&bytes).unwrap();
+        assert_eq!(loan, back);
+        // The boundary is inclusive: due exactly at `now` is already defaulted,
+        // and the class of the mutants this pins is `>=` -> `>`.
+        assert!(!loan.is_defaulted(99));
+        assert!(loan.is_defaulted(100));
+        assert!(loan.is_defaulted(101));
     }
 }

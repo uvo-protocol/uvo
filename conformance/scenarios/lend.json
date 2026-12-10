@@ -1,0 +1,36 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "scenario",
+  "id": "lend",
+  "note": "LEND (kind 13) exercised across every acceptance and refusal. A loan transfers POSSESSION: the object's owner becomes the borrower for the term, so the borrower may spend it (unlike a lease, which only encumbers, and a pledge, which does not move anything). What the engine records is the OBLIGATION: a loan entry {object, lender, borrower, due}. An object that is already the subject of an outstanding loan may not be lent again (ObjectOnLoan); a borrower whose loan's due date has arrived repays by transferring that object back to its lender, which discharges the loan, and until then may not take on another loan (BorrowerInDefault). Ownership and supply are unchanged by the obligation itself: the loan moves value between two balances and conserves the total.",
+  "assets": [
+    { "name": "test", "symbol": "TEST", "decimals": 0, "issuer": "emitter" }
+  ],
+  "ops": [
+    { "id": "bind_emitter", "op": "identity", "name": "emitter", "devices": ["emitter_p"], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "bind_alice", "op": "identity", "name": "alice", "devices": ["alice_p"], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "bind_bob", "op": "identity", "name": "bob", "devices": ["bob_p"], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "bind_carol", "op": "identity", "name": "carol", "devices": ["carol_p"], "signers": [{ "identity": "carol", "device": "carol_p" }], "expect": { "ok": true } },
+    { "id": "issue_t1", "op": "issue", "asset": "test", "to": "alice", "amount": "1000", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t2", "op": "issue", "asset": "test", "to": "alice", "amount": "500", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t3", "op": "issue", "asset": "test", "to": "alice", "amount": "250", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t4", "op": "issue", "asset": "test", "to": "carol", "amount": "100", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "lend_t1_ok", "op": "lend", "object": { "op": "issue_t1", "index": 0 }, "borrower": "bob", "due": 100, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "lend_t1_again_refused", "op": "lend", "object": { "op": "issue_t1", "index": 0 }, "borrower": "alice", "due": 200, "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "ObjectOnLoan" } },
+    { "id": "lend_to_self_refused", "op": "lend", "object": { "op": "issue_t2", "index": 0 }, "borrower": "alice", "due": 200, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "LendToOwner" } },
+    { "id": "lend_unknown_borrower_refused", "op": "lend", "object": { "op": "issue_t2", "index": 0 }, "borrower": "ghost", "due": 200, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "UnknownIdentity" } },
+    { "id": "lend_by_stranger_refused", "op": "lend", "object": { "op": "issue_t2", "index": 0 }, "borrower": "bob", "due": 200, "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "NoAuthority" } },
+    { "id": "lend_due_past_refused", "op": "lend", "object": { "op": "issue_t2", "index": 0 }, "borrower": "bob", "due": 1, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "LoanDue" } },
+    { "id": "lend_t2_ok", "op": "lend", "object": { "op": "issue_t2", "index": 0 }, "borrower": "bob", "due": 20, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "return_t1_discharges_loan", "op": "transfer", "inputs": [{ "op": "issue_t1", "index": 0 }], "outputs": [{ "to": "alice", "amount": "1000" }], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "relend_t1_ok", "op": "lend", "object": { "op": "return_t1_discharges_loan", "index": 0 }, "borrower": "bob", "due": 100, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "transfer_t1_to_carol_ok", "op": "transfer", "inputs": [{ "op": "return_t1_discharges_loan", "index": 0 }], "outputs": [{ "to": "carol", "amount": "1000" }], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "lend_t4_ok", "op": "lend", "object": { "op": "issue_t4", "index": 0 }, "borrower": "bob", "due": 500, "signers": [{ "identity": "carol", "device": "carol_p" }], "expect": { "ok": true } },
+    { "id": "borrower_in_default_refused", "op": "lend", "object": { "op": "issue_t3", "index": 0 }, "borrower": "bob", "due": 500, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "BorrowerInDefault" } },
+    { "id": "lend_t3_to_carol_ok", "op": "lend", "object": { "op": "issue_t3", "index": 0 }, "borrower": "carol", "due": 500, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } }
+  ],
+  "expect": {
+    "final": { "alice": "0", "bob": "600", "carol": "1250" },
+    "total": "1850"
+  }
+}

@@ -49,10 +49,11 @@ below is a "TODO" — these are facts about the current state.
 
 ## Economic engine
 
-- **The engine implements thirteen instructions** — `Issue`, `Transfer`, `Delegate`,
+- **The engine implements fourteen instructions** — `Issue`, `Transfer`, `Delegate`,
   `RevokeMandate`, `BindIdentity`, `Lock`, `Unlock`, `Burn`, `Consume` (GD-0004),
-  `Redeem` (GD-0005), `Exchange` (GD-0006), `Lease` (GD-0007) and `Pledge`
-  (GD-0008). `LEND`, `PROVE`, `ATTEST` and `SETTLE` remain specified, not built.
+  `Redeem` (GD-0005), `Exchange` (GD-0006), `Lease` (GD-0007), `Pledge`
+  (GD-0008) and `Lend` (GD-0009). `PROVE`, `ATTEST` and `SETTLE` remain
+  specified, not built.
 - **Split and merge are expressed as multi-input/multi-output transfers**, not as
   separate instructions.
 - **Mandate evaluation is single-hop.** A sub-mandate is checked against its
@@ -76,8 +77,8 @@ below is a "TODO" — these are facts about the current state.
   a bounded run count. Neither replaces an audit.
 - **Mutation testing covers the workspace and the three out-of-workspace
   surfaces, at 100 %.** A `cargo mutants` run over `.cargo/mutants.toml` reports
-  **no survivors out of 730 mutants generated across the 14 workspace files**
-  (657 caught, 73 unviable -- the tool's "replace the body with `Default`"
+  **no survivors out of 756 mutants generated across the 14 workspace files**
+  (682 caught, 74 unviable -- the tool's "replace the body with `Default`"
   mutator applied where the return type has no `Default`), and the three surfaces
   that are their own cargo workspaces likewise report none:
   `benchmarks` (82), `sdk/wasm` (57) and `fuzz` (10)

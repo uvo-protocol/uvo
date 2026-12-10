@@ -99,6 +99,15 @@ function lockIdOf(objectHexes, holderHex, reason, nonce) {
   return hexHash('UVO/1.0 lock', parts);
 }
 
+// Derives the attestation id from the statement it records, following the same
+// tagged-hash house style as `lockIdOf`: sha256 over u64be(len(tag)) || tag then
+// u64be(len(part)) || part for each part. The digest is used as its raw 32 bytes
+// (the model carries it as a lowercase hex string), so the id is a pure function
+// of (attester, subject, digest).
+function attestationIdOf(attesterHex, subjectHex, digestHex) {
+  return hexHash('UVO/1.0 attestation', [buf(attesterHex), buf(subjectHex), buf(digestHex)]);
+}
+
 // --------------------------------------------------------------------------
 // Canonical CBOR
 // --------------------------------------------------------------------------
@@ -307,7 +316,7 @@ function decodeValueInner(d) {
 // Transaction encoding (must byte-match the Rust reference: the id depends on it)
 // --------------------------------------------------------------------------
 
-const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8, Redeem: 9, Exchange: 10, Lease: 11, Pledge: 12, Lend: 13 };
+const KIND = { Issue: 0, Transfer: 1, Delegate: 2, RevokeMandate: 3, BindIdentity: 4, Lock: 5, Unlock: 6, Burn: 7, Consume: 8, Redeem: 9, Exchange: 10, Lease: 11, Pledge: 12, Lend: 13, Attest: 14 };
 
 function encRecipient(e, r) {
   if (r.kind === 'any') {
@@ -511,6 +520,17 @@ function encTxBody(e, body) {
       e.uint(4);
       e.uint(body.due);
       break;
+    case 'Attest':
+      e.map(4);
+      e.uint(1);
+      e.uint(KIND.Attest);
+      e.uint(2);
+      e.bytesOf(body.attester);
+      e.uint(3);
+      e.bytesOf(body.subject);
+      e.uint(4);
+      e.bytesOf(body.digest);
+      break;
     default:
       throw new Error(`unknown body kind ${body.kind}`);
   }
@@ -563,6 +583,7 @@ class State {
     this.revoked = new Set();
     this.locks = new Map();
     this.loans = new Map();
+    this.attestations = new Map();
     this.applied = new Set();
   }
   clone() {
@@ -575,6 +596,7 @@ class State {
     for (const k of this.revoked) s.revoked.add(k);
     for (const [k, v] of this.locks) s.locks.set(k, { ...v, objects: [...v.objects] });
     for (const [k, v] of this.loans) s.loans.set(k, { ...v });
+    for (const [k, v] of this.attestations) s.attestations.set(k, { ...v });
     for (const k of this.applied) s.applied.add(k);
     return s;
   }
@@ -646,7 +668,7 @@ function apply(state, tx, auth) {
     }
   }
   const next = state.clone();
-  const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock, Burn: burn, Consume: consume, Redeem: redeem, Exchange: exchange, Lease: lease, Pledge: pledge, Lend: lend };
+  const handlers = { Issue: issue, Transfer: transfer, Delegate: delegate, RevokeMandate: revokeMandate, BindIdentity: bindIdentity, Lock: lock, Unlock: unlock, Burn: burn, Consume: consume, Redeem: redeem, Exchange: exchange, Lease: lease, Pledge: pledge, Lend: lend, Attest: attest };
   handlers[tx.body.kind](state, next, tx, tx.body);
   next.applied.add(id);
   return next;
@@ -1091,6 +1113,22 @@ function lend(state, next, tx, body) {
   next.loans.set(objectIdHex, { id: objectIdHex, object: objectIdHex, lender: owner, borrower: body.borrower, due: body.due });
 }
 
+// ATTEST records a signed STATEMENT an identity publishes about a known
+// identity. The digest it carries is opaque to the engine, so an attestation is
+// a statement, not a transfer: nothing here moves value, changes ownership or
+// touches supply. The attester must be a known identity and one of the signers
+// (the attester may attest about itself), the subject must be a known identity,
+// and the same (attester, subject, digest) triple may be recorded only once. The
+// record is keyed by an id DERIVED from the triple (see `attestationIdOf`).
+function attest(state, next, tx, body) {
+  if (!state.identities.has(body.attester)) reject('UnknownIdentity', 'unknown attester');
+  if (!state.identities.has(body.subject)) reject('UnknownIdentity', 'unknown subject');
+  if (!identityAuthorised(state, body.attester, tx.signers)) reject('NoAuthority', 'only the attester may attest');
+  const attestationId = attestationIdOf(body.attester, body.subject, body.digest);
+  if (state.attestations.has(attestationId)) reject('AttestationExists', 'this attestation is already recorded');
+  next.attestations.set(attestationId, { id: attestationId, attester: body.attester, subject: body.subject, digest: body.digest });
+}
+
 // --------------------------------------------------------------------------
 // Vector runners
 // --------------------------------------------------------------------------
@@ -1319,6 +1357,13 @@ function runScenario(root) {
         const [amount, to] = r.outs[ref.index];
         const object = objectId(r.asset, amount, to, r.txId, ref.index);
         body = { kind: 'Lend', object, borrower: ensure(op.borrower), due: op.due };
+      } else if (op.op === 'attest') {
+        body = {
+          kind: 'Attest',
+          attester: ensure(op.attester),
+          subject: ensure(op.subject),
+          digest: op.digest,
+        };
       } else {
         throw new Error(`unknown op ${op.op}`);
       }
@@ -1349,6 +1394,7 @@ function runScenario(root) {
         revoked: nxt.revoked,
         locks: nxt.locks,
         loans: nxt.loans,
+        attestations: nxt.attestations,
         applied: nxt.applied,
       });
       accepted = true;

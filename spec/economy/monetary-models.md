@@ -163,6 +163,7 @@ different classes do not combine (INV-14).
 | `Exchange` (SWAP) | 0 | 0 | unchanged per class: each leg holds its own `Q_out(a) = Q_in(a)` | INV-01, INV-06 |
 | `Lease` | 0 | 0 | unchanged: the object is encumbered, not moved (`Q_out(a) = Q_in(a)`) | INV-01, INV-13 |
 | `Pledge` | 0 | 0 | unchanged: the object is encumbered as collateral, not moved (`Q_out(a) = Q_in(a)`) | INV-01, INV-13 |
+| `Lend` | 0 | 0 | unchanged: a loan moves possession and records a debt, it creates and destroys nothing (`Q_out(a) = Q_in(a)`) | INV-01, INV-13 |
 
 For a `Transfer` the engine enforces `Σ inputs = Σ outputs` and otherwise
 returns `RejectionCode::ConservationViolation` (VERIFIED,
@@ -188,6 +189,13 @@ object stands as collateral for a pledgee until that pledgee releases it, so
 again supply and ownership are untouched. The engine records no debt and no
 price -- a pledge is an encumbrance, not a valuation -- which is why it changes
 nothing in the quantity law (GD-0008).
+
+`Lend` is the `I_a = B_a = 0` case that **does** move the value: possession goes
+to the borrower, so two balances change, but the total does not -- the same
+conservation law as a `Transfer`, with an obligation recorded beside it (the
+lender, the borrower and the term end). Returning the object to its lender
+discharges the obligation. A loan therefore prices nothing and mints nothing; it
+is a claim *on a specific object*, not a valuation of one (GD-0009).
 
 UVO does **not** model money supply as a lever (the endogenous-money critique,
 `research/web-research.md` §8.1). Supply is an **output of issuance rules and

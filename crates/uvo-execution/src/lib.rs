@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use uvo_authority::{
     evaluate, check_no_amplification, AuthorityRequest, DenyReason, Mandate, Permission,
 };
-use uvo_ownership::Lock;
+use uvo_ownership::{Loan, Lock};
 use uvo_state::{IdentitySnapshot, State};
 use uvo_transaction::{Leg, Output, Transaction, TxBody};
 use uvo_types::{
@@ -119,6 +119,14 @@ pub enum RejectionCode {
     LeaseToOwner,
     /// A pledge names the object's own owner as the pledgee.
     PledgeToOwner,
+    /// The object is already the subject of an outstanding loan (INV-13).
+    ObjectOnLoan,
+    /// A loan names the object's own owner as the borrower.
+    LendToOwner,
+    /// A loan's due date is not in the future; a loan is time-bounded.
+    LoanDue,
+    /// The borrower already has an outstanding loan past its due date.
+    BorrowerInDefault,
 }
 
 impl core::fmt::Display for RejectionCode {
@@ -257,6 +265,11 @@ pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State
             expires_at,
         } => apply_lease(state, &mut next, tx, *object, *lessee, *expires_at)?,
         TxBody::Pledge { object, pledgee } => apply_pledge(state, &mut next, tx, *object, *pledgee)?,
+        TxBody::Lend {
+            object,
+            borrower,
+            due,
+        } => apply_lend(state, &mut next, tx, *object, *borrower, *due)?,
     }
 
     next.applied.insert(tx_id);
@@ -504,6 +517,7 @@ fn apply_transfer(
         );
     }
     next.mandate_spent = new_spent;
+    discharge_repaid_loans(state, next, inputs, outputs);
     Ok(())
 }
 
@@ -882,6 +896,138 @@ fn apply_pledge(
         object.lock = Some(pledge_id);
     }
     Ok(())
+}
+
+/// LEND: hand possession of one object to a borrower, recording the debt.
+///
+/// This is the instruction that makes LEASE and PLEDGE a family rather than the
+/// same thing three times. Both of those **encumber**: the object stays in its
+/// owner's hands and a `Lock` suspends it, so the counterparty may release the
+/// encumbrance but can never spend the object. A LEND moves the object: the
+/// borrower becomes its owner for the term and **may spend it**, because
+/// possession is the whole point of a loan. What the engine keeps is the
+/// obligation -- lender, borrower and term end, keyed by the object lent
+/// (INV-13: an object under an outstanding loan cannot be lent again).
+///
+/// The loan is discharged by returning the object to its lender
+/// (`discharge_repaid_loans`, called from `apply_transfer`), and until then a
+/// borrower whose term has expired may not take on another loan. Nothing here
+/// creates or destroys value: the transfer of possession is an ordinary change
+/// of ownership, so supply and asset class are untouched.
+fn apply_lend(
+    state: &State,
+    next: &mut State,
+    tx: &Transaction,
+    object_id: ObjectId,
+    borrower: EntityId,
+    due: u64,
+) -> Result<(), Rejection> {
+    let object = state.objects.get(&object_id).ok_or_else(|| {
+        Rejection::new(
+            RejectionCode::ObjectNotFound,
+            format!("object {object_id} does not exist"),
+        )
+    })?;
+    if object.domain != state.domain {
+        return Err(Rejection::new(
+            RejectionCode::DomainMismatch,
+            format!("object {object_id} belongs to another domain"),
+        ));
+    }
+    if object.state != ObjectState::Unspent {
+        return Err(Rejection::new(
+            RejectionCode::DoubleSpend,
+            format!("object {object_id} is already spent"),
+        ));
+    }
+    if let Some(lock_id) = object.lock {
+        let active = state
+            .locks
+            .get(&lock_id)
+            .map_or(true, |lock| lock.is_active(tx.timestamp));
+        if active {
+            return Err(Rejection::new(
+                RejectionCode::ObjectLocked,
+                format!("object {object_id} is encumbered"),
+            ));
+        }
+    }
+    if state.loans.contains_key(&object_id) {
+        return Err(Rejection::new(
+            RejectionCode::ObjectOnLoan,
+            format!("object {object_id} is already on loan"),
+        ));
+    }
+    let lender = object.owner;
+    if !identity_authorised(state, lender, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::NoAuthority,
+            "only the owner may lend its object",
+        ));
+    }
+    require_known(state, borrower)?;
+    if borrower == lender {
+        return Err(Rejection::new(
+            RejectionCode::LendToOwner,
+            "a loan must name a counterparty other than the owner",
+        ));
+    }
+    if due <= tx.timestamp {
+        return Err(Rejection::new(
+            RejectionCode::LoanDue,
+            "a loan's due date must be in the future",
+        ));
+    }
+    let in_default = state
+        .loans
+        .values()
+        .any(|loan| loan.borrower == borrower && loan.is_defaulted(tx.timestamp));
+    if in_default {
+        return Err(Rejection::new(
+            RejectionCode::BorrowerInDefault,
+            "the borrower has an outstanding loan past its due date",
+        ));
+    }
+
+    if let Some(object) = next.objects.get_mut(&object_id) {
+        object.owner = borrower;
+    }
+    next.loans.insert(
+        object_id,
+        Loan {
+            lender,
+            borrower,
+            due,
+        },
+    );
+    Ok(())
+}
+
+/// Discharge every loan the transfer just repaid.
+///
+/// A loan is repaid **in kind**: the borrower sends the object back, so the
+/// lender ends up owning an object of the same asset class and amount. A
+/// transfer mints new object ids, so the loan is keyed by the object it was
+/// lent as and matched by destination and amount -- the outputs of a transfer
+/// are always of the input's asset class, which conservation has already
+/// enforced, so comparing the recipient and the quantity is enough. Spending the
+/// object to anyone **other** than the lender is allowed and discharges nothing:
+/// the debt survives the object, which is what a loan means.
+fn discharge_repaid_loans(state: &State, next: &mut State, inputs: &[ObjectId], outputs: &[Output]) {
+    for object_id in inputs {
+        let Some(loan) = state.loans.get(object_id) else {
+            continue;
+        };
+        let Some(lent) = state.objects.get(object_id) else {
+            continue;
+        };
+        let repaid = outputs
+            .iter()
+            .any(|output| output.to == loan.lender && output.amount == lent.amount);
+        if repaid {
+            next.loans.remove(object_id);
+        }
+    }
 }
 
 /// Resolve the objects a burn or consume covers. Each MUST exist, belong to

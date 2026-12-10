@@ -55,6 +55,10 @@ pub enum Instruction {
     /// Encumber one object as collateral in favour of a pledgee, who alone may
     /// release it; a pledge has no term and does not lapse.
     Pledge,
+    /// Lend one object to a borrower: possession moves for the term, so the
+    /// borrower may spend it, and the engine records the debt (lender, borrower,
+    /// due). The object coming home to its lender discharges it.
+    Lend,
 }
 
 impl Encode for Instruction {
@@ -79,6 +83,7 @@ impl Decode for Instruction {
             10 => Ok(Instruction::Exchange),
             11 => Ok(Instruction::Lease),
             12 => Ok(Instruction::Pledge),
+            13 => Ok(Instruction::Lend),
             _ => Err(UvoError::Malformed("unknown Instruction")),
         }
     }
@@ -240,6 +245,17 @@ pub enum TxBody {
         /// The counterparty in whose favour the object is encumbered.
         pledgee: EntityId,
     },
+    /// Lend one object to a borrower. Unlike a lease or a pledge the object is
+    /// not encumbered: **possession moves**, so the borrower owns it for the
+    /// term and may spend it. The engine records the obligation instead.
+    Lend {
+        /// The object lent.
+        object: ObjectId,
+        /// The identity that takes possession and owes the object back.
+        borrower: EntityId,
+        /// The term's end (a transaction timestamp); MUST be in the future.
+        due: u64,
+    },
 }
 
 impl TxBody {
@@ -259,6 +275,7 @@ impl TxBody {
             TxBody::Exchange { .. } => Instruction::Exchange,
             TxBody::Lease { .. } => Instruction::Lease,
             TxBody::Pledge { .. } => Instruction::Pledge,
+            TxBody::Lend { .. } => Instruction::Lend,
         }
     }
 
@@ -365,6 +382,18 @@ impl TxBody {
                 encoder.uint(3);
                 pledgee.encode(encoder);
             }
+            TxBody::Lend {
+                object,
+                borrower,
+                due,
+            } => {
+                encoder.uint(2);
+                object.encode(encoder);
+                encoder.uint(3);
+                borrower.encode(encoder);
+                encoder.uint(4);
+                encoder.uint(*due);
+            }
         }
     }
 
@@ -383,6 +412,7 @@ impl TxBody {
             TxBody::Exchange { .. } => 4,
             TxBody::Lease { .. } => 3,
             TxBody::Pledge { .. } => 2,
+            TxBody::Lend { .. } => 3,
         }
     }
 }
@@ -445,6 +475,7 @@ impl Decode for TxBody {
                         10 => inputs_a = Some(Vec::<ObjectId>::decode(decoder)?),
                         11 => lease_object = Some(ObjectId::decode(decoder)?),
                         12 => lease_object = Some(ObjectId::decode(decoder)?),
+                        13 => lease_object = Some(ObjectId::decode(decoder)?),
                         _ => return Err(UvoError::Malformed("unknown TxBody kind")),
                     }
                 }
@@ -459,6 +490,7 @@ impl Decode for TxBody {
                         10 => outputs_a = Some(Vec::<Output>::decode(decoder)?),
                         11 => lessee = Some(EntityId::decode(decoder)?),
                         12 => pledgee = Some(EntityId::decode(decoder)?),
+                        13 => pledgee = Some(EntityId::decode(decoder)?),
                         _ => return Err(UvoError::Malformed("unexpected TxBody field 3")),
                     }
                 }
@@ -471,6 +503,7 @@ impl Decode for TxBody {
                         5 => expires_at = Some(Option::<u64>::decode(decoder)?),
                         10 => inputs_b = Some(Vec::<ObjectId>::decode(decoder)?),
                         11 => lease_expires = Some(decoder.uint()?),
+                        13 => lease_expires = Some(decoder.uint()?),
                         _ => return Err(UvoError::Malformed("unexpected TxBody field 4")),
                     }
                 }
@@ -546,6 +579,11 @@ impl Decode for TxBody {
             12 => Ok(TxBody::Pledge {
                 object: lease_object.ok_or(UvoError::MissingField("Pledge.object"))?,
                 pledgee: pledgee.ok_or(UvoError::MissingField("Pledge.pledgee"))?,
+            }),
+            13 => Ok(TxBody::Lend {
+                object: lease_object.ok_or(UvoError::MissingField("Lend.object"))?,
+                borrower: pledgee.ok_or(UvoError::MissingField("Lend.borrower"))?,
+                due: lease_expires.ok_or(UvoError::MissingField("Lend.due"))?,
             }),
             _ => Err(UvoError::Malformed("unknown TxBody kind")),
         }

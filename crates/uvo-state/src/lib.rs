@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use uvo_authority::Mandate;
 use uvo_format::{Decode, Encode, MapReader};
-use uvo_ownership::Lock;
+use uvo_ownership::{Loan, Lock};
 use uvo_types::{
     AssetClassId, DeviceId, DomainId, EntityId, Hash32, LockId, MandateId, ObjectId, Quantity,
     TxId, UvoError,
@@ -91,6 +91,9 @@ pub struct State {
     pub revoked_mandates: BTreeSet<MandateId>,
     /// The locks.
     pub locks: BTreeMap<LockId, Lock>,
+    /// The outstanding loans, keyed by the object lent (INV-19: at most one at
+    /// a time), so a loan is both the debt and the object that secures it.
+    pub loans: BTreeMap<ObjectId, Loan>,
     /// Every applied transaction id (INV-12).
     pub applied: BTreeSet<TxId>,
     /// A monotone sequence number.
@@ -109,6 +112,7 @@ impl State {
             mandate_spent: BTreeMap::new(),
             revoked_mandates: BTreeSet::new(),
             locks: BTreeMap::new(),
+            loans: BTreeMap::new(),
             applied: BTreeSet::new(),
             seq: 0,
         }
@@ -165,7 +169,7 @@ impl State {
 
 impl Encode for State {
     fn encode(&self, encoder: &mut uvo_format::Encoder) {
-        encoder.map(10);
+        encoder.map(11);
         encoder.uint(1);
         self.domain.encode(encoder);
         encoder.uint(2);
@@ -186,6 +190,8 @@ impl Encode for State {
         self.applied.encode(encoder);
         encoder.uint(10);
         encoder.uint(self.seq);
+        encoder.uint(11);
+        self.loans.encode(encoder);
     }
 }
 
@@ -203,6 +209,7 @@ impl Decode for State {
         let mut locks = None;
         let mut applied = None;
         let mut seq = None;
+        let mut loans = None;
         while let Some(key) = reader.key(decoder)? {
             match key {
                 1 => domain = Some(DomainId::decode(decoder)?),
@@ -215,6 +222,7 @@ impl Decode for State {
                 8 => locks = Some(BTreeMap::<LockId, Lock>::decode(decoder)?),
                 9 => applied = Some(BTreeSet::<TxId>::decode(decoder)?),
                 10 => seq = Some(decoder.uint()?),
+                11 => loans = Some(BTreeMap::<ObjectId, Loan>::decode(decoder)?),
                 _ => return Err(UvoError::Malformed("unknown State field")),
             }
         }
@@ -231,6 +239,7 @@ impl Decode for State {
             locks: locks.ok_or(UvoError::MissingField("State.locks"))?,
             applied: applied.ok_or(UvoError::MissingField("State.applied"))?,
             seq: seq.ok_or(UvoError::MissingField("State.seq"))?,
+            loans: loans.ok_or(UvoError::MissingField("State.loans"))?,
         })
     }
 }

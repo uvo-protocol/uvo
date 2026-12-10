@@ -2422,3 +2422,367 @@ fn a_pledge_to_its_own_owner_is_refused() {
         Err(RejectionCode::PledgeToOwner)
     );
 }
+
+// ---------------------------------------------------------------------------
+// LEND (INV-13) -- the instruction that moves POSSESSION and records the debt.
+// LEASE and PLEDGE encumber an object and keep it in its owner's hands; a LEND
+// hands the object over, so the borrower owns it for the term and MAY SPEND IT,
+// while the engine keeps the obligation (lender, borrower, due) keyed by the
+// object lent. The loan is discharged by the object coming home to its lender.
+// Each test below names the mutant it kills.
+// ---------------------------------------------------------------------------
+
+/// Positive: the owner lends one object; the BORROWER becomes its owner, may
+/// spend it (which is what makes this not a lease), the debt is recorded, and
+/// the supply is unchanged. Kills `replace apply_lend -> Result<(), Rejection>
+/// with Ok(())`, the `object.owner = borrower` assignment and the
+/// `next.loans.insert`.
+#[test]
+fn a_lend_moves_possession_and_the_borrower_may_spend() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.at(
+        TxBody::Lend {
+            object: o,
+            borrower: eid(3),
+            due: 10_000,
+        },
+        &[(2, 2)],
+        500,
+    )
+    .unwrap();
+    // Possession moved: the object is not locked, it belongs to the borrower,
+    // and the debt is recorded against the object lent.
+    assert_eq!(ctx.state.objects[&o].owner, eid(3));
+    assert!(ctx.state.objects[&o].lock.is_none());
+    assert_eq!(ctx.state.loans[&o].lender, eid(2));
+    assert_eq!(ctx.state.loans[&o].borrower, eid(3));
+    assert_eq!(ctx.state.loans[&o].due, 10_000);
+    assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::ZERO);
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
+    assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1000));
+    // The borrower spends what it holds -- a lessee could not do this.
+    ctx.at(
+        TxBody::Transfer {
+            inputs: vec![o],
+            outputs: vec![Output { to: eid(4), amount: Quantity::new(1000) }],
+            memo: None,
+        },
+        &[(3, 3)],
+        501,
+    )
+    .unwrap();
+    assert_eq!(ctx.state.balance_of(eid(4), asset()), Quantity::new(1000));
+}
+
+/// Negative: an object already under an outstanding loan cannot be lent again
+/// (INV-13). Kills the `state.loans.contains_key(&object_id)` guard and a
+/// registry keyed by anything but the object lent.
+#[test]
+fn a_second_loan_of_the_same_object_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.at(
+        TxBody::Lend { object: o, borrower: eid(3), due: 10_000 },
+        &[(2, 2)],
+        500,
+    )
+    .unwrap();
+    assert_eq!(
+        ctx.at(
+            TxBody::Lend { object: o, borrower: eid(4), due: 10_000 },
+            &[(3, 3)],
+            501,
+        ),
+        Err(RejectionCode::ObjectOnLoan)
+    );
+}
+
+/// Negative: the lender may not lend to itself. Kills the `borrower == lender`
+/// gate (and a mutant that drops it).
+#[test]
+fn a_loan_to_its_own_owner_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.at(
+            TxBody::Lend { object: o, borrower: eid(2), due: 10_000 },
+            &[(2, 2)],
+            500,
+        ),
+        Err(RejectionCode::LendToOwner)
+    );
+}
+
+/// Negative: a borrower the domain does not know is refused. Kills
+/// `replace require_known -> Result<(), Rejection> with Ok(())` on the lend
+/// path.
+#[test]
+fn a_loan_to_an_unknown_borrower_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.at(
+            TxBody::Lend { object: o, borrower: eid(99), due: 10_000 },
+            &[(2, 2)],
+            500,
+        ),
+        Err(RejectionCode::UnknownIdentity)
+    );
+}
+
+/// Negative: only the object's owner may lend it. Kills the
+/// `identity_authorised(state, lender, &tx.signers)` gate.
+#[test]
+fn only_the_owner_may_lend_its_object() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.at(
+            TxBody::Lend { object: o, borrower: eid(4), due: 10_000 },
+            &[(3, 3)],
+            500,
+        ),
+        Err(RejectionCode::NoAuthority)
+    );
+}
+
+/// Negative: the due date must be in the future, and the boundary is
+/// INCLUSIVE -- a loan due exactly now is already late. Kills `due <=
+/// tx.timestamp` -> `due < tx.timestamp` and the removal of the gate.
+#[test]
+fn a_loan_due_now_or_in_the_past_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    assert_eq!(
+        ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 500 }, &[(2, 2)], 500),
+        Err(RejectionCode::LoanDue)
+    );
+    assert_eq!(
+        ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 1 }, &[(2, 2)], 500),
+        Err(RejectionCode::LoanDue)
+    );
+    // One unit of slack is enough: the same loan one second earlier is accepted.
+    ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 501 }, &[(2, 2)], 500)
+        .unwrap();
+}
+
+/// Negative: a borrower whose loan has run past its due date may not take on
+/// another. The boundary is inclusive, matching `Loan::is_defaulted`. Kills the
+/// default scan and `now >= due` -> `now > due`.
+#[test]
+fn a_borrower_in_default_may_not_borrow_again() {
+    let mut ctx = Ctx::new();
+    let first = ctx.issue(2, 1000);
+    let second = ctx.issue(2, 500);
+    let third = ctx.issue(2, 250);
+    // Bob borrows `first`, due at 800, and does NOT return it.
+    ctx.at(TxBody::Lend { object: first, borrower: eid(3), due: 800 }, &[(2, 2)], 500)
+        .unwrap();
+    // One tick before the term end he may still borrow.
+    ctx.at(TxBody::Lend { object: second, borrower: eid(3), due: 10_000 }, &[(2, 2)], 799)
+        .unwrap();
+    // At the due date itself the term has arrived, so Bob is already in
+    // default: the boundary is inclusive, matching `Loan::is_defaulted`.
+    assert_eq!(
+        ctx.at(TxBody::Lend { object: third, borrower: eid(3), due: 10_000 }, &[(2, 2)], 800),
+        Err(RejectionCode::BorrowerInDefault)
+    );
+    // A different borrower is unaffected: the refusal is about the identity,
+    // not about the object.
+    ctx.at(TxBody::Lend { object: third, borrower: eid(4), due: 10_000 }, &[(2, 2)], 800)
+        .unwrap();
+    // Returning the late object clears the default ...
+    let returned = ctx
+        .at(
+            TxBody::Transfer {
+                inputs: vec![first],
+                outputs: vec![Output { to: eid(2), amount: Quantity::new(1000) }],
+                memo: None,
+            },
+            &[(3, 3)],
+            801,
+        )
+        .unwrap();
+    assert!(!ctx.state.loans.contains_key(&first), "the returned loan is discharged");
+    let _ = derive_object_id(asset(), Quantity::new(1000), eid(2), returned, 0);
+    // ... and then Bob may borrow again.
+    let fourth = ctx.issue(2, 125);
+    ctx.at(TxBody::Lend { object: fourth, borrower: eid(3), due: 10_000 }, &[(2, 2)], 802)
+        .unwrap();
+}
+
+/// Positive: a transfer that brings the lent object home to its lender
+/// discharges the loan, after which the object may be lent again. Kills the
+/// removal of `discharge_repaid_loans` from `apply_transfer` and a match that
+/// keys the wrong field.
+#[test]
+fn returning_the_object_to_its_lender_discharges_the_loan() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 10_000 }, &[(2, 2)], 500)
+        .unwrap();
+    assert!(ctx.state.loans.contains_key(&o));
+    let back = ctx
+        .at(
+            TxBody::Transfer {
+                inputs: vec![o],
+                outputs: vec![Output { to: eid(2), amount: Quantity::new(1000) }],
+                memo: None,
+            },
+            &[(3, 3)],
+            501,
+        )
+        .unwrap();
+    assert!(!ctx.state.loans.contains_key(&o), "the loan is discharged");
+    assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::new(1000));
+    // The returned object is a fresh one, and it may be lent again.
+    let returned = derive_object_id(asset(), Quantity::new(1000), eid(2), back, 0);
+    ctx.at(TxBody::Lend { object: returned, borrower: eid(3), due: 10_000 }, &[(2, 2)], 502)
+        .unwrap();
+    assert!(ctx.state.loans.contains_key(&returned));
+}
+
+/// Negative: spending the lent object to a THIRD PARTY is allowed and
+/// discharges nothing -- the debt survives the object, which is what a loan
+/// means. Kills `output.to == loan.lender` -> `!=`.
+#[test]
+fn spending_a_lent_object_to_a_third_party_does_not_discharge_it() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 10_000 }, &[(2, 2)], 500)
+        .unwrap();
+    ctx.at(
+        TxBody::Transfer {
+            inputs: vec![o],
+            outputs: vec![Output { to: eid(4), amount: Quantity::new(1000) }],
+            memo: None,
+        },
+        &[(3, 3)],
+        501,
+    )
+    .unwrap();
+    assert!(
+        ctx.state.loans.contains_key(&o),
+        "the borrower still owes the object after spending it"
+    );
+}
+
+/// Negative: a repayment must return the WHOLE lent amount. A transfer that
+/// sends part to the lender and part elsewhere does not discharge the loan.
+/// Kills `output.amount == lent.amount` -> `!=` and the removal of the amount
+/// comparison.
+#[test]
+fn a_partial_repayment_does_not_discharge_the_loan() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 10_000 }, &[(2, 2)], 500)
+        .unwrap();
+    ctx.at(
+        TxBody::Transfer {
+            inputs: vec![o],
+            outputs: vec![
+                Output { to: eid(2), amount: Quantity::new(600) },
+                Output { to: eid(4), amount: Quantity::new(400) },
+            ],
+            memo: None,
+        },
+        &[(3, 3)],
+        501,
+    )
+    .unwrap();
+    assert!(
+        ctx.state.loans.contains_key(&o),
+        "600 of 1000 is not the object coming home"
+    );
+}
+
+/// Negative: a loan of an object that does not exist, or that is spent, or that
+/// is encumbered, is refused -- the same prelude LEASE and PLEDGE share. Kills
+/// the unspent, lock and existence gates of `apply_lend`.
+#[test]
+fn a_loan_of_a_missing_spent_or_encumbered_object_is_refused() {
+    let mut ctx = Ctx::new();
+    assert_eq!(
+        ctx.at(
+            TxBody::Lend { object: ObjectId::from_bytes([9u8; 32]), borrower: eid(3), due: 10_000 },
+            &[(2, 2)],
+            500,
+        ),
+        Err(RejectionCode::ObjectNotFound)
+    );
+    let spent = ctx.issue(2, 1000);
+    ctx.at(
+        TxBody::Transfer {
+            inputs: vec![spent],
+            outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+            memo: None,
+        },
+        &[(2, 2)],
+        501,
+    )
+    .unwrap();
+    assert_eq!(
+        ctx.at(TxBody::Lend { object: spent, borrower: eid(4), due: 10_000 }, &[(2, 2)], 502),
+        Err(RejectionCode::DoubleSpend)
+    );
+    let encumbered = ctx.issue(2, 700);
+    ctx.at(
+        TxBody::Lock { objects: vec![encumbered], reason: "escrow".to_owned(), expires_at: None },
+        &[(2, 2)],
+        503,
+    )
+    .unwrap();
+    assert_eq!(
+        ctx.at(
+            TxBody::Lend { object: encumbered, borrower: eid(4), due: 10_000 },
+            &[(2, 2)],
+            504,
+        ),
+        Err(RejectionCode::ObjectLocked)
+    );
+}
+
+/// Negative: an object of another domain cannot be lent (INV-10). Kills the
+/// domain gate of `apply_lend`.
+#[test]
+fn a_loan_of_a_foreign_domain_object_is_refused() {
+    let mut ctx = Ctx::new();
+    let foreign = ObjectId::from_bytes([77u8; 32]);
+    ctx.state.objects.insert(
+        foreign,
+        ValueObject {
+            id: foreign,
+            asset: asset(),
+            amount: Quantity::new(5),
+            owner: eid(2),
+            domain: DomainId::from_bytes([8u8; 32]),
+            lock: None,
+            state: ObjectState::Unspent,
+            created_by: TxId::from_bytes([1u8; 32]),
+            index: 0,
+        },
+    );
+    assert_eq!(
+        ctx.at(TxBody::Lend { object: foreign, borrower: eid(3), due: 10_000 }, &[(2, 2)], 500),
+        Err(RejectionCode::DomainMismatch)
+    );
+}
+
+/// The loans registry is part of the state commitment: it round-trips through
+/// the canonical encoding, and it changes the commitment. Kills the `State`
+/// codec mutants that drop the field (the decode would report a missing field)
+/// or forget it in `encode`.
+#[test]
+fn the_loans_registry_round_trips_and_changes_the_commitment() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let before = ctx.state.commitment();
+    ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 10_000 }, &[(2, 2)], 500)
+        .unwrap();
+    assert_ne!(before, ctx.state.commitment(), "the debt is part of the state");
+    let bytes = ctx.state.to_bytes();
+    let back = State::from_bytes(&bytes).expect("the state decodes");
+    assert_eq!(back, ctx.state);
+    assert_eq!(back.loans[&o].due, 10_000);
+}

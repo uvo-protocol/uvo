@@ -101,7 +101,7 @@ Command -- the gate, with the parallel-jobs option used for this run:
   node scripts/check-mutants.mjs --jobs 6
 
 Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
-`target` directory. Runtime: **14m for the whole 14-file scope** (parallelised
+`target` directory. Runtime: **18m for the whole 14-file scope** (parallelised
 with `--jobs 6`; the serial run is several times that). Source: a local gate run
 on 2026-12-10 -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
@@ -109,15 +109,15 @@ this section against.
 
 Summary line (verbatim):
 
-  730 mutants tested in 14m: 657 caught, 73 unviable
+  756 mutants tested in 18m: 682 caught, 74 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 730
-    caught    : 657
+    generated : 756
+    caught    : 682
     missed    : 0
-    unviable  : 73
+    unviable  : 74
     timeout   : 0
 
   check-mutants: PASS - every generated mutant was caught.
@@ -125,14 +125,14 @@ The wrapper's own summary (verbatim), and its exit status:
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 730   | mutants the tool created from the 14 files in the scope           |
-| caught    | 657   | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 756   | mutants the tool created from the 14 files in the scope           |
+| caught    | 682   | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
-| unviable  | 73    | the mutated code did not compile (not a test-quality signal)      |
+| unviable  | 74    | the mutated code did not compile (not a test-quality signal)      |
 | timeout   | 0     | no mutant exceeded the 120 s bound                                |
 
-Mutation score (caught / viable mutants) = **657 / 657 = 100 %**. Counting the
-73 unviable mutants as generated code, 657 / 730 = 90.0 % of all mutants were
+Mutation score (caught / viable mutants) = **682 / 682 = 100 %**. Counting the
+74 unviable mutants as generated code, 682 / 756 = 90.2 % of all mutants were
 caught.
 
 The 73 unviable mutants are all the same mutator family -- "replace the body
@@ -160,6 +160,18 @@ unchanged at 73, so every one of the six is pinned by a test. The code the wave
 added is `apply_pledge` and the `encumbrance_prelude` it shares with LEASE, the
 `PledgeToOwner` rejection code, the `TxBody::Pledge` codec arms and the `pledge`
 scenario op.
+
+The LEND wave (GD-0009) added 26 more on the same day -- 730 / 657 → **756 /
+682**, with the unviable count moving 73 → 74 -- so 25 of the 26 are pinned by
+tests on the first run. It is the largest wave of this family and the first whose
+state encoding changed: `apply_lend`, `discharge_repaid_loans` (the repayment
+rule inside `apply_transfer`), the four codes (`ObjectOnLoan`, `LendToOwner`,
+`LoanDue`, `BorrowerInDefault`), the `Loan` record and its `is_defaulted`
+predicate, the `TxBody::Lend` codec arms, the eleventh `State` field and the
+`lend` scenario op. The 13 tests added to
+`crates/uvo-execution/tests/invariants.rs`, the `Loan` round-trip in
+`crates/uvo-ownership` and the codec cases in
+`crates/uvo-transaction/tests/mutation_coverage.rs` pin them.
 
 The 683 generated mutants include the **22 the BURN/CONSUME wave added**
 (GD-0004): `apply_burn`, `apply_consume`, `resolve_destroyable`, the
@@ -202,13 +214,13 @@ totals, each from its own run:
 | 3 | + `uvo-authority`, `uvo-transaction` | 361 | 318 | 43 | 0 |
 | 4 | + `uvo-format` | 173 | 167 | 6 | 0 |
 | 5 | + `uvo-hide`, the CLI | 109 | 88 | 21 | 0 |
-| all | the 14 files, the gate itself | 730 | 657 | 73 | 0 |
+| all | the 14 files, the gate itself | 756 | 682 | 74 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever
 the covered code changes; the value above is the 2026-12-10 run, re-measured
-after the LEASE (GD-0007) and PLEDGE (GD-0008) waves added code to
-`uvo-execution`, `uvo-transaction` and the CLI. The date, the numbers and the size of the scope are
+after the LEASE (GD-0007), PLEDGE (GD-0008) and LEND (GD-0009) waves added code
+to `uvo-execution`, `uvo-transaction`, `uvo-state` and the CLI. The date, the numbers and the size of the scope are
 checked against `docs/mutation-latest.json` by `scripts/check-mutation-doc.mjs`
 in CI, so this table cannot drift from the recorded run unnoticed.
 

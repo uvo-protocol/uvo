@@ -200,6 +200,7 @@ fn instruction_name(body: &TxBody) -> &'static str {
         TxBody::Exchange { .. } => "exchange",
         TxBody::Lease { .. } => "lease",
         TxBody::Pledge { .. } => "pledge",
+        TxBody::Lend { .. } => "lend",
     }
 }
 
@@ -340,6 +341,13 @@ fn body_json(body: &TxBody) -> String {
         TxBody::Pledge { object, pledgee } => {
             format!("{{\"kind\":\"pledge\",\"object\":\"{object}\",\"pledgee\":\"{pledgee}\"}}")
         }
+        TxBody::Lend {
+            object,
+            borrower,
+            due,
+        } => format!(
+            "{{\"kind\":\"lend\",\"object\":\"{object}\",\"borrower\":\"{borrower}\",\"due\":{due}}}"
+        ),
     }
 }
 
@@ -687,6 +695,14 @@ mod tests {
             }),
             "pledge"
         );
+        assert_eq!(
+            instruction_name(&TxBody::Lend {
+                object: ObjectId::from_bytes([1u8; 32]),
+                borrower: entity(3),
+                due: 1000
+            }),
+            "lend"
+        );
     }
 
     #[test]
@@ -739,6 +755,18 @@ mod tests {
             format!(
                 "{{\"kind\":\"pledge\",\"object\":\"{}\",\"pledgee\":\"{}\"}}",
                 ObjectId::from_bytes([8u8; 32]),
+                entity(3),
+            )
+        );
+        assert_eq!(
+            body_json(&TxBody::Lend {
+                object: ObjectId::from_bytes([9u8; 32]),
+                borrower: entity(3),
+                due: 4096
+            }),
+            format!(
+                "{{\"kind\":\"lend\",\"object\":\"{}\",\"borrower\":\"{}\",\"due\":4096}}",
+                ObjectId::from_bytes([9u8; 32]),
                 entity(3),
             )
         );

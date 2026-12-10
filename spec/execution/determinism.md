@@ -264,6 +264,10 @@ without extending the spec.
 | `LeaseExpired` | INV-13 | a `Lease`'s term is not strictly in the future at `tx.timestamp` (a lease is time-bounded). |
 | `LeaseToOwner` | INV-13 | a `Lease` names the object's own owner as the lessee (a lease must name a counterparty). |
 | `PledgeToOwner` | INV-13 | a `Pledge` names the object's own owner as the pledgee (a pledge must name a counterparty). |
+| `ObjectOnLoan` | INV-13 | a `Lend` names an object that is already the subject of an outstanding loan (one loan per object at a time). |
+| `LendToOwner` | INV-13 | a `Lend` names the object's own owner as the borrower (a loan must name a counterparty). |
+| `LoanDue` | INV-13 | a `Lend`'s due date is not strictly in the future at `tx.timestamp` (a loan is time-bounded). |
+| `BorrowerInDefault` | INV-13 | the borrower of a `Lend` already holds an outstanding loan whose due date has arrived (`due <= tx.timestamp`). |
 | `ZeroAmount` | INV-01 / INV-04 | a quantity is zero where a positive amount is required (an issue amount, or a transfer output amount). |
 
 Notes on the mapping:
