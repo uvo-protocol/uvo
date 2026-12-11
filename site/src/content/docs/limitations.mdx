@@ -155,14 +155,18 @@ is a "TODO" — these are facts about the current state.**
   decision, not an engineering default; the article numbers are now quoted from the
   regulation's own text in `docs/legal/mica-classification-brief.md`, which makes
   **no** classification and grants **no** permission to mint.
-- **The documentation site address is configured; no clearance does.** The address
-  `uvo.apps.codwen.com` is set in the site build, but its **DNS record does not
-  exist** — the host serves nothing (the zone is served by Cloudflare, GD-0015:
-  `Resolve-DnsName` answers "DNS name does not exist"). Creating it needs a
-  credential that can write DNS for that zone, and the agent holds none: the
-  Brivio OAuth session in `~/.brivio/config.json` carries no `dns:read`/`dns:write`
-  scope, and the `wrangler` Cloudflare session carries only `zone:read` and expired
-  on 2026-11-11. No trademark clearance is held either.
+- **The documentation site address is live; no clearance is.** The address
+  `uvo.apps.codwen.com` is set in the site build and, since 2026-12-11, the host
+  both resolves and serves the site: the zone (Cloudflare, GD-0015) carries a
+  proxied `CNAME uvo.apps → uvo-8v0.pages.dev` whose origin is a Cloudflare Pages
+  project holding the static build, and the address answers `200` over HTTPS with
+  a `301` from `http://` (all measured on 2026-12-11). No credential on this
+  machine can write that zone — the Brivio OAuth session in
+  `~/.brivio/config.json` carries no `dns:read`/`dns:write` scope, and the
+  `wrangler` Cloudflare session carries only `zone:read` and expired on
+  2026-11-11 — so the record was created in the owner's own Cloudflare dashboard
+  session rather than by the agent's own credentials. **No trademark clearance is
+  held**: publishing the address does not clear the name (OWN-1).
 
 ## What is demonstrated
 

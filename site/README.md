@@ -15,6 +15,26 @@ pnpm preview    # serve the built output
 Use `pnpm` (the rest of `E:\gh` does). `pnpm install` is the only install step;
 there is no other build input.
 
+## Publish it
+
+The site is published to **Cloudflare Pages**, project `uvo` (account
+`7942d4ad172e1f27f69a007ee67026fc`), and served at `https://uvo.apps.codwen.com`
+through one record in the `codwen.com` zone: `CNAME uvo.apps →
+uvo-8v0.pages.dev`, proxied. The Pages custom domain owns the certificate, so no
+separate TLS step exists.
+
+```
+pnpm gen-status                     # only when a source document changed
+pnpm build                          # static output in dist/
+npx wrangler pages deploy dist --project-name uvo
+```
+
+That command needs a Cloudflare credential carrying `pages:write`; the stored
+`wrangler` session on this machine is expired, so a publish is either run after
+`npx wrangler login` or carried out in the dashboard (Workers & Pages → `uvo` →
+Create deployment → upload a zip of `dist/`). The dashboard flow is what created
+the project on 2026-12-11 and needs no local credential.
+
 ## Content is derived — keep it in sync
 
 Nothing on this site is a primary source. Every page mirrors a document in the
@@ -63,5 +83,6 @@ package.json         astro + @astrojs/starlight
   recorded **UNVERIFIED** by the 2026-12-11 register reading (see
   `../docs/limitations.md`). The `site` value in `astro.config.mjs` is the public
   address of this site: `https://uvo.apps.codwen.com` (a Codwen-managed
-  subdomain, owner decision 2026-12-10), to be replaced when a canonical domain
-  is chosen. Change it there and here together.
+  subdomain, owner decision 2026-12-10), live since 2026-12-11 and to be replaced
+  when a canonical domain is chosen. Change it there, here, and in the `codwen.com`
+  zone's record together.
