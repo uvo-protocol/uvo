@@ -40,12 +40,13 @@ not a category.
 | **WP-8** | **owner / external** — only the durability half closed (`uvo-storage`) | (1) a third-party cryptographic audit, **not commissioned**; (2) hardware key protection; (3) an operated key-transparency log with a co-signing witness | the owner (commissioning the audit), an engineering slice (hardware key), an operator (the log) |
 | **WP-9** | **owner / counsel** — the address is configured in `site/astro.config.mjs` **and is live**: the zone carries `CNAME uvo.apps → uvo-8v0.pages.dev` (proxied) and the host answers `200` over HTTPS (measured 2026-12-11). The DNS half is **done** | a trademark attorney's clearance of "UVO" in Nice classes 9/36/42 on a reading that includes USPTO and WIPO (OWN-1). Creating the record itself needed no credential from the machine — the Brivio OAuth session has **no `dns:read`/`dns:write`** and the `wrangler` session has only `zone:read` and expired 2026-11-11 — so it was created in the owner's own Cloudflare dashboard session | counsel (clearance), the owner (coexist vs rename) |
 | **WP-10** | **counsel / owner** — deliberately nothing: no coin, no policy, no validator set | a MiCA classification of a described future unit (GD-0002's precondition) and a monetary policy chosen with counsel | counsel (classification), the owner (the policy) |
+| **OWN-1** | **counsel** — open and unadvanced: a reading of the public registers found **no** Kia "UVO" mark in Nice classes 9/36/42, but classes 9 and 42 are crowded with `…UVO…` marks, and USPTO/WIPO were unreachable to a non-browser client (recorded **UNVERIFIED**) | a trademark attorney's clearance opinion on a complete register reading; the evidence gathered so far is `docs/legal/trademark-search-OWN-1.md` | counsel (the opinion); the coexist-versus-rename choice is the owner's |
 
 The two engineering rows above (WP-2, WP-7) are dormant by decision, not stalled:
 GD-0012 records that no order of work is committed to, and a prototype is not a
-commitment to build a network. The rows held by the owner (WP-8) and by
-owner/counsel (WP-9, WP-10) cannot be advanced from this repository. WP-9's one
-mechanical step — creating the DNS record — was taken on 2026-12-11 in the
-owner's own Cloudflare dashboard session, because no credential on this machine
-carries `dns:write`; the address now serves the site, and what remains on that
-row is counsel's clearance.
+commitment to build a network. The rows held by the owner (WP-8), by
+owner/counsel (WP-9, WP-10) and by counsel (OWN-1) cannot be advanced from this
+repository. WP-9's one mechanical step — creating the DNS record — was taken on
+2026-12-11 in the owner's own Cloudflare dashboard session, because no credential
+on this machine carries `dns:write`; the address now serves the site, and what
+remains on that row, and on OWN-1, is counsel's clearance.
