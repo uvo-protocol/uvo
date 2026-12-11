@@ -15,5 +15,5 @@
     "fuzz": 10
   },
   "surfacesCommand": "node scripts/check-mutants-surfaces.mjs",
-  "surfacesSource": "CI run 48088674843, job 'mutation testing, out-of-workspace surfaces (blocking)'"
+  "surfacesSource": "local run 2026-12-11, confirmed against CI run 48088674843: benchmarks 82 generated (64 caught, 0 missed, 18 unviable), sdk/wasm 57 (56/0/1), fuzz 10 (10/0/0), 5.2m, SURFACES_EXIT=0"
 }
