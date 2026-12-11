@@ -1499,4 +1499,298 @@ mod tests {
         assert_eq!(Ratio::default(), Ratio::new(0, 1));
         assert!(Ratio::default().is_zero());
     }
+
+    // -----------------------------------------------------------------------
+    // The crate-private engine helpers and the run driver's counters, pinned.
+    //
+    // `select_inputs`, `transfer_body` and `build_adversary` are not exported,
+    // and `Driver::record` is only reachable through `run`; these unit tests
+    // reach them directly, so every comparison and arithmetic operator in them
+    // has a falsifiable, frozen assertion behind it.
+    // -----------------------------------------------------------------------
+
+    use uvo_value::ValueObject;
+
+    fn sim_domain() -> DomainId {
+        DomainId::from_bytes([9u8; 32])
+    }
+
+    fn class_of(symbol: &str, issuer: Option<EntityId>) -> AssetClassId {
+        AssetClass::derive_id(symbol, 0, issuer, sim_domain())
+    }
+
+    fn make_object(
+        id: u8,
+        owner: EntityId,
+        asset: AssetClassId,
+        amount: u128,
+        state: ObjectState,
+    ) -> (ObjectId, ValueObject) {
+        let oid = ObjectId::from_bytes([id; 32]);
+        (
+            oid,
+            ValueObject {
+                id: oid,
+                asset,
+                amount: Quantity::new(amount),
+                owner,
+                domain: sim_domain(),
+                lock: None,
+                state,
+                created_by: TxId::from_bytes([0u8; 32]),
+                index: 0,
+            },
+        )
+    }
+
+    #[test]
+    fn select_inputs_pins_the_predicate_and_the_cover() {
+        let me = EntityId::from_bytes([2u8; 32]);
+        let other = EntityId::from_bytes([3u8; 32]);
+        let c1 = class_of("TEST", Some(EntityId::from_bytes([1u8; 32])));
+        let c2 = class_of("FREE", None);
+
+        // (a) Nothing owned by `me` of `c1` that is unspent: a spent object, a
+        //     wrong-class object and another owner's object must all be
+        //     excluded. Relaxing either `&&` to `||` matches one of them.
+        let mut state = State::new(sim_domain());
+        for (id, owner, asset, st) in [
+            (1u8, me, c1, ObjectState::Spent),
+            (2u8, me, c2, ObjectState::Unspent),
+            (3u8, other, c1, ObjectState::Unspent),
+        ] {
+            let (oid, object) = make_object(id, owner, asset, 5, st);
+            state.objects.insert(oid, object);
+        }
+        assert_eq!(
+            select_inputs(&state, me, c1, 1),
+            None,
+            "only owner==me AND asset==c1 AND unspent may match"
+        );
+
+        // (b) The scan accumulates until the cover is reached, then stops.
+        let mut state = State::new(sim_domain());
+        let (a, oa) = make_object(1, me, c1, 5, ObjectState::Unspent);
+        let (b, ob) = make_object(2, me, c1, 5, ObjectState::Unspent);
+        state.objects.insert(a, oa);
+        state.objects.insert(b, ob);
+        assert_eq!(select_inputs(&state, me, c1, 8), Some((vec![a, b], 10)));
+        // No partial cover, and a zero request is refused outright.
+        assert_eq!(select_inputs(&state, me, c1, 11), None);
+        assert_eq!(select_inputs(&state, me, c1, 0), None);
+    }
+
+    #[test]
+    fn transfer_body_omits_a_zero_change_output() {
+        let me = EntityId::from_bytes([2u8; 32]);
+        let you = EntityId::from_bytes([3u8; 32]);
+        let c1 = class_of("TEST", Some(EntityId::from_bytes([1u8; 32])));
+        let mut state = State::new(sim_domain());
+        let (oid, object) = make_object(1, me, c1, 100, ObjectState::Unspent);
+        state.objects.insert(oid, object);
+
+        // Exact cover: change == 0, so exactly one output (a `>= 0` guard adds a
+        // spurious zero-amount change output).
+        let (body, total) = transfer_body(&state, c1, me, you, 100).expect("covered");
+        assert_eq!(total, 100);
+        match body {
+            TxBody::Transfer {
+                inputs, outputs, ..
+            } => {
+                assert_eq!(inputs, vec![oid]);
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].to, you);
+                assert_eq!(outputs[0].amount.value(), 100);
+            }
+            _ => panic!("expected a transfer body"),
+        }
+
+        // Over-cover: the change output is present, after the payment.
+        let (body, total) = transfer_body(&state, c1, me, you, 30).expect("covered");
+        assert_eq!(total, 100);
+        match body {
+            TxBody::Transfer { outputs, .. } => {
+                assert_eq!(outputs.len(), 2);
+                assert_eq!(outputs[0].to, you);
+                assert_eq!(outputs[0].amount.value(), 30);
+                assert_eq!(outputs[1].to, me);
+                assert_eq!(outputs[1].amount.value(), 70);
+            }
+            _ => panic!("expected a transfer body"),
+        }
+    }
+
+    fn over_limit_mandate(principal: EntityId, delegate: EntityId, asset: AssetClassId) -> Mandate {
+        Mandate {
+            id: MandateId::ZERO,
+            principal,
+            delegate,
+            permissions: vec![Permission::Transfer],
+            // limit 10, so the over-limit amount is exactly 11.
+            limit: Some(Quantity::new(10)),
+            asset: Some(asset),
+            domain: sim_domain(),
+            recipients: Recipient::Any,
+            valid_from: 0,
+            expires_at: None,
+            nonce: 1,
+            delegatable: false,
+            parent: None,
+        }
+        .with_id()
+    }
+
+    #[test]
+    fn build_adversary_pins_the_mandate_over_limit_object() {
+        let p = EntityId::from_bytes([2u8; 32]);
+        let t = EntityId::from_bytes([3u8; 32]);
+        let c1 = class_of("TEST", Some(EntityId::from_bytes([1u8; 32])));
+        let c2 = class_of("FREE", None);
+        let m = over_limit_mandate(p, t, c1);
+
+        // (a) The principal owns nothing, so the attempt cannot be built. Each
+        //     object below matches exactly one relaxed `&&`.
+        let mut state = State::new(sim_domain());
+        for (id, owner, asset, st) in [
+            (1u8, t, c1, ObjectState::Unspent),
+            (2u8, t, c2, ObjectState::Unspent),
+            (3u8, t, c2, ObjectState::Spent),
+        ] {
+            let (oid, object) = make_object(id, owner, asset, 11, st);
+            state.objects.insert(oid, object);
+        }
+        state.mandates.insert(m.id, m.clone());
+        assert!(
+            build_adversary(
+                &state,
+                AdversaryKind::MandateOverLimit,
+                &[],
+                &[c1],
+                &[p, t],
+                0,
+                1,
+            )
+            .is_none(),
+            "no principal object exists, so no attempt may be built"
+        );
+
+        // (b) The principal owns exactly `over`: the change is zero, so one
+        //     output (a `>= 0` guard adds a spurious zero change output).
+        let mut state = State::new(sim_domain());
+        let (oid, object) = make_object(4, p, c1, 11, ObjectState::Unspent);
+        state.objects.insert(oid, object);
+        state.mandates.insert(m.id, m.clone());
+        let tx = build_adversary(
+            &state,
+            AdversaryKind::MandateOverLimit,
+            &[],
+            &[c1],
+            &[p, t],
+            0,
+            1,
+        )
+        .expect("the principal's object covers the over-limit amount");
+        match tx.body {
+            TxBody::Transfer {
+                inputs, outputs, ..
+            } => {
+                assert_eq!(inputs, vec![oid]);
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].to, t);
+                assert_eq!(outputs[0].amount.value(), 11);
+            }
+            _ => panic!("expected a transfer body"),
+        }
+    }
+
+    #[test]
+    fn record_pins_the_issue_and_burn_counters() {
+        let issuer = EntityId::from_bytes([1u8; 32]);
+        let to = EntityId::from_bytes([2u8; 32]);
+        let c1 = class_of("TEST", Some(issuer));
+        let c2 = class_of("FREE", None);
+
+        let mut state = State::new(sim_domain());
+        state.register_asset(AssetClass::new("TEST", 0, Some(issuer), sim_domain()));
+        state.register_asset(AssetClass::new("FREE", 0, None, sim_domain()));
+        for id in [issuer, to] {
+            state.identities.insert(
+                id,
+                IdentitySnapshot {
+                    root: root_of(id),
+                    devices: vec![device_of(id)],
+                    epoch: 0,
+                },
+            );
+        }
+        let mut driver = Driver {
+            domain: sim_domain(),
+            // A class that is never issued, so an `issued >= 0` mutant would
+            // create a spurious zero entry for it.
+            classes: vec![(c1, Some(issuer)), (c2, None)],
+            actors: vec![issuer, to],
+            rng: SplitMix64::new(0),
+            nonce: 0,
+            state,
+            trace: Vec::new(),
+            accepted: Vec::new(),
+            issued: BTreeMap::new(),
+            burned: BTreeMap::new(),
+        };
+        let issuer_signs = || {
+            vec![SignerRef {
+                identity: issuer,
+                device: device_of(issuer),
+            }]
+        };
+
+        // Two issues accumulate the issued counter and never touch burned.
+        driver
+            .record(
+                0,
+                TxBody::Issue {
+                    asset: c1,
+                    to,
+                    amount: Quantity::new(500),
+                },
+                issuer_signs(),
+            )
+            .expect("issue applies");
+        driver
+            .record(
+                1,
+                TxBody::Issue {
+                    asset: c1,
+                    to,
+                    amount: Quantity::new(500),
+                },
+                issuer_signs(),
+            )
+            .expect("issue applies");
+        assert_eq!(driver.issued.get(&c1), Some(&1000));
+        assert_eq!(
+            driver.issued.get(&c2),
+            None,
+            "a class that never issued must not gain a zero entry"
+        );
+        assert!(driver.burned.is_empty(), "issuing burns nothing");
+
+        // A burn captures the supply decrease exactly.
+        let object = *driver
+            .state
+            .objects
+            .keys()
+            .next()
+            .expect("an object exists");
+        assert_eq!(
+            driver.state.objects.get(&object).expect("object").amount.value(),
+            500
+        );
+        driver
+            .record(2, TxBody::Burn { objects: vec![object] }, issuer_signs())
+            .expect("burn applies");
+        assert_eq!(driver.burned.get(&c1), Some(&500));
+        assert_eq!(driver.burned.get(&c2), None);
+        assert_eq!(driver.issued.get(&c1), Some(&1000));
+    }
 }

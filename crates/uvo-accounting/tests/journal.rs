@@ -439,3 +439,49 @@ fn unbalanced_is_rejected() {
     ];
     assert_eq!(assert_balanced(&balanced, asset()), Ok(()));
 }
+
+// The accumulators are pinned exactly: `class_net` sums every entry of the class
+// (30 + 12 − 5 = 37), so a `checked_sub`/skip mutant is caught by value.
+#[test]
+fn class_net_accumulates_every_entry_exactly() {
+    let mk = |identity: u8, kind: AccountKind, delta: i128| JournalEntry {
+        account: Account {
+            identity: eid(identity),
+            class: asset(),
+            kind,
+        },
+        delta,
+    };
+    let entries = [
+        mk(2, AccountKind::Asset, 30),
+        mk(3, AccountKind::Asset, 12),
+        mk(1, AccountKind::Liability, -5),
+    ];
+    assert_eq!(class_net(&entries, asset()), Ok(37));
+    assert_eq!(
+        assert_balanced(&entries, asset()),
+        Err(AccountingError::Unbalanced {
+            class: asset(),
+            net: 37,
+        })
+    );
+}
+
+// `balance_sheet` accumulates every holder's position and derives equity as the
+// exact residual: three holders, assets 400 + 250 + 350 = 1000 = liabilities.
+#[test]
+fn balance_sheet_accumulates_every_holder_exactly() {
+    let mut ctx = Ctx::new();
+    ctx.issue(2, 400);
+    ctx.issue(3, 250);
+    ctx.issue(5, 350);
+    assert_eq!(
+        balance_sheet(&ctx.state, asset()).unwrap(),
+        BalanceSheet {
+            class: asset(),
+            assets: 1000,
+            liabilities: 1000,
+            equity: 0,
+        }
+    );
+}

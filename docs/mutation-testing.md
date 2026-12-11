@@ -70,6 +70,12 @@ run, record it and let the guard tell you which statement is still behind:
   `uvo-format`, `uvo-hide`) and the CLI's three sources (`main.rs`, `genesis.rs`,
   `conformance.rs`). Only library and binary sources: the tests are the oracle
   that must catch each mutant, so mutating them would prove nothing.
+  The two 2026-12-11 economic-engine crates (`uvo-sim`, `uvo-accounting`) are
+  NOT in the recorded scope yet: their internals are pinned by exact frozen-value
+  tests and a narrowed run over them reports 237 mutants / 0 missed
+  (`node scripts/check-mutants.mjs -F "uvo-sim|uvo-accounting"`), but folding them
+  into the single full-scope run is a separate ~60-minute quiet-machine
+  re-measurement, so the recorded totals stay coherent at 14 targets until then.
 - `test_package` is **deliberately NOT set**. It runs ONE package's tests for
   EVERY mutant, which is wrong the moment the scope spans more than one crate;
   with it unset, cargo-mutants runs the tests of the package each mutant belongs

@@ -28,11 +28,15 @@
 # glob below belongs to a crate whose mutation score is 0 missed.
 #
 # The 2026-12-11 economic-engine crates `crates/uvo-sim` and
-# `crates/uvo-accounting` are NOT listed yet: their core is tested (determinism,
-# conservation, golden traces, the R1-R9 posting rules) but their metric/PRNG
-# internals (`Metrics::from_trace`, `SplitMix64`, `concentration`) are not yet
-# pinned, so a run over them reports survivors. They are covered by
-# `cargo test --workspace`; include them here once their golden tests land.
+# `crates/uvo-accounting` are NOT listed here yet, although their internals are
+# now pinned: `SplitMix64`, `RejectionKey`, `Metrics::from_trace`,
+# `Metrics::rejected_by`, `concentration` and the accounting accumulators are
+# covered by exact frozen-value tests in `crates/uvo-sim/tests/simulation.rs` and
+# `crates/uvo-accounting/tests/journal.rs`, and a narrowed run over them reports
+# `node scripts/check-mutants.mjs -F "uvo-sim|uvo-accounting"` -> 237 mutants,
+# 0 missed. They join `examine_globs` the next time the single FULL-scope run is
+# re-measured (the recorded totals in docs/mutation-latest.json stay coherent at
+# the 14-file scope until then).
 examine_globs = [
   "crates/uvo-execution/src/lib.rs",
   "crates/uvo-types/src/lib.rs",
