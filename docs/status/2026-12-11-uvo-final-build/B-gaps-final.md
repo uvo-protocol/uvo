@@ -50,6 +50,7 @@ the implementation evidence is the round's commits.
 | G-D5 | third-party cryptographic audit | An external engagement; not engineering. |
 | G-D6 / G-D7 | trust-model profiles; threat-model bridge mitigations | Layered on the network/consensus + cross-domain finality (G-S1/G-S2/G-S3). |
 | G-D8 | DNS record for `uvo.apps.codwen.com` | **Not created**; the address is configured in the site build. Blocked on a production Brivio key with `dns:write` — the available credential is a sandbox key refused with `403 SCOPE_REQUIRED: Missing required scope: dns:read`. |
+| G-D8 | DNS record for `uvo.apps.codwen.com` | **Not created**; the address is configured in the site build, and `Resolve-DnsName` answers "DNS name does not exist". Re-measured 2026-12-11: no credential on the machine can write it — the Brivio OAuth session (`~/.brivio/config.json`) carries no `dns:read`/`dns:write`, and the `wrangler` Cloudflare session carries only `zone:read` and expired 2026-11-11. Needs a Brivio session/key with `dns:write`, a Cloudflare token with Zone → DNS → Edit, or the owner creating it in the console. |
 | G-X1 | `E:\gh\axiom\AGENTS.md` is a TODO template | A trust-surface edit needs an owner ticket. |
 | G-X3 | codai `packages/uvo-*` value/ledger/settlement | A separate, owner-gated programme (ADR 0016 Decision 2). The read-only verifier half already ships. |
 

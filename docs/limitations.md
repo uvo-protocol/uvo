@@ -188,8 +188,11 @@ below is a "TODO" — these are facts about the current state.
 - **The documentation site address is configured; no clearance does.** The address
   `uvo.apps.codwen.com` is set in the site build, but its **DNS record does not
   exist** — the host serves nothing (the `codwen.com` zone is served by Cloudflare
-  nameservers, GD-0015). Creating the record needs a production Brivio key with
-  `dns:write`, which the agent does not hold; no trademark clearance is held either.
+  nameservers, GD-0015: `Resolve-DnsName` answers "DNS name does not exist").
+  Creating it needs a credential that can write DNS for that zone, and the agent
+  holds none: the Brivio OAuth session in `~/.brivio/config.json` carries no
+  `dns:read`/`dns:write` scope, and the `wrangler` Cloudflare session carries only
+  `zone:read` and expired on 2026-11-11. No trademark clearance is held either.
 
 ## What is demonstrated
 

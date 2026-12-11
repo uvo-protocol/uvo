@@ -16,10 +16,28 @@ address rather than a canonical domain.
 
 **The site address is `https://uvo.apps.codwen.com`.** It is configured in
 `site/astro.config.mjs`, but its DNS record does **not** exist — the host is not
-reachable and nothing is published there. The only Brivio credential available to
-the agent is a sandbox key without `dns:write`, so creating the record needs a
-production Brivio key with `dns:write` or the owner; the `codwen.com` zone is
-served by Cloudflare nameservers.
+reachable and nothing is published there: `Resolve-DnsName uvo.apps.codwen.com`
+answers "DNS name does not exist". The `codwen.com` zone is served by Cloudflare
+(`bonnie.ns.cloudflare.com`, `joaquin.ns.cloudflare.com`).
+
+**Why the agent cannot create it — measured on 2026-12-11, not assumed.** Two
+credentials exist on the machine and neither can write this record:
+
+1. `~/.brivio/config.json` holds an OAuth session (issuer `https://brivio.ro`).
+  Its granted scopes are `openid profile offline_access contacts:read/…:write
+  invoices:… expenses:… modules:read efactura:read efactura:submit
+  accounting:read payments:… documents:… assistant:… account:…` — **no
+  `dns:read` and no `dns:write`**, so `brivio dns zones` cannot answer and
+  `POST /dns/zones/{id}/records` would be refused (`403 SCOPE_REQUIRED`).
+2. The `wrangler` Cloudflare session (`…\xdg.config\.wrangler\config\
+  default.toml`) carries only `zone:read` — no `dns_records:write` — and
+  expired on 2026-11-11.
+
+Creating the record therefore needs one of: a Brivio session or key that
+**carries `dns:write`** (a `brivio login --device` whose grant includes the DNS
+module, or `brivio api-keys create --scopes dns:write` from such a session), a
+Cloudflare API token with **Zone → DNS → Edit** for `codwen.com`, or the owner
+creating it in the console.
 
 **The premise of OWN-1 could NOT be verified.** A search of the public registers
 on 2026-12-11 found **no** Kia "UVO" mark in Nice classes 9/36/42:
