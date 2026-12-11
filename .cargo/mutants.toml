@@ -28,15 +28,12 @@
 # glob below belongs to a crate whose mutation score is 0 missed.
 #
 # The 2026-12-11 economic-engine crates `crates/uvo-sim` and
-# `crates/uvo-accounting` are NOT listed here yet, although their internals are
-# now pinned: `SplitMix64`, `RejectionKey`, `Metrics::from_trace`,
-# `Metrics::rejected_by`, `concentration` and the accounting accumulators are
-# covered by exact frozen-value tests in `crates/uvo-sim/tests/simulation.rs` and
-# `crates/uvo-accounting/tests/journal.rs`, and a narrowed run over them reports
-# `node scripts/check-mutants.mjs -F "uvo-sim|uvo-accounting"` -> 237 mutants,
-# 0 missed. They join `examine_globs` the next time the single FULL-scope run is
-# re-measured (the recorded totals in docs/mutation-latest.json stay coherent at
-# the 14-file scope until then).
+# `crates/uvo-accounting` ARE included: their PRNG, metric and concentration
+# internals (`SplitMix64`, `RejectionKey`, `Metrics::from_trace`,
+# `Metrics::rejected_by`, `concentration`) and the accounting accumulators
+# (`class_net`, `balance_sheet`, the `post` comparisons) are pinned by exact
+# frozen-value tests in `crates/uvo-sim/tests/simulation.rs` and
+# `crates/uvo-accounting/tests/journal.rs` (narrowed run: 237 mutants, 0 missed).
 examine_globs = [
   "crates/uvo-execution/src/lib.rs",
   "crates/uvo-types/src/lib.rs",
@@ -49,6 +46,8 @@ examine_globs = [
   "crates/uvo-transaction/src/lib.rs",
   "crates/uvo-format/src/lib.rs",
   "crates/uvo-hide/src/lib.rs",
+  "crates/uvo-sim/src/lib.rs",
+  "crates/uvo-accounting/src/lib.rs",
   "apps/uvo-cli/src/main.rs",
   "apps/uvo-cli/src/genesis.rs",
   "apps/uvo-cli/src/conformance.rs",
