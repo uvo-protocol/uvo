@@ -63,8 +63,9 @@ PASS uvo-sdk-node: 30 encoding cases (21 values + 9 bodies) and 20 rejections in
 instructions added to UVO-0005 — BURN (kind 7), CONSUME (8), REDEEM (9),
 EXCHANGE (10), LEASE (11), PLEDGE (12), LEND (13), ATTEST (14) and PROVE (15) —
 which is what every implementation must agree on to derive the same transaction
-id. It is optional: when the file is absent the runner still passes on the other
-two and prints `SKIP uvo-sdk-node: encoding-bodies.json not present in <dir>`.
+id. All three vector files (`encoding.json`, `encoding-bodies.json` and
+`rejections.json`) are **required**: the runner fails loudly if any is missing,
+so a checkout without one of them cannot silently pass.
 
 The same check is available from code:
 
@@ -148,15 +149,13 @@ Each id argument accepts raw `bytes` or a hex string (either case). `amount` is 
 
 ## Conformance runner (`src/index.ts`)
 
-`verifyVectors(directory) -> { passed, failures, counts, skipped }` reads
-`encoding.json`, `encoding-bodies.json` (when present) and `rejections.json` from
-`directory` and checks that every encoding case encodes to its `canonical_hex`
-and reads back to the same value, and that every rejection case is refused by the
-strict decoder. Both the value-level and the body-level encoding cases are
-checked with the same two assertions, so the nine `TxBody` bodies are covered by
-this SDK. `counts` is `{ values, bodies, rejections }` and `skipped` names any
-vector file that was absent (currently only `encoding-bodies.json` can be). The
-module also has a CLI entry that runs it on
+`verifyVectors(directory) -> { passed, failures, counts }` reads `encoding.json`,
+`encoding-bodies.json` and `rejections.json` — all required — from `directory` and
+checks that every encoding case encodes to its `canonical_hex` and reads back to
+the same value, and that every rejection case is refused by the strict decoder.
+Both the value-level and the body-level encoding cases are checked with the same
+two assertions, so the nine `TxBody` bodies are covered by this SDK. `counts` is
+`{ values, bodies, rejections }`. The module also has a CLI entry that runs it on
 `process.argv[2] ?? 'conformance/vectors'`.
 
 ## Scope

@@ -78,8 +78,16 @@ function main() {
   const perImplementation = new Map();
 
   for (const impl of implementations) {
+    // An implementation may declare the vector kinds it handles (default
+    // ["*"]). The harness then only feeds it vectors of those kinds, so a
+    // codec-only binding can be registered without being handed a scenario
+    // file it cannot run.
+    const kinds = impl.kinds ?? ['*'];
+    const applicable = kinds.includes('*')
+      ? vectors
+      : vectors.filter((v) => kinds.includes(v.kind));
     let passedFiles = 0;
-    for (const vector of vectors) {
+    for (const vector of applicable) {
       const outcome = runImplementation(impl, vector.path);
       const ok = outcome.parsed?.passed === true;
       if (ok) passedFiles += 1;
@@ -92,7 +100,7 @@ function main() {
         });
       }
     }
-    perImplementation.set(impl.id, passedFiles);
+    perImplementation.set(impl.id, { passed: passedFiles, total: applicable.length });
   }
 
   let complete = true;
@@ -117,12 +125,12 @@ function main() {
     // `apps/uvo-node` (which reads the last line) and by the per-implementation
     // driver above, which parses each child's stdout the same way.
     process.stdout.write(
-      `${JSON.stringify({ ok, implementations: [...perImplementation].map(([id, n]) => ({ id, passed: n })), vectors: vectors.length, failures })}\n`,
+      `${JSON.stringify({ ok, implementations: [...perImplementation].map(([id, r]) => ({ id, passed: r.passed, total: r.total })), vectors: vectors.length, failures })}\n`,
     );
   } else {
     console.log(`UVO differential conformance: ${vectors.length} vector file(s), ${implementations.length} implementation(s)`);
-    for (const [id, passed] of perImplementation) {
-      console.log(`  ${id}: ${passed}/${vectors.length} vector files passed`);
+    for (const [id, r] of perImplementation) {
+      console.log(`  ${id}: ${r.passed}/${r.total} vector files passed`);
     }
     if (failures.length) {
       console.log('\nFailures:');

@@ -88,7 +88,7 @@
     },
     {
       "id": "UVO-0008",
-      "title": "Network foundation (research note; not built)",
+      "title": "Network foundation (specified; not built)",
       "file": "consensus/network.md",
       "status": "specified",
       "build": "not built"
@@ -119,14 +119,14 @@
       "title": "Economic simulation",
       "file": "economy/simulation.md",
       "status": "specified",
-      "build": "not built"
+      "build": "implemented"
     },
     {
       "id": "UVO-0018b",
       "title": "Accounting profile `Assets = Liabilities + Equity`",
       "file": "economy/accounting.md",
       "status": "specified",
-      "build": "not built"
+      "build": "implemented"
     },
     {
       "id": "UVO-0019",

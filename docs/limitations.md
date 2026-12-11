@@ -12,9 +12,14 @@ below is a "TODO" — these are facts about the current state.
   unaudited at the time of writing.
 - **Pre-1.0 wire formats.** HIDE is pinned to `0.10.0` and its container format
   is a release candidate. A change there is a change UVO must follow.
-- **One suite.** Only signature suite 1 (hybrid Ed25519 + ML-DSA-65) exists. The
-  registry supports adding a suite id, but there is no second suite to migrate
-  to, so agility is a design property, not a demonstrated migration.
+- **One suite, and its combiner is not standardised.** Only signature suite 1
+  (hybrid Ed25519 + ML-DSA-65) exists. The registry supports adding a suite id,
+  but there is no second suite to migrate to, so agility is a design property, not
+  a demonstrated migration. **The Ed25519 + ML-DSA *signature* combiner is
+  HIDE/UVO's own construction, not a standardised scheme** — no IETF/NIST standard
+  defines one (the standardised hybrids, RFC 10024/9954 and SP 800-227, cover key
+  agreement and KEM), and FIPS 204 carries a pending errata record (UVO-0004
+  §3.3, §3.5).
 - **No hardware key protection.** Keys are software; there is no TPM, Keystore,
   Secure Enclave or FIDO2 integration. A stolen seed is a stolen identity.
 - **No forward secrecy by ratchet.** HIDE's forward secrecy is by *erasure* only.
@@ -39,13 +44,31 @@ below is a "TODO" — these are facts about the current state.
 - **No consensus.** There is no conflict resolution between peers; the reference
   implementation is a single-writer local engine.
 - **No network.** No P2P transport, no discovery, no synchronisation, no
-  partition protection. `apps/uvo-node` is not implemented in this phase.
+  partition protection. `apps/uvo-node` is a local, unauthenticated wrapper over
+  the CLI — a service that binds loopback HTTP, **not** a network node (see
+  `apps/uvo-node/README.md`).
 - **No cross-domain finality proofs.** The interoperability specification
   describes per-domain finality and cross-domain duplication prevention, and the
   replay binding to `(domain, chain, entrypoint)` **is** implemented (the domain
-  and chain are inside the hashed transaction body). The finality *proof* between
-  two independent domains is **not** implemented.
-- **No compute market, no order book, no escrow/dispute flow.**
+  and chain are fields 1 and 2 of the hashed transaction body, the instruction is
+  the body in field 5; `Transaction::id`, `crates/uvo-transaction/src/lib.rs`).
+  The finality *proof* between two independent domains is **not** implemented:
+  there is no per-domain finality proof, no duplication guard keyed by source
+  object id and no cross-domain move instruction (UVO-0015).
+- **Atomic local exchange is built; escrow and conditional transfer are not.**
+  Two independent principals can swap value atomically **inside one domain**
+  (`EXCHANGE`/`SWAP`, `TxBody::Exchange`, kind 10, GD-0006;
+  `crates/uvo-execution/src/lib.rs` `apply_exchange`): both legs commit together
+  or the whole transition is refused (INV-06). There is still **no escrow** as a
+  first-class flow, **no conditional transfer** and no dispute flow. Pure custody
+  is expressible with `Lock`/`Unlock`, but a **conditional** settlement a
+  counterparty can rely on is not: it needs a machine-checkable finality rule the
+  counterparty verifies without trusting the operator (UVO-0012 SR-11), which
+  does not exist (UVO-0015).
+- **No settlement into external rails.** There is no bridge to a banking rail or
+  another chain and no ISO 20022 mapping in code (UVO-0012 SR-12); ISO 20022 is
+  noted only as the settlement-domain vocabulary a future profile could map to.
+- **No compute market, no order book, no dispute flow.**
 
 ## Economic engine
 
@@ -91,7 +114,8 @@ below is a "TODO" — these are facts about the current state.
   scope by design: those are the oracles, and mutating them would prove nothing
   about the code they check.
 - **The independent implementations cover the deterministic core and the codec**,
-  not cryptography. They reproduce every economic and encoding vector; signature
+  not cryptography. Three independent implementations (JavaScript, Go, Python)
+  plus three SDK harnesses reproduce every economic and encoding vector; signature
   validity is modelled (a signer is "verified" unless marked otherwise), because
   re-implementing ML-DSA-65 is out of scope for a conformance reference.
 
@@ -100,16 +124,25 @@ below is a "TODO" — these are facts about the current state.
 - **The name "UVO" is provisional.** It collides with an automotive mark. Legal
   clearance in Nice classes 9/36/42 is the owner's decision and is not obtained.
 - **No token, no mainnet, no custody.** The Genesis phase deliberately launches
-  none of these. Any monetary asset and its EU regulatory perimeter (MiCA) is an
-  owner decision, not an engineering default.
+  none of these. Any monetary asset and its EU regulatory perimeter (**MiCA**,
+  Regulation (EU) 2023/1114) is an owner decision, not an engineering default;
+  **the classification is per-unit**, and being a specification does not place
+  units built on it outside ART/EMT/other (UVO-0011 §2.7; the MiCA EUR-Lex text was
+  not fetched, so no article number is quoted).
 
 ## What is demonstrated
 
 For balance, the things that **are** demonstrated by a command:
 
-- the codec produces one canonical encoding and refuses non-canonical input;
+- the codec produces one canonical byte string per value (RFC 8949 §4.2.1 plus
+  UVO's own §4.2.2 choices, UVO-0002 §4.7) and refuses non-canonical input;
 - the engine is deterministic and conserves quantity;
 - the Genesis scenario runs end to end with real hybrid signatures and prints
   `660 + 300 + 40 = 1000`;
-- two independent implementations agree on every frozen vector
-  (`node conformance/harness/run.mjs --require-complete`).
+- three independent implementations (JavaScript, Go, Python) plus three SDK
+  harnesses agree on every frozen vector
+  (`node conformance/harness/run.mjs --require-complete`);
+- the economic simulator runs deterministically
+  (`cargo run -p uvo-cli -- simulate --scenario genesis`, `crates/uvo-sim`), and
+  the accounting projection balances (`cargo test -p uvo-accounting`,
+  `crates/uvo-accounting`);

@@ -1,7 +1,7 @@
 # UVO-0018b — Accounting profile (`Assets = Liabilities + Equity`)
 
 - **ID:** UVO-0018b
-- **Status:** specified
+- **Status:** specified (code built)
 - **Crate(s):** `uvo-state` (`balance_of`), `uvo-value` (`AssetClass`,
   `ValueObject`), `uvo-execution` (`apply`, `delta`, `RejectionCode`)
 - **Depends on:** UVO-0001, UVO-0001b, UVO-0005, UVO-0011, UVO-0018
@@ -116,11 +116,11 @@ a `MUST`; deviations are profile bugs, not choices.
   no liability entry is unbalanced and is a defect.
 - **R5 — Burn, consume and redeem are symmetric destruction** (the engine
   instructions are **built**, GD-0004 and GD-0005; this profile's journal entries
-  are not). A `Burn`/`Consume`/`Redeem` MUST post `−amount` to the holder's asset
+  are built too). A `Burn`/`Consume`/`Redeem` MUST post `−amount` to the holder's asset
   account and `+amount` (debit) to the issuer's liability account, so the
   liability shrinks with the asset. `B = amount` in the quantity law (UVO-0011
   §2.4). The engine implements the destruction; the two journal entries above are
-  this profile's mapping and remain unbuilt.
+  this profile's mapping and are built.
 - **R6 — Balance after every step.** After every applied transaction, for every
   class, `Σ deltas = 0` MUST hold as a **hard** check (INV-19). A non-zero sum is
   a conservation bug upstream, never a tolerated state.
@@ -218,14 +218,18 @@ accounting lens. Note that no step ever carried a liability delta except the
 
 ## 6. Testability
 
-The profile is falsifiable by one assertion per state, and the engine already
-provides the objects it needs. A conforming implementation MUST be able to run:
+The profile is falsifiable by one assertion per state, and it ships its own
+covering suite over the engine's objects. A conforming implementation MUST be
+able to run:
 
 ```
+cargo test -p uvo-accounting
 cargo test -p uvo-execution --test invariants
 ```
 
-and MUST pass the two named tests (`docs/invariants-status.md`, INV-19):
+and MUST pass the profile's `journal` suite
+(`crates/uvo-accounting/tests/journal.rs`) plus the two named engine tests
+(`docs/invariants-status.md`, INV-19):
 
 - **Positive — `inv19_accounting_positive`:** for a transaction the engine
   accepts, the signed per-class delta sum is exactly `0`

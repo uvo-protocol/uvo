@@ -22,9 +22,16 @@ Fill this from `codwen perf` (one `| <lane> | <seconds> |` row per lane). It is 
 detector compares against; leave a lane out until it has a real measurement — an invented number is worse
 than an empty cell.
 
-| lane       | seconds | note |
-| ---------- | ------- | ---- |
-| pre-commit |         |      |
+| lane        | seconds | note |
+| ----------- | ------- | ---- |
+| spec-status | 0.33    | `node scripts/check-spec-status.mjs` (a repository gate, not one of the four budget lanes) — measured 2026-12-11 on the development machine (Windows 11, PowerShell 7), **warm cache**; a cold CI run will be slower. |
+
+The four budget lanes (`pre-commit`, `pre-push`, CI pull-request, CI main) are **hook/CI** lanes and
+are **not** recorded yet: a real hook/CI run is needed to time them, so per the rule above each stays
+out until it has a measurement. `spec-status` is the one repository-local gate timed in this pass; the
+differential conformance harness (`node conformance/harness/run.mjs --require-complete`) was started
+but had not returned within the bounded wait, so no figure is recorded for it — an unmeasured cell
+beats a guessed one.
 
 ```bash
 codwen perf --root <repo>            # each lane's wall time against its baseline

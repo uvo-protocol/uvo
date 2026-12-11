@@ -435,6 +435,123 @@ pub fn check_no_amplification(parent: &Mandate, child: &Mandate) -> Result<(), D
     Ok(())
 }
 
+/// The default maximum delegation-chain depth the evaluator enumerates.
+///
+/// The chain is the claimed mandate plus every ancestor reached through
+/// `parent` links, up to the root principal (the first mandate with no parent).
+/// A chain deeper than this is refused with [`ChainDeny::DepthExceeded`] rather
+/// than silently truncated: an unbounded walk costs work the caller cannot
+/// bound, and a truncated walk could hide an amplification above the cut.
+pub const MAX_MANDATE_CHAIN_DEPTH: usize = 16;
+
+/// Why a full delegation-chain check failed.
+///
+/// Distinct from [`DenyReason`], which explains one mandate's refusal: these
+/// describe a *chain* that does not hold together end to end.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ChainDeny {
+    /// A mandate named as a `parent` link is not present in the supplied pool.
+    MissingAncestor,
+    /// A link in the chain carried no signature.
+    UnsignedLink,
+    /// A hop is not yet valid at the requested time (`valid_from > now`).
+    NotYetValid,
+    /// A hop is at or past its expiry at the requested time.
+    Expired,
+    /// The union of scopes/limits would grow down the chain (INV-17) at this hop.
+    Amplification(DenyReason),
+    /// A sub-mandate's principal is not its parent's delegate.
+    BrokenLinkage,
+    /// The chain revisits a mandate (a `parent` cycle).
+    Cycle,
+    /// The chain is deeper than the permitted maximum.
+    DepthExceeded,
+}
+
+/// Enumerate and verify the **whole** delegation chain of `claimed`, walking
+/// from the claimed mandate up to the root principal.
+///
+/// `pool` MUST contain every ancestor reached through `parent` links; entries
+/// not on the chain are ignored. `now` is the caller-supplied logical time used
+/// to check validity at every hop.
+///
+/// The chain is accepted only when, at **every** hop:
+///
+/// - the linked ancestor exists in `pool` and every link carries a signature
+///   ([`ChainDeny::MissingAncestor`], [`ChainDeny::UnsignedLink`]);
+/// - the mandate is valid at `now` ([`ChainDeny::NotYetValid`],
+///   [`ChainDeny::Expired`]);
+/// - the sub-mandate does not amplify its direct parent
+///   ([`ChainDeny::Amplification`], INV-17) and its principal is the parent's
+///   delegate ([`ChainDeny::BrokenLinkage`]).
+///
+/// Checking no-amplification pairwise at every hop is sufficient for the whole
+/// chain: permission-subsethood, the limit bound and the expiry bound are each
+/// transitive, so the union of scopes and the limit never grow down the chain.
+///
+/// Returns the chain ordered from the claimed mandate to the root principal, or
+/// the first violation. Uses [`MAX_MANDATE_CHAIN_DEPTH`]; see
+/// [`verify_delegation_chain_bounded`] to supply an explicit depth.
+pub fn verify_delegation_chain(
+    claimed: &SignedMandate,
+    pool: &[SignedMandate],
+    now: u64,
+) -> Result<Vec<MandateId>, ChainDeny> {
+    verify_delegation_chain_bounded(claimed, pool, now, MAX_MANDATE_CHAIN_DEPTH)
+}
+
+/// [`verify_delegation_chain`] with an explicit maximum depth.
+///
+/// `max_depth` is the greatest number of mandates the chain (the claimed
+/// mandate included) may contain. A chain that would exceed it is refused with
+/// [`ChainDeny::DepthExceeded`].
+pub fn verify_delegation_chain_bounded(
+    claimed: &SignedMandate,
+    pool: &[SignedMandate],
+    now: u64,
+    max_depth: usize,
+) -> Result<Vec<MandateId>, ChainDeny> {
+    let mut chain: Vec<MandateId> = Vec::new();
+    let mut current: &SignedMandate = claimed;
+    loop {
+        // Bound the walk before recording one more hop. `==` on a length that
+        // grows by exactly one each iteration is exact and cannot mask a cycle.
+        if chain.len() == max_depth {
+            return Err(ChainDeny::DepthExceeded);
+        }
+        if current.signature.is_none() {
+            return Err(ChainDeny::UnsignedLink);
+        }
+        if now < current.mandate.valid_from {
+            return Err(ChainDeny::NotYetValid);
+        }
+        if let Some(expiry) = current.mandate.expires_at {
+            if now >= expiry {
+                return Err(ChainDeny::Expired);
+            }
+        }
+        chain.push(current.mandate.id);
+        if current.mandate.parent.is_none() {
+            // Reached the root principal: every hop has been verified.
+            return Ok(chain);
+        }
+        let parent_id = current.mandate.parent.expect("checked not none above");
+        let parent = pool
+            .iter()
+            .find(|s| s.mandate.id == parent_id)
+            .ok_or(ChainDeny::MissingAncestor)?;
+        if chain.contains(&parent_id) {
+            return Err(ChainDeny::Cycle);
+        }
+        check_no_amplification(&parent.mandate, &current.mandate)
+            .map_err(ChainDeny::Amplification)?;
+        if current.mandate.principal != parent.mandate.delegate {
+            return Err(ChainDeny::BrokenLinkage);
+        }
+        current = parent;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,23 +1,50 @@
 {
   "apiVersion": "uvo.conformance/v1",
-  "note": "Implementations the differential harness runs against every frozen vector. At least two must be listed for the standard to claim independent agreement.",
+  "note": "Implementations the differential harness runs against every frozen vector. At least two must be listed for the standard to claim independent agreement. An entry may declare `kinds` (default [\"*\"]); the harness only feeds it vectors of those kinds, so a codec-only binding can be registered for `encoding`/`rejections` while a full implementation covers every kind.",
   "implementations": [
     {
       "id": "rust-reference",
       "language": "rust",
       "command": ["cargo", "run", "--quiet", "-p", "uvo-cli", "--", "conformance", "run", "--file"],
       "binEnv": "UVO_CLI_BIN",
-      "binArgs": ["conformance", "run", "--file"]
+      "binArgs": ["conformance", "run", "--file"],
+      "kinds": ["*"]
     },
     {
       "id": "independent-js",
       "language": "javascript",
-      "command": ["node", "conformance/implementations/independent-js/run.mjs"]
+      "command": ["node", "conformance/implementations/independent-js/run.mjs"],
+      "kinds": ["*"]
     },
     {
       "id": "independent-go",
       "language": "go",
-      "command": ["node", "conformance/implementations/independent-go/run.mjs"]
+      "command": ["node", "conformance/implementations/independent-go/run.mjs"],
+      "kinds": ["*"]
+    },
+    {
+      "id": "independent-python",
+      "language": "python",
+      "command": ["python", "conformance/implementations/independent-python/run.py"],
+      "kinds": ["*"]
+    },
+    {
+      "id": "sdk-node",
+      "language": "javascript",
+      "command": ["node", "sdk/node/harness.ts"],
+      "kinds": ["encoding", "rejections"]
+    },
+    {
+      "id": "sdk-python",
+      "language": "python",
+      "command": ["python", "sdk/python/harness.py"],
+      "kinds": ["encoding", "rejections"]
+    },
+    {
+      "id": "sdk-go",
+      "language": "go",
+      "command": ["node", "sdk/go/run.mjs"],
+      "kinds": ["encoding", "rejections"]
     }
   ]
 }

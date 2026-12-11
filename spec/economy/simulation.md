@@ -1,8 +1,8 @@
 # UVO-0018 — Economic simulation
 
 - **ID:** UVO-0018
-- **Status:** specified (code **not built**)
-- **Crate(s):** none built. A harness would reuse `uvo-state` (`State`,
+- **Status:** specified (code built)
+- **Crate(s):** `uvo-sim` (`crates/uvo-sim`) — reuses `uvo-state` (`State`,
   `State::commitment`), `uvo-value` (`AssetClass`, `ValueObject`),
   `uvo-transaction` (`Transaction`), `uvo-execution` (`apply`, `RejectionCode`)
 - **Depends on:** UVO-0001b, UVO-0005, UVO-0011, UVO-0018b
@@ -11,8 +11,9 @@
 **Status note — two axes, both true at once.** On the **spec axis** this
 document is `specified`: an implementer can build to it without guessing, and
 every input, output and assertion below is fixed. On the **code axis** it is
-`not built` — no harness exists in this repository (`spec/README.md`;
-`docs/limitations.md`). Neither fact may be read out of the other.
+**built** — the harness is the crate `crates/uvo-sim`, run with
+`uvo simulate --scenario genesis` (`spec/README.md`; `docs/limitations.md`).
+Neither fact may be read out of the other.
 
 **Normative.** The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are
 interpreted as described in RFC 2119.
@@ -251,8 +252,9 @@ emits; the quantities are the Genesis figures (UVO-0011 §4).
 
 ## 8. Testability — the assertion a future harness MUST make
 
-No code is built, so this section states the exact assertions a future harness
-MUST satisfy; each is falsifiable and MUST fail when its property breaks.
+The harness is built as `crates/uvo-sim` (run it with
+`uvo simulate --scenario genesis`), so this section states the exact assertions
+it MUST satisfy; each is falsifiable and MUST fail when its property breaks.
 
 1. **Identical runs (INV-05).** For a fixed `(seed, config)`:
 

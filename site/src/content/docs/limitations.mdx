@@ -42,7 +42,8 @@ is a "TODO" — these are facts about the current state.**
 - **No consensus.** There is no conflict resolution between peers; the reference
   implementation is a single-writer local engine.
 - **No network.** No P2P transport, no discovery, no synchronisation, no partition
-  protection. `apps/uvo-node` is not implemented in this phase.
+  protection. `apps/uvo-node` is a local, unauthenticated wrapper over the CLI — a
+  service that binds loopback HTTP, not a network node.
 - **No cross-domain finality proofs.** The interoperability specification describes
   per-domain finality and cross-domain duplication prevention, and the replay
   binding to `(domain, chain, entrypoint)` **is** implemented (the domain and chain

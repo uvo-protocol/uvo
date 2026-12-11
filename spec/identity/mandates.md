@@ -277,6 +277,59 @@ scheme enforces its limits and what a delegate may be.
   no EVM and no gas, and it is enforced by the economic engine rather than by an
   account contract.
 
+### 8.1 The W3C Verifiable Credentials interop profile, and the other canonicalisation
+
+A UVO mandate is **not** a W3C Verifiable Credential, and UVO's authority model is
+**not** the VC model. Where UVO must **interoperate** with the W3C ecosystem it
+does so through an interop profile, and that profile must be stated precisely
+because the two models differ in exactly the way that matters:
+
+- **W3C Verifiable Credentials Data Model v2.0** (W3C Recommendation, 15 May 2025,
+  `https://www.w3.org/TR/vc-data-model-2.0/`) defines issuer/holder/subject roles
+  and a *claim of truth* secured by Data Integrity 1.0 or VC-JOSE-COSE. **§5.9
+  ("Authorization")** is explicit that the specification does *"not provide a
+  complete solution for RBAC or ABAC. Authorization is not an appropriate use for
+  this specification without an accompanying authorization framework."* A VC
+  therefore asserts *that a claim is true*; a UVO **mandate** asserts *authority
+  over value* under UVO's own framework — which is precisely the "accompanying
+  authorization framework" VC §5.9 says VC does not supply. UVO's mandate **is**
+  that framework; a VC, at most, **carries** a mandate's body in the interop
+  profile.
+- **The other canonicalisation.** If a UVO surface is expressed as a VC/JSON-LD
+  graph, that graph is canonicalised and signed with **RDF Dataset Canonicalization
+  1.0 (RDFC-1.0)** — the W3C Recommendation of 21 May 2024, successor to URDNA2015,
+  `https://www.w3.org/TR/rdf-canon/` — **not** with UVO's deterministic CBOR. "One
+  canonical encoding" is true **only inside UVO's CBOR** (`spec/value/binary.md`);
+  it is **not** a claim that every UVO-adjacent surface uses one canonical form.
+  The interop profile names RDFC-1.0 as *its* canonicalisation and does not pretend
+  CBOR applies there.
+- **Status lists and unlinkability.** VC 2.0 §4.10 requires that status lists
+  *"MUST NOT enable tracking of individuals."* A UVO interop profile that carries
+  `credentialStatus` inherits that duty; UVO's own revocation (State, §7) has no
+  per-credential "phoning home" and no status-list dependence.
+
+### 8.2 Versus AP2, x402 and ERC-4337 — where the authority lives
+
+The §8 table records the comparison; the two points that must not be lost:
+
+- **Versus AP2 (Google Agent Payments Protocol, 16 September 2025).** AP2's
+  *Mandate* is a set of **verifiable credentials** (Intent / Cart / Payment) signed
+  through a purchase flow on card rails, bound to A2A/MCP. UVO's mandate is a
+  **state-transition authority object**, monetary-neutral and rail-independent,
+  enforced by a deterministic ledger; the sub-mandate graph and the cumulative
+  spend accumulator are first-class. AP2 is payments-centric; UVO is a value model,
+  not a payments flow.
+- **Versus x402 / ERC-4337.** x402 (HTTP-402 revival, Coinbase,
+  `https://x402.org/`) authorises **one payment per request** with no delegation
+  and no delegate identity distinct from the payer; ERC-4337 session keys
+  (`https://eips.ethereum.org/EIPS/eip-4337`) achieve time-windows and per-token
+  caps through **chain-specific contract code**, with signatures bound to `chainid`
+  and the `EntryPoint` against replay. UVO makes the object **portable,
+  rail-agnostic and deterministic** (no EVM, no gas), and puts the replay binding
+  into the **canonical signed payload itself** (`spec/value/binary.md`, UVO-0012),
+  not into an EIP convention layered over a chain. Both x402 and ERC-4337 settle
+  *under* a UVO mandate; neither is UVO's authority model.
+
 ---
 
 ## 9. Rejection codes
@@ -317,6 +370,18 @@ INV-17):
 - `spec/identity/hide-profile.md` (UVO-0004) — the hybrid signature and the
   `UVO/1.0 mandate` context.
 - `spec/execution/determinism.md` (UVO-0005b) — why `evaluate` is pure.
+- `spec/value/binary.md` (UVO-0002) — the canonical signed payload the replay
+  binding lives in.
+- W3C **Verifiable Credentials Data Model v2.0** (Recommendation, 15 May 2025,
+  `https://www.w3.org/TR/vc-data-model-2.0/`) — the interop profile and the §5.9
+  "Authorization" limit (§8.1).
+- W3C **RDF Dataset Canonicalization** (RDFC-1.0 / URDNA2015, Recommendation,
+  21 May 2024, `https://www.w3.org/TR/rdf-canon/`) — the *other* canonicalisation
+  a VC/JSON-LD surface uses (§8.1).
+- **Google AP2** — Agent Payments Protocol, 16 September 2025 (§8.2).
+- **x402** (`https://x402.org/`) and **ERC-4337**
+  (`https://eips.ethereum.org/EIPS/eip-4337`) — the agent-payment and
+  account-abstraction neighbours (§8.2).
 - `docs/invariants-status.md` — INV-09, INV-16, INV-17 and their tests.
 - `docs/related-work.md` — the full prior-art positioning (AP2, x402, ERC-4337,
   and the rest).

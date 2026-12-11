@@ -1,0 +1,21 @@
+[package]
+name = "uvo-sim"
+description = "UVO-0018 — the deterministic, offline economic simulation harness: same config in, same trace out, no clock, no I/O, no float."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+uvo-types.workspace = true
+uvo-format.workspace = true
+uvo-crypto.workspace = true
+uvo-value.workspace = true
+uvo-authority.workspace = true
+uvo-transaction.workspace = true
+uvo-state.workspace = true
+uvo-execution.workspace = true
+
+[lints]
+workspace = true

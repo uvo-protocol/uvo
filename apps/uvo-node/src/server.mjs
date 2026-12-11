@@ -18,7 +18,7 @@
 //   UVO_NODE_HOST  (optional) listen host, default 127.0.0.1.
 //   UVO_NODE_PORT  (optional) listen port, default 8787.
 
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -44,6 +44,99 @@ const CLI_TIMEOUT_MS = 15_000;
 // Generous: the harness may fall back to `cargo run`, which compiles the reference.
 const HARNESS_TIMEOUT_MS = 600_000;
 const MAX_BODY_BYTES = 64 * 1024;
+
+/// Run a child process ASYNCHRONOUSLY so it never blocks the HTTP event loop.
+///
+/// This is the whole point of the service being usable while a long conformance
+/// run is in flight: `spawnSync` freezes the Node process (and therefore every
+/// other request, including `/health` and `/v1/specs`) until the child exits,
+/// whereas `spawn` yields to the loop and lets concurrent requests be served.
+///
+/// The resolved shape mirrors `child_process.spawnSync` so the callers below are
+/// unchanged: on success `{ error: null, status, signal, stdout, stderr }`; on a
+/// spawn failure, a timeout or a `maxBuffer` overflow `error` is set (with
+/// `status: null`), exactly as `spawnSync` reports those conditions. A bounded
+/// `timeoutMs` always terminates a runaway child (SIGTERM, then SIGKILL).
+function runChild(bin, args, opts = {}) {
+  const { cwd, timeoutMs, maxBuffer } = opts;
+  return new Promise((resolvePromise) => {
+    let child;
+    try {
+      child = spawn(bin, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      resolvePromise({ error: asError(error), status: null, signal: null, stdout: '', stderr: '' });
+      return;
+    }
+
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let overflow = false;
+    let timedOut = false;
+    let settled = false;
+
+    const killTimer =
+      timeoutMs && timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            child.kill('SIGTERM');
+            // Escalate if the child ignores SIGTERM, so the bound is real.
+            const force = setTimeout(() => child.kill('SIGKILL'), 2_000);
+            force.unref?.();
+          }, timeoutMs)
+        : null;
+
+    const onData = (stream, chunk) => {
+      if (stream === 'out') {
+        stdoutBytes += chunk.length;
+        stdoutChunks.push(chunk);
+        if (maxBuffer && stdoutBytes > maxBuffer) overflow = true;
+      } else {
+        stderrBytes += chunk.length;
+        stderrChunks.push(chunk);
+        if (maxBuffer && stderrBytes > maxBuffer) overflow = true;
+      }
+      if (overflow && !timedOut) child.kill('SIGKILL');
+    };
+
+    child.stdout?.on('data', (chunk) => onData('out', chunk));
+    child.stderr?.on('data', (chunk) => onData('err', chunk));
+
+    const finish = (code, signal) => {
+      if (settled) return;
+      settled = true;
+      if (killTimer) clearTimeout(killTimer);
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8');
+      const stderr = Buffer.concat(stderrChunks).toString('utf8');
+      if (timedOut) {
+        const error = new Error(`child process timed out after ${timeoutMs} ms`);
+        error.code = 'ETIMEDOUT';
+        resolvePromise({ error, status: null, signal, stdout, stderr });
+        return;
+      }
+      if (overflow) {
+        const error = new Error(`child process output exceeded maxBuffer of ${maxBuffer} bytes`);
+        error.code = 'ENOBUFS';
+        resolvePromise({ error, status: null, signal, stdout, stderr });
+        return;
+      }
+      resolvePromise({ error: null, status: code, signal, stdout, stderr });
+    };
+
+    child.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      if (killTimer) clearTimeout(killTimer);
+      resolvePromise({ error: asError(error), status: null, signal: null, stdout: '', stderr: '' });
+    });
+    child.on('close', (code, signal) => finish(code, signal));
+  });
+}
+
+function asError(value) {
+  return value instanceof Error ? value : new Error(String(value));
+}
 
 if (!CLI_BIN) {
   process.stderr.write(
@@ -72,10 +165,9 @@ function sendJson(res, status, body) {
 }
 
 /// Run `uvo --version` and report whether the binary is reachable.
-function cliProbe() {
-  const result = spawnSync(CLI_BIN, ['--version'], {
-    encoding: 'utf8',
-    timeout: CLI_TIMEOUT_MS,
+async function cliProbe() {
+  const result = await runChild(CLI_BIN, ['--version'], {
+    timeoutMs: CLI_TIMEOUT_MS,
     maxBuffer: 1 << 20,
   });
   if (result.error) {
@@ -89,13 +181,12 @@ function cliProbe() {
 }
 
 /// Run the differential harness and return its JSON verdict (if any).
-function runHarness({ requireComplete }) {
+async function runHarness({ requireComplete }) {
   const args = [HARNESS_FILE, '--json'];
   if (requireComplete) args.push('--require-complete');
-  const result = spawnSync(process.execPath, args, {
+  const result = await runChild(process.execPath, args, {
     cwd: REPO_ROOT,
-    encoding: 'utf8',
-    timeout: HARNESS_TIMEOUT_MS,
+    timeoutMs: HARNESS_TIMEOUT_MS,
     maxBuffer: 64 * 1024 * 1024,
   });
   if (result.error) {
@@ -170,7 +261,7 @@ async function handle(req, res) {
     if (method !== 'GET') {
       return sendJson(res, 405, { error: 'method not allowed', path: pathname, allow: 'GET' });
     }
-    const probe = cliProbe();
+    const probe = await cliProbe();
     return sendJson(res, probe.ok ? 200 : 503, {
       service: 'uvo-node',
       kind: KIND,
@@ -214,7 +305,7 @@ async function handle(req, res) {
     } catch (error) {
       return sendJson(res, error.status ?? 400, { error: String(error.message ?? error) });
     }
-    const outcome = runHarness({ requireComplete: body.requireComplete === true });
+    const outcome = await runHarness({ requireComplete: body.requireComplete === true });
     if (!outcome.spawned) {
       return sendJson(res, 502, {
         error: 'failed to launch the conformance harness',

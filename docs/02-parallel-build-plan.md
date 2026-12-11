@@ -45,7 +45,7 @@ Dispatch in ONE block; each writer owns a disjoint directory under `spec/` and `
 | S1.4 Instructions & VM | `spec/execution/*.md` | the economic instruction set (reconcile the two op lists into ONE registry), determinism rules (`F(S,T)=S'`), no floats, no external reads |
 | S1.5 Objects/ownership | `spec/value/objects.md` | object identity (`EntityId, AssetClassId, ObjectId, StateHash, DomainId`), the **owned vs shared** decision, rights/constraints/encumbrance model |
 | S1.6 Mandates | `spec/identity/mandates.md` | UVO-0009 AI mandates: fields, scoping, expiry, revocation; a comparison table vs AP2 / ERC-4337 |
-| S1.7 Consensus & domains | `spec/consensus/*.md` | UVO-0007 finality, UVO-0010 domains, UVO-0008 network (research note for now; not built in Genesis) |
+| S1.7 Consensus & domains | `spec/consensus/*.md` | UVO-0007 finality, UVO-0010 domains, UVO-0008 network (specified; not built in Genesis) |
 | S1.8 Interop/settlement | `spec/interoperability/*.md` | UVO-0012 atomic exchange + UVO-0015: per-domain finality proofs, cross-domain duplication prevention, replay binding to `(domain,chain,entrypoint)`; profile Interledger |
 | S1.9 Economy | `spec/economy/*.md` | UVO-0011 monetary models (no policy chosen), UVO-0018 simulation, accounting profile (`Assets=Liabilities+Equity`) |
 | S1.10 Threat/trust model | `docs/threat-model.md`, `docs/trust-model.md` | the full threat register + mitigations + what is NOT protected; trust assumptions per profile |

@@ -229,6 +229,37 @@ supply cap, decimals, issuer model, and any regulatory classification — as a
 RECOMMENDED practice, not an enforced rule; the protocol enforces only what the
 invariants say.
 
+### 2.7 The EU regulatory perimeter (MiCA) — per-unit, never pre-classified
+
+A unit built **on** UVO can be a regulated crypto-asset in the EU, and UVO cannot
+and does not decide that. The relevant frame:
+
+- **Regulation (EU) 2023/1114 (MiCA)** — the *Markets in Crypto-Assets
+  Regulation* (CELEX `32023R1114`, `https://eur-lex.europa.eu/eli/reg/2023/1114/oj`)
+  — sorts crypto-assets into **ART** (asset-referenced tokens), **EMT** (e-money
+  tokens) and **other crypto-assets**, and imposes a **CASP** authorisation regime.
+  Its duties attach to *offerors, issuers and service providers*.
+- **ESMA** — *Markets in Crypto-Assets Regulation (MiCA)*,
+  `https://www.esma.europa.eu/esmas-activities/digital-finance-and-innovation/markets-crypto-assets-regulation-mica`
+  — the regulation *"entered into force in June 2023"*; ESMA maintains the
+  **Interim MiCA Register** and is completing Level 2/3 measures and
+  white-paper/order-book **data standards**. ESMA notes the white papers in its
+  register *"have not been reviewed or approved by any competent authority."*
+
+**The rule UVO MUST respect.** Being a *specification* does **not** place units
+built on it outside MiCA. MiCA's duties attach to *offerors/issuers/CASPs*, and a
+neutral format is not itself an offer — but the **classification of any given unit
+(ART / EMT / other) is a per-unit legal determination**, not a property of the
+specification. UVO therefore **MUST NOT** pre-classify, and **MUST NOT** claim
+that "because UVO is a spec, anything on it is outside MiCA." Any unit a
+deployment builds on UVO passes through this document (§2.1, §2.6) and a legal
+opinion; the spec records the perimeter as a governance input and stops.
+
+**Honesty tag.** The MiCA EUR-Lex text could **not** be fetched during the
+research pass (EUR-Lex extraction failed); the regulation id and the ESMA page
+*were* verified. No MiCA **article number** is quoted here, and none may be until
+the text is read directly.
+
 ---
 
 ## 3. Refusals
@@ -351,6 +382,10 @@ supplying the same `AuthReport` (UVO-0005b §1.3); the frozen vectors are
 - `../../governance/DECISIONS.md` GD-0002, `../../docs/decisions/0002-native-asset-profile.md`
   — the recorded monetary-scope decision.
 - `research/web-research.md` §8.1 (endogenous money), §8.3 (MiCA, TFR).
+- **Regulation (EU) 2023/1114 (MiCA)** (CELEX `32023R1114`,
+  `https://eur-lex.europa.eu/eli/reg/2023/1114/oj`) and the **ESMA** MiCA page
+  (`https://www.esma.europa.eu/esmas-activities/digital-finance-and-innovation/markets-crypto-assets-regulation-mica`)
+  — the EU perimeter, per-unit and not pre-classified (§2.7).
 - `uvo-value::{AssetClass, AssetClass::derive_id}`,
   `uvo-state::{balance_of, total_supply}`,
   `uvo-execution::{apply_issue, apply_transfer, delta, RejectionCode}`.

@@ -40,7 +40,10 @@ Where a test lives:
   the mutation suite (see `docs/limitations.md` for the exact coverage).
 - **proven** — nobody has produced a machine-checked proof (`formal/tla/` holds
   the model of the transition function, not a proof of its refinement). No
-  invariant is marked *proven*.
+  invariant is marked *proven*. The TLA+ model is checked by TLC in CI
+  (`scripts/check-formal.mjs`) and states six of the twenty invariants
+  (INV-01/02/03/04/08/12) over the reachable states of a bounded abstraction — a
+  regression guard on the model, not a proof covering the engine.
 - **not demonstrated** — see `docs/limitations.md`. Several restrictions that a
   reader might assume are present (cross-domain finality proofs, a transparency
   service, a networked consensus) are genuinely absent and are listed there.

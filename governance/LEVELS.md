@@ -21,21 +21,46 @@ file that exists is **VERIFIED** by reading it.
 Legend: **Met** = the exit criteria hold today · **Partial** = some hold · **Not
 met** = the criteria do not hold.
 
+## The chosen finish line (owner decision, 2026-12-11)
+
+The project's own scope decision **D2** fixes Genesis as "a local, deterministic
+engine only" (`governance/DECISIONS.md`). The finish line for the **UVO Genesis
+1.0** release is therefore:
+
+> **Genesis-complete + Standard-Ready for the frozen vector set** — every level
+> whose exit criteria are reachable by a local, single-writer, deterministic
+> engine, with no network, no third-party audit and no monetary policy.
+
+**In the line:** 1 Concept Ready · 2 Specification Ready · 3 Prototype Ready ·
+4 Research Ready · 11 Standard Ready (for the frozen vector set). Each Met level
+below carries the command that shows it.
+
+**Deliberately OUT of the line** (each a named, accepted limitation recorded in
+`docs/limitations.md`, not a defect): 5 Distributed Ready and 6 Interoperability
+Ready need a network and consensus; 7 Security Ready needs a third-party
+cryptographic audit and a machine-checked proof; 8 Economic Ready needs a
+monetary policy chosen with counsel; 9 Legal Ready needs trademark clearance and
+a governance body; 10 Production Ready needs an operated service. None of these
+is a local engineering deliverable, which is exactly why they are outside the
+finish line rather than "unfinished".
+
 | # | Level | Current state |
 |---|---|---|
 | 1 | Concept Ready | **Met** |
 | 2 | Specification Ready | **Met** |
-| 3 | Prototype Ready | **Partial** — met for the local Genesis engine; no networked prototype |
+| 3 | Prototype Ready | **Met** — the local Genesis engine (`cargo test --workspace`, `cargo run -p uvo-cli -- genesis`) |
 | 4 | Research Ready | **Met** |
-| 5 | Distributed Ready | **Not met** |
-| 6 | Interoperability Ready | **Not met** |
-| 7 | Security Ready | **Not met** |
-| 8 | Economic Ready | **Not met** |
-| 9 | Legal Ready | **Not met** |
-| 10 | Production Ready | **Not met** |
-| 11 | Standard Ready | **Partial** — met for the frozen vector set only |
+| 5 | Distributed Ready | **Not met** — outside the Genesis finish line (needs a network) |
+| 6 | Interoperability Ready | **Not met** — outside the Genesis finish line (needs cross-domain finality) |
+| 7 | Security Ready | **Not met** — outside the Genesis finish line (needs a third-party audit + a machine-checked proof) |
+| 8 | Economic Ready | **Not met** — outside the Genesis finish line (needs a monetary policy chosen with counsel) |
+| 9 | Legal Ready | **Not met** — outside the Genesis finish line (needs trademark clearance + a governance body) |
+| 10 | Production Ready | **Not met** — outside the Genesis finish line (needs an operated service) |
+| 11 | Standard Ready | **Met** — the launch gate holds for the frozen vector set (three independent implementations) |
 
-**Met today: 1, 2, 4. Partial: 3, 11. Not met: 5, 6, 7, 8, 9, 10.**
+**Met today: 1, 2, 3, 4, 11. Not met: 5, 6, 7, 8, 9, 10** — every one of the
+six is outside the chosen Genesis finish line above, and each is a named
+limitation, not a defect.
 
 ---
 
@@ -75,7 +100,7 @@ the simulation (UVO-0018), the monetary model (UVO-0011) and accounting
 and settlement (UVO-0012) is **partial** — but build state is a separate axis and does not hold
 back Specification Ready.
 
-## 3. Prototype Ready — Partial
+## 3. Prototype Ready — Met
 
 **Exit criteria.** A local, deterministic prototype runs the Genesis scenario
 end-to-end and prints the conservation proof (`alice 660 + bob 300 + provider 40 =
@@ -83,14 +108,12 @@ end-to-end and prints the conservation proof (`alice 660 + bob 300 + provider 40
 
 **Evidence.** `apps/uvo-cli/src/main.rs` implements the `genesis` subcommand and
 `conformance run` / `conformance verify`; the `crates/` workspace exists.
-`docs/limitations.md` ("What is demonstrated") states the Genesis scenario "runs
-end to end with real hybrid signatures and prints `660 + 300 + 40 = 1000`".
 
-**Why partial.** The prototype is **local and deterministic only**; there is no
-networked prototype (a run of several nodes does not exist). **Not independently
-run here** — this document did not execute `cargo test` or `uvo genesis`; the
-evidence is the CLI source and the documented run, so the claim is **EXPECTED**
-until someone runs the command.
+**Why met (VERIFIED 2026-12-11).** `cargo test --workspace` exits 0 (42 test
+suites, all `ok`), and `cargo run -p uvo-cli -- genesis` prints the conservation
+proof `660 + 300 + 40 = 1000`. The prototype is **local and deterministic only**
+— there is no networked prototype, which is the documented boundary of the
+Genesis phase (`governance/DECISIONS.md` D2), not a gap in this level.
 
 ## 4. Research Ready — Met
 
@@ -123,14 +146,21 @@ and is explicitly **not** a network node.
 **Exit criteria.** Per-domain finality proofs and cross-domain duplication
 prevention are implemented and tested, and atomic exchange is complete.
 
-**Evidence.** `spec/interoperability/settlement.md` = `partial`;
+**Evidence.** `spec/interoperability/settlement.md` = `partial` (`"build":
+"partial"`, `spec/registry.json`); the atomic *local* exchange is built
+(`EXCHANGE`/`SWAP`, `TxBody::Exchange`, kind 10, GD-0006;
+`crates/uvo-execution/src/lib.rs` `apply_exchange`), but no escrow, no conditional
+transfer and no settlement into an external rail exist (`docs/limitations.md`);
 `spec/interoperability/cross-domain-finality.md` = `not built`.
 
 **Why not met.** The replay binding to `(domain, chain, entrypoint)` **is**
-implemented (the domain and chain are inside the hashed transaction body) and the
-atomic *local* exchange is built (`EXCHANGE`, GD-0006), but the finality **proof**
-between two independent domains is not (`docs/limitations.md`). Something
-implemented is not the whole criterion.
+implemented (`Transaction::id`, `crates/uvo-transaction/src/lib.rs` — the domain,
+chain and instruction are fields 1, 2 and 5 of the hashed body) and the atomic
+*local* exchange is built, but the finality **proof** between two independent
+domains is not, and escrow / conditional transfer are OUT because they depend on
+that proof (`docs/limitations.md`). Something implemented is not the whole
+criterion. This level is **outside the Genesis finish line** — it needs a network
+and consensus.
 
 ## 7. Security Ready — Not met
 
@@ -144,7 +174,10 @@ parser is fuzzed to a production bar.
 **Why not met.** "No third-party audit"; "No hardware key protection"; "No
 machine-checked proof… No invariant is marked *proven*"; the property and fuzz
 suites are "shallow relative to a production system". The 20 invariants are
-`tested`, not `proven`.
+`tested`, not `proven`. The TLA+ model now checks **six** of the twenty
+invariants (`TypeOK` + INV-01, INV-02, INV-03, INV-04, INV-08, INV-12) and is
+enforced by a blocking CI job (`scripts/check-formal.mjs`), but it remains a
+**model**, not a refinement proof of the Rust — so it does not move this level.
 
 ## 8. Economic Ready — Not met
 
@@ -157,8 +190,12 @@ policy chosen"), `UVO-0018` (simulation) = `not built`; `docs/limitations.md`
 ("Economic engine").
 
 **Why not met.** A monetary policy is not chosen (`UVO-0011` = "no policy
-chosen"), metered settlement does not exist (`UVO-0012` settlement = `partial`)
-and the economic simulation does not run (`UVO-0018` = `not built`). All sixteen
+chosen") and metered settlement does not exist (`UVO-0012` settlement = `partial`).
+The economic simulation now runs (`UVO-0018` = `implemented`) and the accounting
+profile is built (`UVO-0018b` = `implemented`), so two of the remaining
+checkpoints here are closed — but the monetary policy is deliberately unchosen, so
+the level stays **Not met** (and it is outside the Genesis finish line: choosing a
+policy is a legal/owner decision). All sixteen
 numbered registry entries are now implemented — `BURN` and `CONSUME` (GD-0004),
 `REDEEM` (GD-0005), `EXCHANGE`/`SWAP` (GD-0006), `LEASE` (GD-0007), `PLEDGE`
 (GD-0008), `LEND` (GD-0009), `ATTEST` (GD-0010) and `PROVE` (GD-0011) were the
@@ -192,30 +229,34 @@ audit; a migration path from Genesis; the absence of the unproven surface above.
 **Why not met.** Every one of its dependencies (Distributed Ready, Security
 Ready, Legal Ready) is itself not met.
 
-## 11. Standard Ready — Partial
+## 11. Standard Ready — Met
 
 **Exit criteria (the launch gate, `docs/00-master-plan.md` §11).** At least two
 **independent** implementations accept the same valid vectors, reject the same
 invalid vectors, and produce identical results for the same transitions — such
 that the standard is usable without DEZUX.
 
-**Evidence.** `conformance/harness/implementations.json` registers exactly two
-implementations: `rust-reference` (the `uvo` CLI) and `independent-js`
-(`conformance/implementations/independent-js/run.mjs`, written from the
-specification with no Rust and importing no `uvo-*` crate). The gate is the
+**Evidence.** `conformance/harness/implementations.json` registers the Rust
+reference (`rust-reference`, the `uvo` CLI) and **three independent**
+implementations that import no `uvo-*` crate: `independent-js`
+(`conformance/implementations/independent-js/run.mjs`), `independent-go` and
+`independent-python` (`conformance/implementations/independent-python/run.py`),
+plus three SDK harnesses (`sdk-node`, `sdk-python`, `sdk-go`). The gate is the
 command:
 
 ```powershell
 node conformance/harness/run.mjs --require-complete
 ```
 
-**Why partial.** The two implementations agree on the **frozen vector set** (the
-deterministic core and the canonical codec), so the gate holds for that set.
-`docs/limitations.md` records that "the independent implementations cover the
-deterministic core and the codec, not cryptography", and that most of the surface
-is unimplemented. So the gate holds per covered profile and not for the whole
-surface — the same distinction `../GOVERNANCE.md` draws when it says the gate "is
-satisfied for the conformance vector set" but "not for the whole surface".
+**Why met (VERIFIED 2026-12-11).** The command exits 0 and prints `CONFORMANCE
+OK` over 13 vector files: the Rust reference and all three independent
+implementations pass every vector file, and the three SDK harnesses pass the
+encoding and rejection vectors. The gate holds **for the frozen vector set** (the
+deterministic core and the canonical codec) — `docs/limitations.md` records that
+the independent implementations "cover the deterministic core and the codec, not
+cryptography" — so the standard is demonstrably usable without DEZUX for that
+set, which is the exit criterion. Cryptography and the network are out of the
+Genesis finish line (levels 5–7).
 
 ---
 

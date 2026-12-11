@@ -1014,6 +1014,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
+name = "uvo-accounting"
+version = "0.1.0"
+dependencies = [
+ "uvo-execution",
+ "uvo-state",
+ "uvo-transaction",
+ "uvo-types",
+ "uvo-value",
+]
+
+[[package]]
 name = "uvo-authority"
 version = "0.1.0"
 dependencies = [
@@ -1035,6 +1046,7 @@ dependencies = [
  "uvo-format",
  "uvo-hide",
  "uvo-ownership",
+ "uvo-sim",
  "uvo-state",
  "uvo-storage",
  "uvo-transaction",
@@ -1091,6 +1103,20 @@ dependencies = [
  "uvo-crypto",
  "uvo-format",
  "uvo-types",
+]
+
+[[package]]
+name = "uvo-sim"
+version = "0.1.0"
+dependencies = [
+ "uvo-authority",
+ "uvo-crypto",
+ "uvo-execution",
+ "uvo-format",
+ "uvo-state",
+ "uvo-transaction",
+ "uvo-types",
+ "uvo-value",
 ]
 
 [[package]]

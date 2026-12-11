@@ -1,76 +1,56 @@
 {
   "$schema": "https://standard.codwen.com/schema/codwen.platform.json",
-  "$comment": "The product surface as structured facts. Delete the sections this project does not have - every field is optional and each facet reports only what it is missing. Run `codwen explain product.model` for the shape.",
+  "$comment": "UVO's real surface facts. The public surface is the Astro specification site (site/), deployed at the host in site/astro.config.mjs. The product is a value-object specification with a Rust reference implementation, a CLI and library SDKs; there is no signed-in surface, so identity/roles/tenancy are deliberately absent. The registry hosts are download endpoints, not services UVO operates.",
   "surface": {
-    "public": ["/", "/pricing", "/docs", "/login"],
-    "private": ["/app/*", "/settings/*"],
-    "individual": ["/app/profile", "/app/sessions"],
-    "shared": ["/app/workspace/*"],
-    "classification": ["public", "internal", "personal"]
-  },
-  "identity": {
-    "methods": ["passkey", "password", "oidc"],
-    "providers": ["google", "github"],
-    "mfa": ["totp", "recovery-codes"],
-    "session": "httpOnly-cookie",
-    "recovery": "verified-email",
-    "issuer": null
-  },
-  "roles": [
-    {
-      "key": "owner",
-      "label": "Owner",
-      "screens": ["*"],
-      "permissions": ["*"],
-      "enforcedBy": "server"
-    },
-    {
-      "key": "member",
-      "label": "Member",
-      "screens": ["/app/*"],
-      "permissions": ["read", "write"],
-      "enforcedBy": "server"
-    },
-    {
-      "key": "viewer",
-      "label": "Viewer",
-      "screens": ["/app/*"],
-      "permissions": ["read"],
-      "enforcedBy": "server"
-    }
-  ],
-  "tenancy": {
-    "model": "shared-schema",
-    "isolateBy": "organization_id",
-    "enforcedBy": ["app-query-helper"],
-    "leakTest": null
+    "public": [
+      "/",
+      "/specifications",
+      "/invariants",
+      "/invariants-status",
+      "/conformance",
+      "/conformance-results",
+      "/limitations"
+    ],
+    "classification": ["public", "internal"]
   },
   "domains": [
     {
-      "host": "app.example.com",
-      "purpose": "console",
+      "host": "uvo.apps.codwen.com",
+      "purpose": "docs",
       "env": "prod",
       "canonical": true
     },
     {
-      "host": "api.example.com",
-      "purpose": "api",
-      "env": "prod",
-      "canonical": true
+      "host": "crates.io",
+      "purpose": "download",
+      "env": "prod"
     },
     {
-      "host": "example.com",
-      "purpose": "marketing",
-      "env": "prod",
-      "canonical": true,
-      "redirectFrom": ["www.example.com"]
+      "host": "registry.npmjs.org",
+      "purpose": "download",
+      "env": "prod"
+    },
+    {
+      "host": "pypi.org",
+      "purpose": "download",
+      "env": "prod"
     }
   ],
-  "stores": [],
-  "routes": {
-    "manifest": null,
-    "convention": "filesystem app-router",
-    "protectedGlob": ["/app/**"],
-    "deepLinks": []
-  }
+  "stores": [
+    {
+      "surface": "crates",
+      "store": "crates",
+      "status": "planned"
+    },
+    {
+      "surface": "npm",
+      "store": "npm",
+      "status": "planned"
+    },
+    {
+      "surface": "pypi",
+      "store": "pypi",
+      "status": "planned"
+    }
+  ]
 }

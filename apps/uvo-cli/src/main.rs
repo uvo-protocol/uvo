@@ -16,6 +16,7 @@
 
 mod conformance;
 mod genesis;
+mod simulate;
 
 use clap::{Parser, Subcommand};
 use std::process::ExitCode;
@@ -41,6 +42,8 @@ enum Command {
         #[command(subcommand)]
         what: StateCommand,
     },
+    /// Run the deterministic economic simulator (UVO-0018).
+    Simulate(simulate::SimulateArgs),
 }
 
 #[derive(Subcommand)]
@@ -118,6 +121,16 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             },
+        },
+        Command::Simulate(args) => match simulate::run_simulate(&args) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("simulate failed: {error}");
+                ExitCode::FAILURE
+            }
         },
         Command::State { what } => match what {
             StateCommand::Commitment { file } => {

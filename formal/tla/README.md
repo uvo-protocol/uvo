@@ -3,7 +3,7 @@
 `UvoTransition.tla` is a small, bounded **TLA+** model of the UVO economic
 transition function `F(S, T) = S'` — the part of the protocol implemented in
 `crates/uvo-execution/src/lib.rs`. Its job is to state, as machine-checkable
-safety predicates, five of the twenty invariants listed in
+safety predicates, six of the twenty invariants listed in
 [`docs/invariants-status.md`](../../docs/invariants-status.md).
 
 > **This is a MODEL, not a proof.** TLC checks the invariants over every
@@ -51,6 +51,14 @@ A violation prints a concrete counterexample trace and stops.
 Java 11 or newer is required. The check is finite because every set the model
 draws from is a definition inside the module.
 
+The same check runs as a blocking CI gate: the `formal` job in
+`.github/workflows/ci.yml` runs `node scripts/check-formal.mjs`. That script
+locates `tla2tools.jar` (an explicit `$UVO_TLA2TOOLS_JAR`, then
+`.copilot-tmp/tla2tools.jar`, then a per-machine cache it downloads into
+otherwise), copies the module and config into a temporary directory — so TLC's
+`states/` metadata never dirties the tree — and fails (exit 1) unless TLC
+reports `No error has been found.` and `0 states left on queue.`
+
 ## What the model does
 
 - **State** — the real fields plus ghost records that turn the transitional
@@ -67,6 +75,7 @@ draws from is a definition inside the module.
   - `appliedCount` — GHOST: how often each tx id was applied (INV-12).
   - `issuers` — GHOST: the `(asset, identity)` pairs that issued (INV-04).
   - `badTrust` — GHOST: actions whose signer was not trusted (INV-08).
+  - `unauthorized` — GHOST: actions whose signer was not authorised (INV-03).
 
 - **Operations** (`Next`):
   - `Issue` — mirrors `apply_issue`: only the asset's issuer, a positive amount,
@@ -82,8 +91,12 @@ draws from is a definition inside the module.
     INV-08 is deliberately exempt for this operation, as in the Rust.
 
 - **Invariants** — `TypeOK`, `Inv01Conservation`, `Inv02NoDoubleSpend`,
-  `Inv04IssuerOnly`, `Inv08TrustedDevice`, `Inv12NoReplay`, listed under
-  `INVARIANTS` in the config.
+  `Inv03Authorised`, `Inv04IssuerOnly`, `Inv08TrustedDevice`, `Inv12NoReplay`,
+  listed under `INVARIANTS` in the config. `Inv03Authorised` is the ghost-checked
+  form of INV-03: `Authorised(owner, sid, sdev)` mirrors the Rust
+  `identity_authorised` for a `Transfer` (the owner, or a mandated delegate,
+  signing with a trusted device), and each of the four operations records into
+  `unauthorized` whenever its authorisation condition would not hold.
 
 ## Bounds
 
@@ -103,8 +116,8 @@ space was searched.
 - **No monetary precision.** Amounts are a tiny finite set, not `u128`.
 - **No locks, expiry, mandate limits, multi-signer or multi-owner transfers.**
   These are in the Rust tests, not in the model.
-- **Not all twenty invariants.** INV-03, 05–07, 09–11, 13–20 are not modelled;
-  they are covered by `crates/uvo-execution/tests/invariants.rs`.
+- **Not all twenty invariants.** INV-05–07, 09–11, 13–20 are not modelled; they
+  are covered by `crates/uvo-execution/tests/invariants.rs`.
 
 ## A modelling lesson recorded here
 

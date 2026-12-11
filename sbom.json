@@ -1,0 +1,54 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-11T00:00:00Z",
+    "tools": [
+      {
+        "vendor": "UVO",
+        "name": "hand-maintained-sbom",
+        "version": "0.1.0"
+      }
+    ],
+    "component": {
+      "type": "application",
+      "bom-ref": "uvo@0.1.0",
+      "name": "uvo",
+      "version": "0.1.0",
+      "description": "UVO (Unified Value Object) - reference implementation of the UVO specification.",
+      "licenses": [
+        { "license": { "id": "Apache-2.0" } }
+      ],
+      "externalReferences": [
+        { "type": "vcs", "url": "https://github.com/uvo-protocol/uvo" },
+        { "type": "website", "url": "https://uvo.apps.codwen.com" }
+      ]
+    }
+  },
+  "components": [
+    { "type": "library", "bom-ref": "pkg:cargo/uvo-types@0.1.0", "group": "uvo-protocol", "name": "uvo-types", "version": "0.1.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/uvo-format@0.1.0", "group": "uvo-protocol", "name": "uvo-format", "version": "0.1.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/uvo-crypto@0.1.0", "group": "uvo-protocol", "name": "uvo-crypto", "version": "0.1.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/uvo-hide@0.1.0", "group": "uvo-protocol", "name": "uvo-hide", "version": "0.1.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/uvo-value@0.1.0", "group": "uvo-protocol", "name": "uvo-value", "version": "0.1.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/uvo-ownership@0.1.0", "group": "uvo-protocol", "name": "uvo-ownership", "version": "0.1.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/uvo-authority@0.1.0", "group": "uvo-protocol", "name": "uvo-authority", "version": "0.1.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/uvo-transaction@0.1.0", "group": "uvo-protocol", "name": "uvo-transaction", "version": "0.1.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/uvo-execution@0.1.0", "group": "uvo-protocol", "name": "uvo-execution", "version": "0.1.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/uvo-state@0.1.0", "group": "uvo-protocol", "name": "uvo-state", "version": "0.1.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/uvo-storage@0.1.0", "group": "uvo-protocol", "name": "uvo-storage", "version": "0.1.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/hide-identity@0.10.0", "name": "hide-identity", "version": "0.10.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/hide-sign@0.10.0", "name": "hide-sign", "version": "0.10.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/hide-format@0.10.0", "name": "hide-format", "version": "0.10.0", "licenses": [{ "license": { "id": "Apache-2.0" } }] },
+    { "type": "library", "bom-ref": "pkg:cargo/thiserror@2.0.21", "name": "thiserror", "version": "2.0.21", "licenses": [{ "expression": "MIT OR Apache-2.0" }] },
+    { "type": "library", "bom-ref": "pkg:cargo/sha2@0.11.1", "name": "sha2", "version": "0.11.1", "licenses": [{ "expression": "MIT OR Apache-2.0" }] },
+    { "type": "library", "bom-ref": "pkg:cargo/hex@0.4.3", "name": "hex", "version": "0.4.3", "licenses": [{ "expression": "MIT OR Apache-2.0" }] },
+    { "type": "library", "bom-ref": "pkg:cargo/clap@4.6.7", "name": "clap", "version": "4.6.7", "licenses": [{ "expression": "MIT OR Apache-2.0" }] },
+    { "type": "library", "bom-ref": "pkg:cargo/tempfile@3.27.0", "name": "tempfile", "version": "3.27.0", "licenses": [{ "expression": "MIT OR Apache-2.0" }] },
+    { "type": "library", "bom-ref": "pkg:cargo/serde_json@1.0.157", "name": "serde_json", "version": "1.0.157", "licenses": [{ "expression": "MIT OR Apache-2.0" }] },
+    { "type": "library", "bom-ref": "pkg:cargo/proptest@1.11.0", "name": "proptest", "version": "1.11.0", "licenses": [{ "expression": "MIT OR Apache-2.0" }], "scope": "optional" },
+    { "type": "library", "bom-ref": "pkg:npm/astro@7.4.14", "name": "astro", "version": "7.4.14", "licenses": [{ "license": { "id": "MIT" } }] },
+    { "type": "library", "bom-ref": "pkg:npm/%40astrojs/starlight@0.43.2", "name": "@astrojs/starlight", "version": "0.43.2", "licenses": [{ "license": { "id": "MIT" } }] }
+  ]
+}

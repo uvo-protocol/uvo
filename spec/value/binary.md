@@ -6,7 +6,7 @@
 | **Title** | Canonical binary: deterministic CBOR profile, forbidden encodings, sizes |
 | **Status** | implemented |
 | **Normative** | yes |
-| **Depends on** | RFC 8949 §3.1, §3.4.3, §4.2.1, §10 |
+| **Depends on** | RFC 8949 §3.1, §3.4.3, §4.1, §4.2.1, §4.2.2, §4.2.3, §5.4, §5.6.1, §10 |
 | **Code** | `crates/uvo-format` (`Encoder`, `Decoder`, `MapReader`, `CborValue`) |
 | **Vectors** | `conformance/vectors/encoding.json`, `conformance/vectors/rejections.json` |
 | **Invariants** | INV-15 (binary representation compatibility) |
@@ -18,10 +18,22 @@ is the encoding a signature is made over, the encoding a state commitment is
 taken over, and the encoding two independent implementations must reproduce
 byte-for-byte.
 
-The profile is **deterministic CBOR** as defined by RFC 8949 §4.2.1 ("Core
-Deterministic Encoding Requirements"). UVO adopts that profile in full and adds
-the size limits in §8. The key words **MUST**, **MUST NOT**, **SHOULD** and
-**MAY** are to be interpreted as described in RFC 2119.
+The profile is **deterministic CBOR**: the **core deterministic encoding
+requirements** of RFC 8949 §4.2.1 ("Core Deterministic Encoding Requirements"),
+which UVO adopts in full, **plus** UVO's own explicit answer to every choice that
+RFC 8949 §4.2.2 ("Additional Deterministic Encoding Considerations") leaves to the
+application (§4.7), **plus** the size limits in §8. The key words **MUST**,
+**MUST NOT**, **SHOULD** and **MAY** are to be interpreted as described in RFC
+2119.
+
+RFC 8949 §4.2.1 states *requirements a protocol may adopt*; it does **not** by
+itself yield one byte string. RFC 8949 §4.1 ("Preferred Serialization") says
+*"the present specification does not put the burden of enforcing this preference
+on either the encoder or decoder."* **UVO adds that enforcement as its own
+normative obligation** (§4.7, §6): a UVO encoder emits only the preferred form and
+a UVO decoder **MUST** refuse anything that is not already canonical. The single
+canonical byte string is therefore the joint result of §4.2.1 **and** the UVO
+decisions in §4.7–§4.9 below — not of §4.2.1 alone.
 
 A producer **MUST** emit only the canonical form. A consumer **MUST** refuse any
 input that is not already canonical. "Round-trip" therefore means:
@@ -195,6 +207,82 @@ A decoded byte string **MUST** contain exactly one CBOR value and nothing after
 it. The decoder tracks its offset and, on completion, requires
 `position == input.len()`. Any trailing byte is refused as
 `NonCanonical("trailing bytes after the top-level value")`.
+
+### 4.7 The RFC 8949 §4.2.2 choices UVO makes explicit (C-10)
+
+RFC 8949 §4.2.2 ("Additional Deterministic Encoding Considerations") states that
+several decisions are left to the application to make explicit — §4.2.1 alone
+does not settle them, so a protocol that adopted only §4.2.1 could produce more
+than one byte string for the same value. UVO fixes **every** one of them:
+
+| RFC 8949 §4.2.2 choice | UVO's decision | Enforced |
+|---|---|---|
+| Integral-vs-float | **Integers only; no float exists** (`0x01` is the only encoding of one). All three float forms (`0xf9`/`0xfa`/`0xfb`) are refused. | §4.4 |
+| Tags present vs absent | **Only tag 2 is permitted**, and only for a value `> u64::MAX` (§4.5); every other tag is refused. | §4.4, §4.5 |
+| Negative zero (`−0.0`) | **Cannot arise** — UVO has no float and no signed quantity (major type 1 is forbidden, §3). | §3, §4.4 |
+| NaN | **Cannot arise** — no float is permitted; RFC 8949's suggested single NaN (`0xf97e00`) is not relevant. | §4.4 |
+| Subnormal numbers | **Cannot arise** — no float is permitted. | §4.4 |
+| Bignum-vs-integer | **Forced, one form per value**: `≤ u64::MAX` is a plain unsigned integer; `> u64::MAX` is tag-2 bignum with a minimal big-endian payload and no leading zero. | §4.5 |
+| Decimal fractions / bigfloats | **Forbidden** — no float, no tag 4 (decimal fraction), no tag 5 (bigfloat); tags are limited to 2. | §4.4 |
+
+Because every §4.2.2 choice is fixed, the same logical value has **exactly one**
+canonical encoding, and a decoder that refuses the non-canonical alternatives is
+the only conforming decoder.
+
+### 4.8 Map-key order is bytewise (§4.2.1), not length-first (§4.2.3) (C-3)
+
+RFC 8949 keeps two map-key orders: the **core** requirement of **§4.2.1** (keys
+sorted in the bytewise lexicographic order of their deterministic encodings) and
+the legacy RFC 7049 order — retained for compatibility as **§4.2.3 "Length-First
+Map Key Ordering"** — in which a shorter key precedes a longer one regardless of
+content. RFC 8949 *"avoids this term ['Canonical']"* precisely because the two
+orders differ.
+
+UVO uses the **§4.2.1 bytewise order only**; the length-first (§4.2.3) order is
+**forbidden**. Stated so no two implementers can choose different orders and
+produce two byte strings for one map: a map sorted length-first is refused exactly
+as any other out-of-order map is (§4.3, C-3).
+
+### 4.9 Security framing (RFC 8949 §10, §5.4, §5.6.1)
+
+The rules above are not cosmetic; each closes a stated security consideration.
+
+- **Malleability.** RFC 8949 §10 notes *"the numeric value … 'one' might be
+  expressed as an integer or a bignum … acceptance or rejection can have security
+  implications."* UVO's forced bignum-vs-integer choice (§4.5) and shortest-header
+  rule (§4.1) remove every such second form, so no integer is malleable. Refusing
+  non-canonical input is exactly what makes a signature over bytes meaningful (§2).
+- **Duplicate map keys.** RFC 8949 §5.6.1 ("Equivalence of Keys") requires that
+  *"A CBOR-based protocol MUST define what to do when a receiving application sees
+  multiple identical keys."* UVO's answer is to **refuse** a map whose keys are not
+  strictly ascending (§4.3, C-3); a duplicate key is never silently last-wins.
+- **Resource limits.** RFC 8949 §10 names decoders a hostile-input surface
+  (resource exhaustion from declared-but-absent lengths). UVO bounds reader work
+  with `MAX_BYTES`/`MAX_ITEMS` (§8) and refuses a length that runs past the input.
+- **Ossification trade-off (deliberate).** RFC 8949 §5.4 warns that treating an
+  unrecognised-but-well-formed item as an error *"can cause ossification and is
+  thus not encouraged."* UVO **takes that trade knowingly**: a canonical decoder
+  refuses every item outside this profile (§4.4) — including future tags and simple
+  values — because a signature format must not silently grow extra encodings.
+  Extending the format is a **versioned** change (§8), never a lenient decode.
+
+### 4.10 Schema description (optional)
+
+UVO's canonical byte format is fully specified by this document; a machine-readable
+*schema* is neither required nor normative. Where a consumer wants one, **CDDL
+(RFC 8610)** — the Concise Data Definition Language — is the appropriate notation
+to describe a CBOR structure. CDDL describes **shape** and carries no determinism
+guarantee of its own, so it never replaces the rules here.
+
+### 4.11 Relationship to the CDE draft (work in progress, not a standard)
+
+The IETF *CBOR Common Deterministic Encoding (CDE)* draft (`draft-ietf-cbor-cde`)
+aims at a single cross-application deterministic profile (a BCP), built on §4.2's
+"core requirements" plus a definite-length-only constraint. It is **not an RFC**:
+at the time of writing it is an **expired, archived (parked) Working-Group draft,
+not a published Best Current Practice**. UVO therefore **does not depend on it** and
+does not present it as a standard; it is named only as the direction the ecosystem
+may take. UVO's profile is self-contained and needs no CDE.
 
 ## 5. Encoding algorithm
 
@@ -380,9 +468,17 @@ decoder **requires** updating the vectors in `conformance/vectors/` and the
 
 ## 12. References
 
-- RFC 8949, *Concise Binary Object Representation (CBOR)* — §3.1 (major types),
-  §3.4.3 (tag 2, positive bignum), §4.2.1 (core deterministic encoding),
-  §10 (security considerations).
+- RFC 8949, *Concise Binary Object Representation (CBOR)* (STD 94) —
+  §3.1 (major types), §3.4.3 (tag 2, positive bignum), §4.1 (preferred
+  serialization — *not* enforced by the RFC), §4.2.1 (core deterministic
+  encoding), §4.2.2 (additional deterministic encoding considerations — the
+  choices UVO fixes in §4.7), §4.2.3 (length-first map key ordering — the
+  alternative UVO forbids in §4.8), §5.4 (validity and evolution), §5.6.1
+  (equivalence of keys), §10 (security considerations).
+- RFC 8610 — *Concise Data Definition Language (CDDL)* — the optional schema
+  notation named in §4.10.
+- `draft-ietf-cbor-cde` — *CBOR Common Deterministic Encoding (CDE)* — an
+  **expired** IETF draft, cited in §4.11 as work in progress, **not** a standard.
 - RFC 2119 — requirement keywords.
 - `docs/glossary.md` — *Canonical encoding*, *Quantity*, *Commitment*.
 - `spec/value/objects.md` (UVO-0006) — the value object encoded with this

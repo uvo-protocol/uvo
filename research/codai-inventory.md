@@ -347,7 +347,7 @@ a consume path for the Standard.
 
 | # | Proposed path | What it is | Convention to follow |
 |---|---|---|---|
-| 1 | `packages/uvo-core/` | The **UVO value object** (`{asset, amount, owner, policy, ...}`), asset registry, canonical (RFC 8785 JCS) serialisation, the value ontology. | `@codai/uvo-core`, `private:true`, `type:module`, source-exported (`main`/`exports` → `./src/index.ts`), deps `zod` + `@codai/crypto`, `tsdown` only if a build is needed. |
+| 1 | `packages/uvo-core/` | The **UVO value object** (`{asset, amount, owner, policy, ...}`), asset registry, canonical **deterministic CBOR** serialisation (RFC 8949 §4.2.1 + UVO's §4.2.2 choices), the value ontology. | `@codai/uvo-core`, `private:true`, `type:module`, source-exported (`main`/`exports` → `./src/index.ts`), deps `zod` + `@codai/crypto`, `tsdown` only if a build is needed. |
 | 2 | `packages/uvo-ledger/` | **Asset-agnostic** double-entry ledger (generalise `pay-ledger`), multi-asset lots, settlement/clearing/netting, dispute/escrow states. | Copy `pay-ledger` shape (`ledger.ts` + `money.ts` split); property tests with `fast-check` (already a catalog dep). |
 | 3 | `packages/uvo-identity/` | **Participant identity**: DID/agent id ↔ codai `Principal`, external org onboarding, algorithm **registry** (UVO-A09), key-material adapter over `@codai/crypto`/`signed-manifest`. | `@codai/uvo-*`; pure + dependency-free like `agent-capability.ts`. |
 | 4 | `packages/uvo-standard/` | The UVO spec bindings (UVO-0000…0011 family) + facet/profile definitions **emitted into** `@codwen/standard` (external repo) like `codwen.standard.json`. | Mirror `@codwen/standard` registration done by `E:\gh\standard`; consume here. |

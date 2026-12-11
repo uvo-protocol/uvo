@@ -180,3 +180,38 @@ fn state_commitment_prints_the_commitment_and_refuses_junk() {
     assert!(!output.status.success(), "a missing state file exited zero");
     let _ = std::fs::remove_dir_all(&scratch);
 }
+
+/// `uvo simulate` runs the deterministic simulator and prints the frozen
+/// commitment; an unknown scenario is refused, and a seeded run is reproducible.
+#[test]
+fn simulate_runs_the_frozen_scenario_and_refuses_an_unknown_one() {
+    let output = run(&["simulate", "--scenario", "genesis"]);
+    assert!(
+        output.status.success(),
+        "genesis simulation exited {:?}: {}",
+        output.status.code(),
+        stderr(&output)
+    );
+    let text = stdout(&output);
+    assert!(
+        text.contains(
+            "final_commitment = bd3d1e891704a3549e67ccc845112b7b707416c4e2c112ae2e385e2a1d8eb519"
+        ),
+        "{text}"
+    );
+
+    let json = run(&["simulate", "--scenario", "genesis", "--json"]);
+    assert!(json.status.success(), "json simulation exited {:?}", json.status.code());
+    let body = stdout(&json);
+    assert!(body.contains("\"final_commitment\""), "{body}");
+    assert!(body.contains("\"config_hash\""), "{body}");
+
+    let motion = run(&["simulate", "--scenario", "motion", "--seed", "1"]);
+    assert!(motion.status.success(), "motion simulation exited {:?}", motion.status.code());
+    let again = run(&["simulate", "--scenario", "motion", "--seed", "1"]);
+    assert_eq!(stdout(&motion), stdout(&again), "the simulator is not deterministic");
+
+    let unknown = run(&["simulate", "--scenario", "nope"]);
+    assert!(!unknown.status.success(), "an unknown scenario exited zero");
+    assert!(stderr(&unknown).contains("unknown scenario"), "{}", stderr(&unknown));
+}

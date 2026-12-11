@@ -108,6 +108,65 @@ UVO's contexts (§4) therefore begin `UVO/`, and callers SHOULD sign through the
 `uvo-hide` helpers rather than calling HIDE directly, so the context is not
 mistaken.
 
+### 3.3 What is standardised, and what is not
+
+Suite 1 composes two standardised primitives with a combiner that is **not** a
+standardised scheme. Stated precisely:
+
+| Component | Source | Standardised? |
+|---|---|---|
+| Ed25519 | RFC 8032 | yes (signature scheme) |
+| ML-DSA-65 | **NIST FIPS 204**, *Module-Lattice-Based Digital Signature Standard*, published **13 August 2024** | yes (signature scheme) |
+| The Ed25519 **AND** ML-DSA-65 **signature combiner** (concatenate the two signatures, derive both halves from one seed, require both to verify) | **HIDE / UVO's own construction** | **NO — not standardised** |
+
+There is **no IETF RFC, NIST publication or other standard that defines an
+Ed25519 + ML-DSA *signature* combiner.** The standardised hybrids known today
+cover **key agreement and KEM**, not signatures:
+
+- **RFC 10024** — *Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms
+  for TLS 1.3* (Proposed Standard) — defines `X25519MLKEM768`,
+  `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` (TLS group `X25519MLKEM768` = 4588,
+  Recommended). This is a **key-agreement** hybrid. It builds on the generic
+  hybrid framework of **RFC 9954**, which also defines the naming convention the
+  `X25519MLKEM768` name deliberately breaks.
+- **NIST SP 800-227** — *Recommendations for Key-Encapsulation Mechanisms*,
+  published **18 September 2025** — gives guidance on **KEM** design and hybrid
+  combiners. It is about KEMs, **not** about a signature combiner.
+
+Consequences UVO MUST NOT overstate:
+
+1. Suite 1's hybrid **signature** combiner is **HIDE/UVO's own construction** — a
+   *profile*, not a standard. UVO must not present it in a "standard" register.
+2. Suite 1's strength therefore rests on the two standard primitives' own security
+   **plus** HIDE's combiner design and review, which is pre-1.0 and unaudited
+   (§7, `docs/limitations.md`).
+3. The suite-id registry is the **agility path**: a future standardised signature
+   combiner becomes a *new* suite id, never a mutation of suite 1.
+
+### 3.4 Hybrid key agreement (consumed transparently, for completeness)
+
+UVO's *signature* path uses only suite 1. HIDE separately uses hybrid **key
+agreement** / KEMs, whose standards do exist:
+
+- **X-Wing** — HIDE's hybrid KEM, built on X25519 + ML-KEM-768. Combiner:
+  `SHA3-256(ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ XWingLabel)`; sizes pk 1216 B, sk 32 B,
+  ct 1120 B. **X-Wing is an Internet-Draft (individual submission), not an RFC**,
+  and is **not an authenticated KEM**.
+- **RFC 10024 / RFC 9954** — the standardised TLS hybrid key agreement
+  (`X25519MLKEM768`) named in §3.3.
+
+UVO does not reach into HIDE's KEM path in the Genesis phase. It is named here so
+no reader assumes the *signature* combiner enjoys the same standing as the KEM
+one. **UVO implements no primitive of its own** (§6): it consumes HIDE's.
+
+### 3.5 FIPS 204 errata
+
+FIPS 204 is **final** but carries a **Planning Note (31 July 2026)** directing
+readers to the NIST **errata** spreadsheet for several minor issues to be
+corrected in a future revision. UVO's wire format is HIDE's, but the ML-DSA-65
+*parameters* must track the FIPS 204 text; the crypto layer **SHOULD** follow the
+errata record (`docs/limitations.md`).
+
 ---
 
 ## 4. Domain separation
@@ -197,6 +256,19 @@ A change that would add a primitive to UVO is a change to this document first.
 
 ## References
 
+- **NIST FIPS 204** — *Module-Lattice-Based Digital Signature Standard*, published
+  13 August 2024 (`https://csrc.nist.gov/pubs/fips/204/final`) — the ML-DSA-65 half
+  of suite 1, with its pending **errata** (§3.5).
+- **NIST SP 800-227** — *Recommendations for Key-Encapsulation Mechanisms*,
+  published 18 September 2025 (`https://csrc.nist.gov/pubs/sp/800/227/final`) — the
+  KEM/combiner guidance (§3.3).
+- **RFC 10024** — *Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms
+  for TLS 1.3* — standardises `X25519MLKEM768` (§3.3, §3.4); with **RFC 9954** for
+  the generic hybrid framework.
+- `draft-connolly-cfrg-xwing-kem` — *X-Wing: general-purpose hybrid post-quantum
+  KEM* — **Internet-Draft, not an RFC** (§3.4).
+- RFC 8032 — *Edwards-Curve Digital Signature Algorithm (EdDSA)* — the Ed25519
+  half of suite 1.
 - `spec/identity/identity-and-ownership.md` (UVO-0003) — how the identity log is
   exposed to the engine and why ownership survives recovery.
 - `spec/identity/mandates.md` (UVO-0009) — the authorization layer HIDE lacks.

@@ -26,9 +26,11 @@ repo (codai) went through a leased slot and `agentq publish` + `agentq land`.
 
 ## What is deliberately NOT landed here
 
-- No `packages/uvo-*` code in codai, no new axiom features, no HIDE crypto changes. Those are
-  **later, separately-approved** programmes (Wave 5 of `docs/02-parallel-build-plan.md` lands only
-  the documents above; the code is described, not written, until the owner approves).
+- No `packages/uvo-*` value/ledger/settlement code in codai, no new axiom features, no HIDE crypto
+  changes. Those are **later, separately-approved** programmes (Wave 5 of
+  `docs/02-parallel-build-plan.md` lands only the documents above; the code is described, not
+  written, until the owner approves). The one slice already landed out of that programme is the
+  **read-only** `packages/uvo-verifier/` in codai — recorded below.
 - No change to `E:\gh\standard\src/**` — a new capability would be a **new JSON facet file**, never
   engine code.
 
@@ -132,3 +134,13 @@ not commit straight onto the target; and `agentq land` for codai is refused twic
 design before it runs - once from the shared clone, and once if the calling chat
 already holds its share of slots, which is what the leased slot has to be given back
 for.
+
+### codai read-only verifier slice — landed (codai-side, no source file in this repo)
+
+The first **non-UVO consumer** of the standard that is actually built: a codai package that verifies
+frozen UVO transactions. It is codai-side (no file in this repository is its source), so it is
+recorded here as a manifest row rather than a copy.
+
+| Source (this repo) | Repo | Result |
+|---|---|---|
+| (none - codai-side slice) | codai | **landed** — `packages/uvo-verifier/` (`@codai/uvo-verifier`), commit `909254d008` on `main`: a **read-only** UVO transaction verifier (strict canonical CBOR + recompute `sha256(canonical(transaction))`, INV-07; vendored frozen vectors, `node:crypto` only; real tests incl. a single-byte-mutation refusal). No ledger, no identity, no settlement. The value/ledger/settlement half stays the owner-gated programme of ADR `0016` Decision 2. |

@@ -23,6 +23,7 @@ uvo-transaction.workspace = true
 uvo-execution.workspace = true
 uvo-state.workspace = true
 uvo-storage.workspace = true
+uvo-sim.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 hex.workspace = true

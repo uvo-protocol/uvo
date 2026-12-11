@@ -3,11 +3,12 @@
 (* UVO - a bounded TLA+ MODEL of the economic transition function F(S, T) = S'.        *)
 (*                                                                                     *)
 (* This module models the *economic* part of the UVO engine (crates/uvo-execution) for *)
-(* four operations: Issue, Transfer, Delegate and BindIdentity, and states five of the *)
+(* four operations: Issue, Transfer, Delegate and BindIdentity, and states six of the  *)
 (* twenty invariants as machine-checkable predicates:                                  *)
 (*                                                                                     *)
 (*   INV-01  quantity conservation per asset class                                     *)
 (*   INV-02  no double-spend of a finalized object                                     *)
+(*   INV-03  every operation is executed by an authorised signer                       *)
 (*   INV-04  issuance only by the asset's issuer                                       *)
 (*   INV-08  every signer device is trusted by its identity (BindIdentity exempt)      *)
 (*   INV-12  no replay of a finalized transaction                                      *)
@@ -73,13 +74,21 @@ VARIABLES
     consumed,      \* [ObjectIds -> Nat]  GHOST: how often each slot was consumed
     appliedCount,  \* [TxIds -> Nat]      GHOST: how often each tx id was applied
     issuers,       \* SUBSET (Assets \X Identities)  GHOST: who issued what
-    badTrust       \* SUBSET TxIds        GHOST: actions whose signer was NOT trusted
+    badTrust,      \* SUBSET TxIds        GHOST: actions whose signer was NOT trusted
+    unauthorized   \* SUBSET TxIds        GHOST: actions whose signer was NOT authorised (INV-03)
 
 vars == << objects, identities, mandates, applied,
-           issued, consumed, appliedCount, issuers, badTrust >>
+           issued, consumed, appliedCount, issuers, badTrust, unauthorized >>
 
 \* Whether device `d` of identity `e` is trusted in the current state (INV-08).
 Trusted(e, d) == d \in identities[e]
+
+\* Authorisation (INV-03): the owner signs with a trusted device, or a mandate holder
+\* of the owner signs. Mirrors identity_authorised for apply_transfer.
+Authorised(owner, sid, sdev) ==
+    \/ ( sid = owner /\ Trusted(sid, sdev) )
+    \/ ( \E d \in Identities :
+            <<owner, d>> \in mandates /\ sid = d /\ Trusted(sid, sdev) )
 
 (***************************************************************************************)
 (* Helpers.                                                                             *)
@@ -122,6 +131,7 @@ Init ==
     /\ appliedCount = [ t \in TxIds |-> 0 ]
     /\ issuers      = {}
     /\ badTrust     = {}
+    /\ unauthorized = {}
 
 (***************************************************************************************)
 (* Issue - mint `amt` of asset `a` to `to`. Mirrors apply_issue.                        *)
@@ -150,6 +160,7 @@ Issue(a, to, amt, t, sid, sdev, slot) ==
     /\ appliedCount' = [ appliedCount EXCEPT ![t] = @ + 1 ]
     /\ issuers'      = issuers \cup { <<a, sid>> }
     /\ badTrust'     = badTrust
+    /\ unauthorized' = IF IsIssuer(a, sid) THEN unauthorized ELSE unauthorized \cup {t}
 
 (***************************************************************************************)
 (* Transfer - consume `ins`, produce `outs`. Mirrors apply_transfer.                    *)
@@ -171,9 +182,7 @@ Transfer(a, owner, ins, outs, outSlots, t, sid, sdev) ==
     /\ \A j \in DOMAIN outs : ~ objects[outSlots[j]].used       \* output slots are free
     /\ \A j1, j2 \in DOMAIN outs : outSlots[j1] = outSlots[j2] => j1 = j2
     /\ OutputTotal(outs) = InputTotal(ins)                     \* INV-01 guard: conservation
-    /\ ( \/ ( sid = owner /\ Trusted(sid, sdev) )
-         \/ ( \E d \in Identities :
-                 <<owner, d>> \in mandates /\ sid = d /\ Trusted(sid, sdev) ) )
+    /\ Authorised(owner, sid, sdev)                           \* INV-03 guard: authorised signer
     /\ objects' =
          [ i \in ObjectIds |->
              IF i \in ins
@@ -192,6 +201,7 @@ Transfer(a, owner, ins, outs, outSlots, t, sid, sdev) ==
     /\ appliedCount' = [ appliedCount EXCEPT ![t] = @ + 1 ]
     /\ issuers'      = issuers
     /\ badTrust'     = badTrust
+    /\ unauthorized' = IF Authorised(owner, sid, sdev) THEN unauthorized ELSE unauthorized \cup {t}
 
 (***************************************************************************************)
 (* Delegate - grant a transfer authority. Mirrors apply_delegate.                       *)
@@ -215,6 +225,7 @@ Delegate(principal, delegate, t, sid, sdev) ==
     /\ appliedCount' = [ appliedCount EXCEPT ![t] = @ + 1 ]
     /\ issuers'      = issuers
     /\ badTrust'     = badTrust
+    /\ unauthorized' = IF sid = principal THEN unauthorized ELSE unauthorized \cup {t}
 
 (***************************************************************************************)
 (* BindIdentity - register or update a device set. Mirrors apply_bind_identity.         *)
@@ -239,6 +250,9 @@ BindIdentity(identity, newDevices, t, sid, sdev, viaRecovery) ==
     /\ appliedCount' = [ appliedCount EXCEPT ![t] = @ + 1 ]
     /\ issuers'      = issuers
     /\ badTrust'     = badTrust
+        /\ unauthorized' = IF ( ( viaRecovery  => (sid = identity /\ sdev \in newDevices) )
+                                                 /\ ( ~ viaRecovery => (sid = identity /\ sdev \in identities[sid]) ) )
+                                             THEN unauthorized ELSE unauthorized \cup {t}
 
 (***************************************************************************************)
 (* The transition relation and the specification.                                       *)
@@ -276,12 +290,16 @@ TypeOK ==
     /\ appliedCount \in [ TxIds -> Nat ]
     /\ issuers      \in SUBSET (Assets \X Identities)
     /\ badTrust     \in SUBSET TxIds
+    /\ unauthorized \in SUBSET TxIds
 
 \* INV-01: the unspent supply of every asset class equals what was issued of it.
 Inv01Conservation == \A a \in Assets : UnspentOf(a) = issued[a]
 
 \* INV-02: no object is ever consumed twice.
 Inv02NoDoubleSpend == \A i \in ObjectIds : consumed[i] <= 1
+
+\* INV-03: no operation was ever executed by an unauthorised signer.
+Inv03Authorised == unauthorized = {}
 
 \* INV-04: only the declared issuer of an asset class ever issues it.
 Inv04IssuerOnly == \A p \in issuers : p[2] = IssuerOf[p[1]]

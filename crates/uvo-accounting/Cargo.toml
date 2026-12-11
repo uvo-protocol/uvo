@@ -1,0 +1,18 @@
+[package]
+name = "uvo-accounting"
+description = "UVO-0018b: the accounting profile — the double-entry reading of a UVO state (Assets = Liabilities + Equity)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+uvo-types.workspace = true
+uvo-value.workspace = true
+uvo-transaction.workspace = true
+uvo-state.workspace = true
+uvo-execution.workspace = true
+
+[lints]
+workspace = true

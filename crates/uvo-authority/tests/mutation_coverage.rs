@@ -7,9 +7,11 @@
 //! is a real correctness hole, not a coverage number.
 
 use uvo_authority::{
-    check_no_amplification, evaluate, AuthorityRequest, Decision, DenyReason, Mandate, Permission,
-    Recipient,
+    check_no_amplification, evaluate, verify_delegation_chain, verify_delegation_chain_bounded,
+    AuthorityRequest, ChainDeny, Decision, DenyReason, Mandate, Permission, Recipient,
+    SignedMandate, MAX_MANDATE_CHAIN_DEPTH,
 };
+use uvo_crypto::Signature;
 use uvo_format::{from_canonical, to_canonical};
 use uvo_types::{AssetClassId, DomainId, EntityId, MandateId, Quantity, UvoError};
 
@@ -298,4 +300,299 @@ fn a_mandate_round_trips_with_a_parent() {
     let back: Mandate = from_canonical(&bytes).unwrap();
     assert_eq!(back, m);
     assert_eq!(back.parent, Some(MandateId::from_bytes([7u8; 32])));
+}
+
+// ---------------------------------------------------------------------------
+// Full delegation-chain enumeration (INV-17 across a chain of any length).
+//
+// These pin every branch of `verify_delegation_chain[_bounded]`: the walk must
+// check existence, signature, validity and no-amplification at EVERY hop -- not
+// only the claimed mandate against its direct parent -- and must bound itself.
+// ---------------------------------------------------------------------------
+
+/// A dummy signature: the chain check pins *presence*, not the crypto
+/// (signature verification lives in `uvo-hide` and is a separate layer).
+fn sig() -> Signature {
+    Signature { algorithm: 1, bytes: vec![1, 2, 3, 4] }
+}
+
+fn signed(m: Mandate) -> SignedMandate {
+    SignedMandate { mandate: m, signature: Some(sig()) }
+}
+
+/// Build `n` signed mandates forming a **valid** chain, root first. Hop `i` has
+/// principal `eid(i+1)`, delegate `eid(i+2)`, a strictly decreasing limit and a
+/// strictly decreasing expiry, and its `parent` is hop `i-1`, so the chain is
+/// well-linked and non-amplifying by construction. `tweak` may modify the
+/// mandate at `tweak_index` before its id (and the next hop's parent link) are
+/// derived, so a single-hop fault keeps the rest of the chain consistent.
+fn build_chain(
+    n: usize,
+    tweak_index: Option<usize>,
+    tweak: impl Fn(&mut Mandate),
+) -> Vec<SignedMandate> {
+    let mut out: Vec<SignedMandate> = Vec::new();
+    let mut parent_id: Option<MandateId> = None;
+    for i in 0..n {
+        let mut m = Mandate {
+            id: MandateId::ZERO,
+            principal: eid((i as u8) + 1),
+            delegate: eid((i as u8) + 2),
+            permissions: vec![Permission::Transfer],
+            limit: Some(Quantity::new(1000 - i as u128)),
+            asset: None,
+            domain: domain(),
+            recipients: Recipient::Any,
+            valid_from: 0,
+            expires_at: Some(10_000 - i as u64),
+            nonce: (i as u64) + 1,
+            delegatable: true,
+            parent: parent_id,
+        };
+        if tweak_index == Some(i) {
+            tweak(&mut m);
+        }
+        let m = m.with_id();
+        parent_id = Some(m.id);
+        out.push(signed(m));
+    }
+    out
+}
+
+fn build(n: usize) -> Vec<SignedMandate> {
+    build_chain(n, None, |_| {})
+}
+
+/// A signed mandate that no chain links to, used to prove the lookup ignores
+/// entries that are not the named parent.
+fn decoy() -> SignedMandate {
+    signed(
+        Mandate {
+            id: MandateId::from_bytes([0xEE; 32]),
+            principal: eid(50),
+            delegate: eid(51),
+            permissions: vec![Permission::Issue],
+            limit: Some(Quantity::new(1)),
+            asset: None,
+            domain: domain(),
+            recipients: Recipient::Any,
+            valid_from: 0,
+            expires_at: Some(1),
+            nonce: 99,
+            delegatable: false,
+            parent: None,
+        }
+        .with_id(),
+    )
+}
+
+/// Kills the loop-boundary, parent-lookup and arm mutants: a chain of any
+/// length (1 to 4 hops) passes, returns the claimed-first ordering, and an
+/// unrelated mandate in the pool is ignored.
+#[test]
+fn a_valid_chain_of_any_length_passes() {
+    for n in 1..=4usize {
+        let chain = build(n);
+        let claimed = chain.last().unwrap().clone();
+        // A decoy at the front must not be mistaken for a parent (kills
+        // `find(|s| s.mandate.id == parent_id)` -> `!=`).
+        let mut pool = vec![decoy()];
+        pool.extend(chain.iter().cloned());
+        let result = verify_delegation_chain(&claimed, &pool, 10).expect("a valid chain passes");
+        // Claimed first, root principal last, one entry per hop.
+        assert_eq!(result.len(), n);
+        for (idx, id) in result.iter().enumerate() {
+            assert_eq!(*id, chain[n - 1 - idx].mandate.id);
+        }
+        assert_eq!(result.last(), Some(&chain[0].mandate.id));
+    }
+}
+
+/// Kills the amplification mutants and proves the check runs at EVERY hop: an
+/// amplification on the direct link is refused, AND an amplification on a
+/// deeper link (which a "direct parent only" check would miss) is refused too.
+#[test]
+fn amplification_at_any_hop_is_refused() {
+    // Direct link: the claimed mandate's limit exceeds its parent's.
+    let chain = build_chain(3, Some(2), |m| m.limit = Some(Quantity::new(5000)));
+    let claimed = chain[2].clone();
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain, 10),
+        Err(ChainDeny::Amplification(DenyReason::LimitExceeded))
+    );
+
+    // Deeper link: the middle mandate's limit exceeds the root's, while the
+    // claimed mandate is still within the middle mandate's (larger) limit, so
+    // the direct link passes and only the deeper hop catches it.
+    let chain = build_chain(3, Some(1), |m| m.limit = Some(Quantity::new(5000)));
+    let claimed = chain[2].clone();
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain, 10),
+        Err(ChainDeny::Amplification(DenyReason::LimitExceeded))
+    );
+
+    // A permission the parent does not hold, at the direct link.
+    let chain = build_chain(2, Some(1), |m| m.permissions = vec![Permission::Issue]);
+    let claimed = chain[1].clone();
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain, 10),
+        Err(ChainDeny::Amplification(DenyReason::PermissionNotGranted))
+    );
+
+    // An expiry that outlives the parent, at the direct link.
+    let chain = build_chain(2, Some(1), |m| m.expires_at = None);
+    let claimed = chain[1].clone();
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain, 10),
+        Err(ChainDeny::Amplification(DenyReason::Expired))
+    );
+}
+
+/// Kills the missing-ancestor mutant: a `parent` link that the pool cannot
+/// resolve is refused rather than silently treated as a root.
+#[test]
+fn an_unknown_hop_is_refused() {
+    let chain = build(3);
+    let claimed = chain[2].clone();
+    // The root and the middle hop are both absent.
+    assert_eq!(verify_delegation_chain(&claimed, &[], 10), Err(ChainDeny::MissingAncestor));
+    // The middle hop is present but the root is absent.
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain[1..2], 10),
+        Err(ChainDeny::MissingAncestor)
+    );
+}
+
+/// Kills the signedness mutants and proves the check runs at EVERY hop: an
+/// unsigned link that is not the claimed mandate (here, the root) is refused.
+#[test]
+fn an_unsigned_link_is_refused() {
+    let base = build(3);
+    // Unsigned middle hop.
+    let mut pool = base.clone();
+    let claimed = base[2].clone();
+    pool[1].signature = None;
+    assert_eq!(verify_delegation_chain(&claimed, &pool, 10), Err(ChainDeny::UnsignedLink));
+    // Unsigned root.
+    let mut pool = base.clone();
+    pool[0].signature = None;
+    assert_eq!(verify_delegation_chain(&claimed, &pool, 10), Err(ChainDeny::UnsignedLink));
+    // Unsigned claimed mandate.
+    let mut claimed_unsigned = claimed.clone();
+    claimed_unsigned.signature = None;
+    assert_eq!(
+        verify_delegation_chain(&claimed_unsigned, &base, 10),
+        Err(ChainDeny::UnsignedLink)
+    );
+}
+
+/// Kills the expiry mutants (the `>=` boundary included) and shows a middle
+/// hop that outlives its parent is refused.
+#[test]
+fn an_expired_hop_is_refused() {
+    // At exactly the expiry of the (single) mandate: `now >= expires_at`.
+    let chain = build(1);
+    let claimed = chain[0].clone();
+    assert_eq!(verify_delegation_chain(&claimed, &chain, 10_000), Err(ChainDeny::Expired));
+    // Past the expiry.
+    assert_eq!(verify_delegation_chain(&claimed, &chain, 10_001), Err(ChainDeny::Expired));
+    // Valid just before the expiry.
+    assert_eq!(verify_delegation_chain(&claimed, &chain, 9_999).map(|c| c.len()), Ok(1));
+
+    // A middle hop set to expire while the claimed mandate is still bounded
+    // later: in a telescoping chain the child outliving the parent IS the
+    // expansion, so it is refused as an amplification of expiry.
+    let chain = build_chain(3, Some(1), |m| m.expires_at = Some(5));
+    let claimed = chain[2].clone();
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain, 10),
+        Err(ChainDeny::Amplification(DenyReason::Expired))
+    );
+}
+
+/// Kills the `valid_from` mutants and proves the per-hop validity check reaches
+/// a hop other than the claimed one: a middle hop not yet valid is refused, and
+/// the boundary `now == valid_from` is inclusive.
+#[test]
+fn a_not_yet_valid_middle_hop_is_refused() {
+    let chain = build_chain(3, Some(1), |m| m.valid_from = 50);
+    let claimed = chain[2].clone();
+    assert_eq!(verify_delegation_chain(&claimed, &chain, 49), Err(ChainDeny::NotYetValid));
+    // Exactly at `valid_from` the hop is valid: `now < valid_from` is strict.
+    assert_eq!(verify_delegation_chain(&claimed, &chain, 50).map(|c| c.len()), Ok(3));
+    // Well past it, still valid.
+    assert_eq!(verify_delegation_chain(&claimed, &chain, 100).map(|c| c.len()), Ok(3));
+}
+
+/// Kills the `!=` linkage mutant: a sub-mandate whose principal is not its
+/// parent's delegate is refused.
+#[test]
+fn a_broken_linkage_is_refused() {
+    // Break the direct link: the claimed mandate's principal is not the
+    // parent's delegate.
+    let chain = build_chain(2, Some(1), |m| m.principal = eid(200));
+    let claimed = chain[1].clone();
+    assert_eq!(verify_delegation_chain(&claimed, &chain, 10), Err(ChainDeny::BrokenLinkage));
+}
+
+/// Kills the depth-bound mutants: a chain of exactly `max_depth` hops passes,
+/// one more is refused, and the default cap is `MAX_MANDATE_CHAIN_DEPTH`.
+#[test]
+fn the_depth_cap_is_enforced() {
+    let c2 = build(2);
+    assert_eq!(verify_delegation_chain_bounded(&c2[1], &c2, 10, 2).map(|c| c.len()), Ok(2));
+    let c3 = build(3);
+    assert_eq!(
+        verify_delegation_chain_bounded(&c3[2], &c3, 10, 2),
+        Err(ChainDeny::DepthExceeded)
+    );
+    let c1 = build(1);
+    assert_eq!(verify_delegation_chain_bounded(&c1[0], &c1, 10, 1).map(|c| c.len()), Ok(1));
+    assert_eq!(
+        verify_delegation_chain_bounded(&c1[0], &c1, 10, 0),
+        Err(ChainDeny::DepthExceeded)
+    );
+
+    // The default entry point uses the constant: exactly the cap passes, one
+    // more fails.
+    let at_cap = build(MAX_MANDATE_CHAIN_DEPTH);
+    assert_eq!(
+        verify_delegation_chain(at_cap.last().unwrap(), &at_cap, 10).map(|c| c.len()),
+        Ok(MAX_MANDATE_CHAIN_DEPTH)
+    );
+    let over_cap = build(MAX_MANDATE_CHAIN_DEPTH + 1);
+    assert_eq!(
+        verify_delegation_chain(over_cap.last().unwrap(), &over_cap, 10),
+        Err(ChainDeny::DepthExceeded)
+    );
+}
+
+/// Kills the cycle mutant: a chain whose `parent` links loop back is refused.
+#[test]
+fn a_cycle_is_refused() {
+    // Manual ids so the two mandates can name each other without a fixed-point
+    // derivation; all other fields are equal so the amplification check passes
+    // and the walk reaches the revisited mandate.
+    let a = Mandate {
+        id: MandateId::from_bytes([1u8; 32]),
+        principal: eid(1),
+        delegate: eid(2),
+        permissions: vec![Permission::Transfer],
+        limit: Some(Quantity::new(10)),
+        asset: None,
+        domain: domain(),
+        recipients: Recipient::Any,
+        valid_from: 0,
+        expires_at: Some(1000),
+        nonce: 1,
+        delegatable: true,
+        parent: Some(MandateId::from_bytes([2u8; 32])),
+    };
+    let mut b = a.clone();
+    b.id = MandateId::from_bytes([2u8; 32]);
+    b.parent = Some(MandateId::from_bytes([1u8; 32]));
+    // Make the A -> B link well-formed: A's principal is B's delegate.
+    b.delegate = a.principal;
+    let pool = vec![signed(a.clone()), signed(b)];
+    assert_eq!(verify_delegation_chain(&signed(a), &pool, 10), Err(ChainDeny::Cycle));
 }

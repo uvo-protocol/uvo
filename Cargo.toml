@@ -29,6 +29,8 @@ uvo-transaction = { version = "0.1.0", path = "crates/uvo-transaction" }
 uvo-execution = { version = "0.1.0", path = "crates/uvo-execution" }
 uvo-state = { version = "0.1.0", path = "crates/uvo-state" }
 uvo-storage = { version = "0.1.0", path = "crates/uvo-storage" }
+uvo-sim = { version = "0.1.0", path = "crates/uvo-sim" }
+uvo-accounting = { version = "0.1.0", path = "crates/uvo-accounting" }
 
 # HIDE — the identity/crypto layer UVO consumes and never reimplements.
 # Pinned exactly; UVO adds no cryptographic primitive of its own.

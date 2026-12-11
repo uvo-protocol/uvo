@@ -49,9 +49,9 @@ type jsonNode struct {
 // and those bytes decode back to the same value. A rejection case passes when
 // the decoder refuses the given bytes.
 //
-// encoding.json and rejections.json are required. encoding-bodies.json is
-// optional: when it is absent the runner still verifies the other two and says
-// it skipped the bodies file, so a checkout without it is not a failure.
+// All three files (encoding.json, encoding-bodies.json and rejections.json) are
+// required: they are part of the frozen set, so a checkout without one of them
+// fails loudly rather than passing silently.
 func VerifyVectors(dir string) (bool, []string) {
 	var messages []string
 	ok := true
@@ -71,35 +71,21 @@ func VerifyVectors(dir string) (bool, []string) {
 	// encoding-bodies.json pins the canonical bytes of the TxBody maps whose
 	// hash is the transaction id — the nine instructions added to UVO-0005,
 	// kinds 7..15. It shares encoding.json's shape, so the same codec and the
-	// same assertions apply. The file is optional.
+	// same assertions apply. It is required: part of the frozen set.
 	values := len(enc.Cases)
 	bodies := 0
-	bodyPath := filepath.Join(dir, "encoding-bodies.json")
-	if _, statErr := os.Stat(bodyPath); statErr != nil {
-		if os.IsNotExist(statErr) {
-			messages = append(messages, fmt.Sprintf("skip encoding-bodies.json: not present in %s", dir))
-		} else {
-			ok = false
-			messages = append(messages, fmt.Sprintf("FAIL read encoding-bodies.json: %v", statErr))
-		}
-	} else {
-		bodyRaw, err := os.ReadFile(bodyPath)
-		if err != nil {
-			ok = false
-			messages = append(messages, fmt.Sprintf("FAIL read encoding-bodies.json: %v", err))
-		} else {
-			var bodiesFile encodingFile
-			if err := json.Unmarshal(bodyRaw, &bodiesFile); err != nil {
-				ok = false
-				messages = append(messages, fmt.Sprintf("FAIL parse encoding-bodies.json: %v", err))
-			} else {
-				bodyOK, bodyMessages := verifyEncodingCases(bodiesFile.Cases, "encoding-body")
-				messages = append(messages, bodyMessages...)
-				ok = ok && bodyOK
-				bodies = len(bodiesFile.Cases)
-			}
-		}
+	bodyRaw, err := os.ReadFile(filepath.Join(dir, "encoding-bodies.json"))
+	if err != nil {
+		return false, append(messages, fmt.Sprintf("FAIL read encoding-bodies.json: %v", err))
 	}
+	var bodiesFile encodingFile
+	if err := json.Unmarshal(bodyRaw, &bodiesFile); err != nil {
+		return false, append(messages, fmt.Sprintf("FAIL parse encoding-bodies.json: %v", err))
+	}
+	bodyOK, bodyMessages := verifyEncodingCases(bodiesFile.Cases, "encoding-body")
+	messages = append(messages, bodyMessages...)
+	ok = ok && bodyOK
+	bodies = len(bodiesFile.Cases)
 
 	rejRaw, err := os.ReadFile(filepath.Join(dir, "rejections.json"))
 	if err != nil {

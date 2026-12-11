@@ -1,7 +1,7 @@
 # UVO-0015 — Cross-domain finality and duplication prevention
 
 - **Identifier:** UVO-0015
-- **Status:** specified, not built — this is a complete normative specification, not a description of running code. No per-domain finality proof, no finality bulletin, no cross-domain duplication guard and no cross-domain move instruction exist in the reference implementation. `apps/uvo-node` is not implemented, there is no network and no consensus, and the engine has no instruction that moves value from one domain to another. Every MUST below is a requirement on a future implementation.
+- **Status:** specified, not built — this is a complete normative specification, not a description of running code. No per-domain finality proof, no finality bulletin, no cross-domain duplication guard and no cross-domain move instruction exist in the reference implementation. `apps/uvo-node` is a local wrapper, not a network node, and there is no network and no consensus, and the engine has no instruction that moves value from one domain to another. Every MUST below is a requirement on a future implementation.
 - **Normative:** yes — normative for any implementation that performs a cross-domain move. None exists today.
 - **Scope:** the per-domain finality proof; the cross-domain duplication-prevention rule; the exact refusal when a source domain cannot prove finality.
 - **Invariants it must preserve once built:** INV-02 (no double-spend), INV-07 (history integrity), INV-10 (domain separation), INV-12 (no reuse of finalized transactions), INV-20 (cross-domain asset migration consistency).

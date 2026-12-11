@@ -14,8 +14,13 @@ fungible (INV-14).
 delegated by a signed *mandate*. Never implicit, never granted to a model.
 
 **Canonical encoding** (`uvo-format`) — the one byte string a value maps to under
-deterministic CBOR (RFC 8949 §4.2.1). A decoder refuses anything that is not
-already canonical.
+UVO's deterministic CBOR profile: the core requirements of RFC 8949 §4.2.1
+**plus** UVO's own explicit answer to every RFC 8949 §4.2.2 choice (UVO-0002
+§4.7). RFC 8949 §4.2.1 alone does **not** yield one byte string — §4.1 leaves the
+enforcement to the protocol and UVO adds it — so a decoder refuses anything that
+is not already canonical. This "one byte string" holds **only inside UVO's CBOR**;
+a UVO surface expressed through the W3C VC/JSON-LD path canonicalises with
+**RDFC-1.0** (`https://www.w3.org/TR/rdf-canon/`) instead.
 
 **Commitment** (`uvo-state::State::commitment`) — the SHA-256 of the canonical
 state encoding; two nodes that agree on the state agree on one 32-byte value.

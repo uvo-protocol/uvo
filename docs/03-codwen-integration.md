@@ -70,6 +70,12 @@ The backfill is a one-way migration with a verification query per user that
 
 ## What is already true today
 
-Codwen adopting UVO is **documented**, not **built**: ADR `0016` exists on
-`codai` `main` (`docs/decisions/0016-uvo-adoption.md`). No `packages/uvo-*` code
-exists in `E:\gh\codai` at the time of writing.
+Codwen adopting UVO is **documented and partly built**: ADR `0016` exists on
+`codai` `main` (`docs/decisions/0016-uvo-adoption.md`), and the first slice is
+landed — `packages/uvo-verifier/` (`@codai/uvo-verifier`), a **read-only** UVO
+transaction verifier (strict canonical CBOR + recompute
+`sha256(canonical(transaction))`, INV-07; vendored frozen vectors; no ledger, no
+identity, no settlement). The value/ledger/settlement half — `packages/uvo-core`,
+`uvo-ledger`, `uvo-identity`, the `uvo_*` schema and the `/v1/uvo/*` routes — is
+**not** built: ADR `0016` Decision 2 keeps it a separate, owner-approved
+programme.

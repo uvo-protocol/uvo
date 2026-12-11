@@ -21,8 +21,8 @@ The normative documents. A specification that contradicts
 | UVO-0012 | `interoperability/settlement.md` | Atomic exchange, settlement, replay binding | specified | partial |
 | UVO-0015 | `interoperability/cross-domain-finality.md` | Per-domain finality proofs, cross-domain duplication prevention | specified | not built |
 | UVO-0011 | `economy/monetary-models.md` | Monetary models (no policy chosen) | specified | not built |
-| UVO-0018 | `economy/simulation.md` | Economic simulation | specified | not built |
-| UVO-0018b | `economy/accounting.md` | Accounting profile `Assets = Liabilities + Equity` | specified | not built |
+| UVO-0018 | `economy/simulation.md` | Economic simulation | specified | implemented |
+| UVO-0018b | `economy/accounting.md` | Accounting profile `Assets = Liabilities + Equity` | specified | implemented |
 | UVO-0019 | `registry.json` | The specification registry (id, title, status) | implemented | implemented |
 
 There are **two independent axes** (`docs/decisions/0003-registry-status-axes.md`):

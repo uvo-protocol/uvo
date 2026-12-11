@@ -1,7 +1,7 @@
 # The HIDE side of the UVO integration profile
 
-Status: **proposal** · Date: 2026-12-07 · Audience: HIDE maintainers + UVO implementers
-Author: (agent-authored draft, pending maintainer review)
+Status: **accepted** · Date: 2026-12-11 · Audience: HIDE maintainers + UVO implementers
+Author: (maintainer-accepted, 2026-12-11)
 
 Cross-reference: the consumer-facing companion is `uvo.md` (this directory); the UVO-side
 counterpart is `spec/identity/hide-profile.md` (UVO-0004) with the adapter in

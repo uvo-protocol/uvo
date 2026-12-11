@@ -113,6 +113,10 @@ may compile the reference first.
   frozen vectors (the deterministic core and the canonical codec), not the whole
   surface, and runs only the implementations registered in
   `conformance/harness/implementations.json`.
-- **Synchronous shelling out.** The CLI probe and the harness run synchronously in
-  the Node process, so a long conformance run blocks `/health` and `/v1/specs`
-  until it returns.
+- **Asynchronous shelling out, with a bounded timeout.** The CLI probe and the
+  harness are launched with `node:child_process` `spawn` (never `spawnSync`), so a
+  long conformance run does **not** block the HTTP event loop: `/health` and
+  `/v1/specs` keep answering while the child runs. Each child has a bounded
+  timeout (`UVO` CLI probe 15 s, harness 600 s) after which it is terminated
+  (SIGTERM, then SIGKILL). The service is still single-writer and unauthenticated;
+  this only removes the head-of-line blocking a synchronous call caused.

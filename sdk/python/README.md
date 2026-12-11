@@ -53,8 +53,9 @@ PASS codwen-uvo vectors: 30 encoding cases (21 values + 9 bodies) and 20 rejecti
 instructions added to UVO-0005 — BURN (kind 7), CONSUME (8), REDEEM (9),
 EXCHANGE (10), LEASE (11), PLEDGE (12), LEND (13), ATTEST (14) and PROVE (15) —
 which is what every implementation must agree on to derive the same transaction
-id. It is optional: when the file is absent the runner still passes on the other
-two and prints `SKIP codwen-uvo vectors: encoding-bodies.json not present in <dir>`.
+id. All three vector files (`encoding.json`, `encoding-bodies.json` and
+`rejections.json`) are **required**: the runner fails loudly if any is missing,
+so a checkout without one of them cannot silently pass.
 
 The same check is available from Python and from the installed console script:
 
@@ -145,8 +146,8 @@ encoded as **16 bytes big-endian** (a full `u128`, never minimal), `index` as a
 ## Conformance runner (`codwen_uvo.vectors`)
 
 `verify_vectors(directory) -> (ok: bool, failures: list[str])` reads
-`encoding.json`, `encoding-bodies.json` (when present) and `rejections.json` from
-`directory` and checks:
+`encoding.json`, `encoding-bodies.json` and `rejections.json` — all required —
+from `directory` and checks:
 
 - every encoding case encodes to its `canonical_hex` and reads back to the same
   value — for both the value-level cases in `encoding.json` and the body-level

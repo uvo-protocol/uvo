@@ -184,8 +184,10 @@ limits of unlinkability.
 
 **What UVO does differently.** A VC asserts that a claim is *true*; a UVO mandate asserts
 *authority to move value* and is bounded by spend, expiry, a recipient allow-list and
-revocation, enforced deterministically (UVO-0009, UVO-0005b). VC is an interop profile for UVO,
-not its authority model.
+revocation, enforced deterministically (UVO-0009, UVO-0005b). VC 2.0 **§5.9 ("Authorization")**
+is explicit that the spec does *not* supply an authorization framework; UVO's mandate **is** that
+framework (UVO-0009 §8.1). VC is an interop profile for UVO, not its authority model; a
+JSON-LD/VC surface canonicalises with **RDFC-1.0** (`https://www.w3.org/TR/rdf-canon/`), not CBOR.
 
 ## HIDE
 
@@ -302,26 +304,37 @@ with an explicit signature-suite/algorithm registry and a version field so a sch
 or retired without a wire-format break (suite 1 = hybrid Ed25519 + ML-DSA-65).
 
 **What UVO does differently.** UVO standardises neither the algorithms nor their hybrid combiner;
-it pins the hybrids (X-Wing, X25519MLKEM768) as *profiles* with an agility path, and it states
-plainly that current Rust PQC crates are unaudited. Post-quantum agility is a spec obligation,
-not a lock-in.
+The standardised hybrids known today (RFC 10024 / RFC 9954 → `X25519MLKEM768`, with SP 800-227 for
+KEM combiners) cover **key agreement and KEM**, **not** an Ed25519 + ML-DSA *signature* combiner:
+suite 1's signature combiner is **HIDE/UVO's own construction**, presented as a profile with an
+agility path, never as the standard (UVO-0004 §3.3). UVO states plainly that current Rust PQC
+crates are unaudited. Post-quantum agility is a spec obligation, not a lock-in.
 
 ## RFC 8949 (CBOR) and deterministic encoding
 
 **What it is.** *Concise Binary Object Representation*, Internet Standard STD 94. Its **§4.2.1**
 core deterministic encoding requires preferred (shortest) serialisation, forbids indefinite-length
 items, and requires map keys sorted by the bytewise order of their encodings; §4.2.2 catalogues the
-footguns (NaN, negative zero, bignum-vs-integer). Crucially, the RFC defines *requirements a
-protocol must adopt* — it enforces nothing by itself.
+decisions left to the application (integral-vs-float, tags, negative zero, NaN, subnormals,
+bignum-vs-integer); §4.2.3 keeps the legacy length-first key order as an alternative. Crucially,
+the RFC defines *requirements a protocol must adopt* and is explicit (§4.1) that *it does not
+enforce preferred serialization itself* — **§4.2.1 alone does not yield one byte string**.
 
-**What UVO takes.** Deterministic CBOR §4.2.1 as the canonical binary (UVO-0002), enforced on
-decode, with frozen **acceptance *and* rejection** vectors so two implementations agree
-byte-for-byte on what was signed.
+**What UVO takes.** Deterministic CBOR §4.2.1 **plus UVO's own explicit answer to every §4.2.2
+choice** (UVO-0002 §4.7) as the canonical binary, enforced on decode, with frozen **acceptance
+*and* rejection** vectors so two implementations agree byte-for-byte on what was signed.
 
-**What UVO does differently.** RFC 8949 is a format; UVO is the protocol that *declares* the exact
-deterministic profile, forbids the non-canonical encodings, and makes "reject non-canonical input"
-a normative obligation. Without that declaration, signatures are malleable — the reason UVO-0002
-is the interop keystone the spec forbids implementations from improvising.
+**What UVO does differently.** RFC 8949 is a format; UVO is the protocol that *fixes* the §4.2.2
+choices, forbids the non-canonical encodings, and makes "reject non-canonical input" a normative
+obligation the RFC itself declines to impose. Without that declaration, the same value could have
+more than one byte string and signatures would be malleable — the reason UVO-0002 is the interop
+keystone the spec forbids implementations from improvising.
+
+**Not the only canonical form.** UVO's "one canonical encoding" is true **only inside its own
+CBOR**. A UVO surface expressed through the W3C VC/JSON-LD path instead canonicalises with **RDF
+Dataset Canonicalization (RDFC-1.0)**, the W3C Recommendation of 21 May 2024
+(`https://www.w3.org/TR/rdf-canon/`) — a different algorithm that UVO names for that profile rather
+than pretending CBOR applies.
 
 ## MiCA (Regulation (EU) 2023/1114) — with TFR
 

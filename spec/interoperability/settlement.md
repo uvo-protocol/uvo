@@ -35,8 +35,9 @@ Every term used normatively below.
 - **TxId** — `Transaction::id`: the SHA-256 over the canonical body.
 - **Transaction log** — the append-only record of transactions
   (`transactions.log`, `uvo_storage::Store::read_log`).
-- **External rail** — a payment or settlement system outside UVO (the research
-  notes ISO 20022 as the settlement-domain vocabulary such a profile would map to).
+- **External rail** — a payment or settlement system outside UVO. ISO 20022 is
+  the settlement-domain vocabulary such a profile would map to (§11) — a message
+  scheme to express *into*, not a state model or a finality mechanism.
 - **Built / partial / not built** — status vocabulary used on every rule in §2.
 
 ## 2. Normative rules
@@ -334,3 +335,26 @@ Stated plainly, so no reader assumes more than the code provides:
 
 The replay binding is the one part of this specification that is real today; keep
 the two apart when reading the status line.
+
+---
+
+## 11. ISO 20022 as a settlement vocabulary (not a state model)
+
+Where a UVO settlement profile touches **real banking rails**, its transfer
+semantics should map to **ISO 20022** — the ISO/TC 68 financial-messaging scheme,
+*"a common platform for the development of messages"* for payments, securities and
+cards, and the vocabulary cross-border and high-value payments are converging on
+(for example `pacs.008`, the customer credit transfer).
+
+**What ISO 20022 is, precisely.** It is a **message-semantics and syntax**
+standard. It is **not** a state-transition model, and it provides **no finality
+mechanism**: a well-formed `pacs.008` message says nothing about whether the value
+it describes is final or duplicated. UVO therefore treats ISO 20022 as a
+**settlement-domain vocabulary it can express *into*** — one target profile — and
+never as UVO's core or as a source of its finality predicate (§2.3). ISO 20022's
+applicability to **non-fiat / native** value is not standardised; UVO treats it as
+one profile among others, and a settlement that claims an ISO 20022 mapping
+**MUST** name that mapping explicitly (SR-12).
+
+ISO 20022 is cited here as the settlement vocabulary. **No ISO 20022 mapping is
+implemented** (see §10).

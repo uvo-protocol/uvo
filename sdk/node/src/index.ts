@@ -39,8 +39,6 @@ export interface VectorReport {
   passed: boolean;
   failures: string[];
   counts: VectorCounts;
-  /** Vector files that were absent and therefore skipped. */
-  skipped: string[];
 }
 
 /** Convert one typed JSON vector value into the codec's value model. */
@@ -98,19 +96,6 @@ function loadCases(path: string): JsonCase[] {
   return document.cases ?? [];
 }
 
-/**
- * Load a vector file when it exists, or `null` when it does not. Any error other
- * than "the file is absent" is rethrown so a malformed file still fails loudly.
- */
-function loadOptionalCases(path: string): JsonCase[] | null {
-  try {
-    return loadCases(path);
-  } catch (error) {
-    if ((error as { code?: string } | undefined)?.code === 'ENOENT') return null;
-    throw error;
-  }
-}
-
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -143,30 +128,25 @@ function checkEncodingCases(cases: JsonCase[], failures: string[]): void {
 
 /**
  * Verify every encoding and rejection case in `directory`, which must contain
- * `encoding.json` and `rejections.json` and may contain `encoding-bodies.json`.
+ * `encoding.json`, `encoding-bodies.json` and `rejections.json` — all required.
  *
  * Each encoding case encodes to its canonical bytes (and reads back to the same
  * value); each rejection case is refused. `encoding-bodies.json` holds the same
  * case shape and pins the exact canonical bytes of the nine TxBody instructions
  * of kinds 7..15 (BURN, CONSUME, REDEEM, EXCHANGE, LEASE, PLEDGE, LEND, ATTEST,
  * PROVE) that produce a transaction id in UVO-0005; it is checked with the same
- * two assertions. A missing `encoding-bodies.json` is skipped (named in
- * `skipped`) rather than failing the run. Returns whether all passed, one line
- * per failure, the per-kind case counts, and the skipped files.
+ * two assertions. A missing vector file is a failure: it is part of the frozen
+ * set, so a checkout without it must not silently pass. Returns whether all
+ * passed, one line per failure, and the per-kind case counts.
  */
 export function verifyVectors(directory: string): VectorReport {
   const failures: string[] = [];
-  const skipped: string[] = [];
 
   const values = loadCases(join(directory, 'encoding.json'));
   checkEncodingCases(values, failures);
 
-  const bodies = loadOptionalCases(join(directory, 'encoding-bodies.json'));
-  if (bodies === null) {
-    skipped.push('encoding-bodies.json');
-  } else {
-    checkEncodingCases(bodies, failures);
-  }
+  const bodies = loadCases(join(directory, 'encoding-bodies.json'));
+  checkEncodingCases(bodies, failures);
 
   const rejections = loadCases(join(directory, 'rejections.json'));
   for (const vector of rejections) {
@@ -182,17 +162,15 @@ export function verifyVectors(directory: string): VectorReport {
   return {
     passed: failures.length === 0,
     failures,
-    counts: { values: values.length, bodies: bodies?.length ?? 0, rejections: rejections.length },
-    skipped,
+    counts: { values: values.length, bodies: bodies.length, rejections: rejections.length },
   };
 }
 
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
   const directory = process.argv[2] ?? 'conformance/vectors';
-  const { passed, failures, counts, skipped } = verifyVectors(directory);
+  const { passed, failures, counts } = verifyVectors(directory);
   for (const failure of failures) console.error(`FAIL ${failure}`);
-  for (const name of skipped) console.log(`SKIP uvo-sdk-node: ${name} not present in ${directory}`);
   if (passed) {
     const total = counts.values + counts.bodies;
     console.log(

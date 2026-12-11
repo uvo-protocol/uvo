@@ -16,6 +16,25 @@ node conformance/harness/run.mjs --require-complete
 a vector kind is missing. Set `UVO_CLI_BIN` to a prebuilt `uvo` binary to skip
 `cargo run` for the Rust reference.
 
+## Registered implementations
+
+`harness/implementations.json` lists the implementations the harness drives. An
+entry may declare a `kinds` array (default `["*"]`); the harness then only feeds
+it vectors of those kinds. Three kinds of entry are registered:
+
+- **Full independent implementations** (`kinds: ["*"]`, run every vector):
+  `rust-reference` (the reference), `independent-js`, `independent-go` and
+  `independent-python` — four implementations in four languages, none sharing a
+  lineage with another, agreeing on the frozen vectors.
+- **The SDK bindings** (`kinds: ["encoding", "rejections"]`): `sdk-node`,
+  `sdk-python` and `sdk-go`. Each is a *codec* binding, not an engine, so it is
+  fed only the encoding and rejection vectors, re-checking the canonical codec
+  through the published binding (`sdk/*/harness*`).
+
+`--require-complete` counts registered implementations and the vector *kinds
+present among the vectors*; it does not require every implementation to cover
+every kind, so a codec binding registered for a subset does not affect it.
+
 ## Layout
 
 ```
@@ -24,9 +43,10 @@ vectors/encoding-bodies.json acceptance: the BURN/CONSUME TxBody maps (UVO-0005)
 vectors/rejections.json      rejection: bytes a canonical decoder MUST refuse
 scenarios/*.json             declarative economic runs with expected outcomes
 harness/run.mjs              the differential harness
-harness/implementations.json the implementations it drives
+harness/implementations.json the implementations it drives (with `kinds`)
 implementations/independent-js/  an independent implementation (no uvo-* crate)
 implementations/independent-go/  an independent implementation (no uvo-* crate)
+implementations/independent-python/  an independent implementation in Python
 ```
 
 ## Vector kinds

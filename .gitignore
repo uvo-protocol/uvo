@@ -22,6 +22,8 @@ build/
 # Go
 /sdk/go/bin/
 /sdk/go/vendor/
+/sdk/go/uvovectors.exe
+/sdk/go/cmd/uvoharness/uvoharness.exe
 
 # Environment — never commit real secrets; .env.example is the template.
 .env

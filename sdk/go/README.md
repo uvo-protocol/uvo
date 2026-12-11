@@ -106,9 +106,9 @@ whose hash **is** the transaction id, so these cases pin the exact bytes every
 implementation must produce for those instructions — without them the SDK would
 agree on values but never check a transaction id.
 
-`encoding.json` and `rejections.json` are required. `encoding-bodies.json` is
-optional: when it is absent the runner verifies the other two and reports that
-it skipped the bodies file.
+All three files (`encoding.json`, `encoding-bodies.json` and `rejections.json`)
+are **required**: the runner fails loudly if any is missing, so a checkout
+without one of them cannot silently pass.
 
 ## Running the vectors
 

@@ -9,7 +9,33 @@
   ],
   "facets": {},
   "off": [],
-  "attestations": {},
+  "attestations": {
+    "product.model-reviewed": {
+      "by": "uvo-maintainers",
+      "at": "2026-12-11",
+      "note": "codwen.platform.json now carries UVO's real facts: the public surface is the Astro specification site (site/src/content/docs/), the canonical docs host is uvo.apps.codwen.com (site/astro.config.mjs:12), and the download domains/stores are crates.io, npm and PyPI. There is no signed-in surface, so identity/roles/tenancy are absent by design. Reviewed against the running site content and the manifests 2026-12-11."
+    },
+    "legal.open-source-posture": {
+      "by": "uvo-maintainers",
+      "at": "2026-12-11",
+      "note": "Open source under Apache-2.0 (LICENSE). Source lives at https://github.com/uvo-protocol/uvo. Outside code is accepted per CONTRIBUTING.md; a normative change additionally needs a recorded GD-00xx decision (governance/DECISIONS.md). The reference implementation issues no asset and runs no network."
+    },
+    "legal.cookie-consent": {
+      "by": "uvo-maintainers",
+      "at": "2026-12-11",
+      "note": "The only consumer-facing surface is the static Astro documentation site (site/). It sets no cookies and no non-essential client storage, and wires no analytics or tag manager (verified: no cookie/document.cookie/analytics/gtag/localStorage/sessionStorage references under site/src or site/astro.config.mjs), so no consent banner is required. If analytics is ever added, a consent gate must be added in the same change."
+    },
+    "release.surfaces": {
+      "by": "uvo-maintainers",
+      "at": "2026-12-11",
+      "note": "The version 0.1.0 is named in: Cargo.toml (workspace.package.version, inherited by every crate in crates/), package.json (repo metadata), site/package.json (@codwen/uvo-site), sdk/node/package.json (uvo-sdk-node) and the SDK manifests under sdk/{python,go,wasm}; the public changelog is CHANGELOG.md and the git tag v<version> marks the release. Every release moves these together in one change."
+    },
+    "config.env-docs": {
+      "by": "uvo-maintainers",
+      "at": "2026-12-11",
+      "note": ".env.example is the single list of the variables the tooling around the engine reads (UVO_STATE_DIR, UVO_LOG, UVO_HARNESS_IMPLS, UVO_HIDE_KEYRING), each documented by an inline comment. The Genesis engine itself reads no environment variables at run time; every variable here is optional and only used by the CLI/harness."
+    }
+  },
   "reporters": {
     "issues": {
       "enabled": false

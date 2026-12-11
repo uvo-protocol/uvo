@@ -1,7 +1,7 @@
 # UVO-0008 — Network foundation
 
 - **Identifier:** UVO-0008
-- **Status:** specified, not built — this document is a complete normative specification of the network layer; **none of it is built**. There is no transport, no discovery, no synchronisation and no partition protection. `apps/uvo-node` does not exist; the only application is `apps/uvo-cli`. Every MUST / MUST NOT below is a requirement on a *future conforming peer* (RFC 2119), not a description of running code.
+- **Status:** specified, not built — this document is a complete normative specification of the network layer; **none of it is built**. There is no transport, no discovery, no synchronisation and no partition protection. The only application is `apps/uvo-cli`; `apps/uvo-node` exists but is a local, loopback-only wrapper over the CLI, **not a network node**. Every MUST / MUST NOT below is a requirement on a *future conforming peer* (RFC 2119), not a description of running code.
 - **Normative:** yes — normative for any peer that claims UVO network conformance. No such peer exists today.
 - **Scope:** the network layer the protocol will need — node identities, authenticated peer-to-peer transport, discovery, synchronisation, partition protection — written down now so the requirements are explicit, with each part marked built or not built.
 - **Invariants it must preserve once built:** INV-05 (determinism), INV-07 (history integrity), INV-10 (domain separation), INV-12 (no reuse of finalized transactions).
@@ -238,12 +238,15 @@ protection. *(Bring in consensus only AFTER G1–G6 are solid.)*"*
 - the engine (`uvo-execution::apply`) is a pure function that reads no network;
 - persistence is a directory (`uvo-storage::Store`), not a peer;
 - the only application is a CLI (`apps/uvo-cli`);
-- there is no `apps/uvo-node`.
+- `apps/uvo-node` exists, but only as a local loopback HTTP wrapper over the CLI —
+   it is **not** a network node (it opens no transport, discovers no peer and runs
+   no consensus).
 
 `docs/limitations.md` states it directly:
 
 > *No network. No P2P transport, no discovery, no synchronisation, no partition
-> protection. `apps/uvo-node` is not implemented in this phase.*
+> protection. `apps/uvo-node` is a local, unauthenticated wrapper over the CLI —
+> a service that binds loopback HTTP, not a network node.*
 
 Everything in §§8–12 below is therefore **specified, not built**. Nothing here is
 an unfinished-work item hidden in prose; each section names the building blocks
@@ -397,8 +400,9 @@ None of these is enforced over a network today, because there is no network.
 |---|---|---|
 | Engine reads no network | `uvo_execution::apply` (pure) | built |
 | Local persistence (not a peer) | `uvo_storage::Store` | built |
-| The only application | `apps/uvo-cli` | built |
-| Node application | `apps/uvo-node` | **not built** |
+| The CLI application | `apps/uvo-cli` | built |
+| `apps/uvo-node` | local loopback HTTP wrapper (not a network node) | built |
+| Network node application | (none) | **not built** |
 | Node identity / handshake | (none) | **not built** |
 | Authenticated P2P transport | (none) | **not built** |
 | Discovery | (none) | **not built** |
