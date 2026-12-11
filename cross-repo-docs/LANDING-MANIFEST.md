@@ -79,16 +79,56 @@ no longer byte-identical to this repository and need a documentation-only re-lan
 
 | Source (this repo), advanced | Target | State after 2026-12-11 |
 |---|---|---|
-| `HIDE/docs/integrations/uvo.md` | `E:\gh\HIDE\docs\integrations\uvo.md` | **in-repo copy advanced; sibling copy predates it — re-land** |
-| `axiom/docs/adr/0002-uvo-interop-scope-and-boundary.md` | `E:\gh\axiom\docs\adr\0002-uvo-interop-scope-and-boundary.md` | **in-repo copy advanced; sibling copy predates it — re-land** |
-| `codai/docs/decisions/0016-uvo-adoption.md` | `E:\gh\codai\docs\decisions\0016-uvo-adoption.md` | **in-repo copy advanced; sibling copy predates it — re-land** |
+| `HIDE/docs/integrations/uvo.md` | `E:\gh\HIDE\docs\integrations\uvo.md` | **re-landed 2026-12-11** (`6f69eb8bb47d`) - see the DONE table below |
+| `axiom/docs/adr/0002-uvo-interop-scope-and-boundary.md` | `E:\gh\axiom\docs\adr\0002-uvo-interop-scope-and-boundary.md` | **re-landed 2026-12-11** (`3aa9e79ecb16`) - see the DONE table below |
+| `codai/docs/decisions/0016-uvo-adoption.md` | `E:\gh\codai\docs\decisions\0016-uvo-adoption.md` | **re-landed 2026-12-11** (`485d8e493ec2`) - see the DONE table below |
 
-Re-land command per row (the codai row keeps its leased-slot rule):
+Re-land command per row. **Each note goes back onto the branch that already
+carries it** - `main` is *not* the target for HIDE and axiom, whose notes live on
+`chore/standard-onboarding`. Publishing onto `main` there would introduce the same
+path on a diverged branch, so the eventual merge of that branch would be an
+add/add conflict; the note would also be stale on the branch that owns it.
 
-    agentq publish -Paths <path> -Message 'docs(uvo): record the sixteen-kind set' -Purpose '...' -Onto main
+  # HIDE and axiom - the note lives on the branch, not on main
+  agentq publish -Paths <path> -Message 'docs(uvo): record the sixteen-kind set' -Purpose '...' -Onto chore/standard-onboarding
+  agentq land    -Branch <published branch> -Onto chore/standard-onboarding -Purpose '...'
+
+  # codai - the note lives on main, and the shared clone refuses land, so a leased slot runs it
+  agentq publish -Paths docs/decisions/0016-uvo-adoption.md -Message '...' -Purpose '...' -Onto main
+  agentq lease   -Repo E:\gh\codai -Purpose '<why>'
+  # then, from the leased slot: agentq land -Branch <published branch> -Onto main -Purpose '...'
 
 The other notes (`HIDE/docs/integrations/uvo-profile.md`,
 `standard/docs/integrations/uvo.md`, `axiom/docs/adr/0003-domain-ownership-and-license.md`)
 are unchanged, so their rows above still hold. Sibling state was confirmed
 read-only on 2026-12-11: each target file exists and none yet carries the
 sixteen-kind paragraph.
+
+### Re-land DONE - 2026-12-11
+
+All three notes were re-landed and verified **by content**: the blob on the target
+ref is byte-identical to the note in this repository. The check read the true remote
+tip from `git ls-remote`, fetched that exact sha and compared
+`git rev-parse FETCH_HEAD:<path>` with this repo's blob - never the branch name,
+because a land rewrites the published sha.
+
+| Repo | Target branch | Landed sha | Blob on the ref |
+|---|---|---|---|
+| HIDE | `chore/standard-onboarding` | `6f69eb8bb47d` | `b56ea89a...` = this repo's copy |
+| axiom | `chore/standard-onboarding` | `3aa9e79ecb16` | `9023c354...` = this repo's copy |
+| codai | `main` | `485d8e493ec2` | `80aca63f...` = this repo's copy |
+
+Each re-land was a one-file topic (`git diff --stat` = 1 file, 8 insertions) landed
+through `agentq land`; the landed commit is the tip of the target branch in every
+case. codai's land ran from a leased slot and its land gate
+(`scripts/ops/cloud-land-gate.ps1`) passed. HIDE and axiom have no `landGate`
+configured, so the land merged the one-file docs topic unchecked - and
+`agentq land` says so on every run; wiring one is a config change, deliberately not
+made here.
+
+Two notes for the next agent: `agentq publish` always creates a topic branch
+(`publish/<session>-<ts>`) and prints the exact `agentq land` line for it - it does
+not commit straight onto the target; and `agentq land` for codai is refused twice by
+design before it runs - once from the shared clone, and once if the calling chat
+already holds its share of slots, which is what the leased slot has to be given back
+for.
