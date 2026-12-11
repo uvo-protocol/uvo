@@ -94,30 +94,30 @@ Note on cargo-mutants 27.1.0: the configuration file has **no `timeout` key** --
 per-mutant wall-clock bound is the `--timeout` CLI flag, which the wrapper and
 the documented commands pass explicitly.
 
-## Latest measured result -- 2026-12-10 (green)
+## Latest measured result -- 2026-12-11 (green)
 
-Command -- the gate, with the parallel-jobs option used for this run:
+Command -- the gate, exactly as the wrapper runs it:
 
-  node scripts/check-mutants.mjs --jobs 6
+  node scripts/check-mutants.mjs
 
 Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
-`target` directory. Runtime: **12m for the whole 14-file scope** (parallelised
-with `--jobs 6`; the serial run is several times that). Source: a local gate run
-on 2026-12-10 -- the same numbers the machine-readable record
+`target` directory. Runtime: **67m for the whole 14-file scope** (on a loaded
+development machine, with other agents building beside it). Source: a local gate run
+on 2026-12-11 -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
 this section against.
 
 Summary line (verbatim):
 
-  781 mutants tested in 12m: 705 caught, 76 unviable
+  792 mutants tested in 67m: 714 caught, 78 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 781
-    caught    : 705
+    generated : 792
+    caught    : 714
     missed    : 0
-    unviable  : 76
+    unviable  : 78
     timeout   : 0
 
   check-mutants: PASS - every generated mutant was caught.
@@ -125,17 +125,17 @@ The wrapper's own summary (verbatim), and its exit status:
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 781   | mutants the tool created from the 14 files in the scope           |
-| caught    | 705   | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 792   | mutants the tool created from the 14 files in the scope           |
+| caught    | 714   | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
-| unviable  | 76    | the mutated code did not compile (not a test-quality signal)      |
+| unviable  | 78    | the mutated code did not compile (not a test-quality signal)      |
 | timeout   | 0     | no mutant exceeded the 120 s bound                                |
 
-Mutation score (caught / viable mutants) = **705 / 705 = 100 %**. Counting the
-76 unviable mutants as generated code, 705 / 781 = 90.3 % of all mutants were
+Mutation score (caught / viable mutants) = **714 / 714 = 100 %**. Counting the
+78 unviable mutants as generated code, 714 / 792 = 90.2 % of all mutants were
 caught.
 
-The 73 unviable mutants are all the same mutator family -- "replace the body
+The unviable mutants are all the same mutator family -- "replace the body
 with a `Default::default()`-based value" -- applied to a function whose return
 type has no `Default` (`Device`, `Identity`, `Signature`, `VerifyingIdentity`,
 `TxBody`, `&ValueObject`, `Leg`, `AssetClassId`, and the id newtypes, none of
@@ -245,13 +245,15 @@ totals, each from its own run:
 | 3 | + `uvo-authority`, `uvo-transaction` | 361 | 318 | 43 | 0 |
 | 4 | + `uvo-format` | 173 | 167 | 6 | 0 |
 | 5 | + `uvo-hide`, the CLI | 109 | 88 | 21 | 0 |
-| all | the 14 files, the gate itself | 781 | 705 | 76 | 0 |
+| all | the 14 files, the gate itself | 792 | 714 | 78 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever
 the covered code changes; the value above is the 2026-12-10 run, re-measured
 after the LEASE (GD-0007), PLEDGE (GD-0008) and LEND (GD-0009) waves added code
-to `uvo-execution`, `uvo-transaction`, `uvo-state` and the CLI. The date, the numbers and the size of the scope are
+to `uvo-execution`, `uvo-transaction`, `uvo-state` and the CLI. It was re-measured
+again on 2026-12-11, after the mandate-chain verifier added 11 mutants to
+`uvo-authority` (781 → 792); every one is caught. The date, the numbers and the size of the scope are
 checked against `docs/mutation-latest.json` by `scripts/check-mutation-doc.mjs`
 in CI, so this table cannot drift from the recorded run unnoticed.
 

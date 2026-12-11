@@ -1,12 +1,12 @@
 {
-  "measured": "2026-12-10",
+  "measured": "2026-12-11",
   "command": "node scripts/check-mutants.mjs",
-  "source": "local gate run 2026-12-10 (cargo-mutants 27.1.0, --jobs 6)",
-  "runtime": "12m",
-  "generated": 781,
-  "caught": 705,
+  "source": "local gate run 2026-12-11 (cargo-mutants 27.1.0)",
+  "runtime": "67m",
+  "generated": 792,
+  "caught": 714,
   "missed": 0,
-  "unviable": 76,
+  "unviable": 78,
   "timeout": 0,
   "scopeFiles": 14,
   "surfaces": {

@@ -79,8 +79,12 @@ below is a "TODO" — these are facts about the current state.
   `SETTLE` remains specified, not built.
 - **Split and merge are expressed as multi-input/multi-output transfers**, not as
   separate instructions.
-- **Mandate evaluation is single-hop.** A sub-mandate is checked against its
-  direct parent for no-amplification; chains longer than two are not enumerated.
+- **Mandate evaluation in the engine is single-hop; a full-chain verifier is
+  available separately.** `apply` checks a sub-mandate against its **direct**
+  parent for no-amplification. A caller that holds the whole chain can verify it
+  to the root principal with `uvo-authority::verify_delegation_chain` (no
+  amplification at any hop, expiry checked at every hop, a bounded depth); the
+  engine itself does not walk the chain in the Genesis phase.
 - **No time source.** `timestamp` is a field of the transaction, supplied by the
   caller. The engine has no clock; choosing a trustworthy time is the caller's
   problem and is not solved here.
@@ -100,8 +104,8 @@ below is a "TODO" — these are facts about the current state.
   a bounded run count. Neither replaces an audit.
 - **Mutation testing covers the workspace and the three out-of-workspace
   surfaces, at 100 %.** A `cargo mutants` run over `.cargo/mutants.toml` reports
-  **no survivors out of 781 mutants generated across the 14 workspace files**
-  (705 caught, 76 unviable -- the tool's "replace the body with `Default`"
+  **no survivors out of 792 mutants generated across the 14 workspace files**
+  (714 caught, 78 unviable -- the tool's "replace the body with `Default`"
   mutator applied where the return type has no `Default`), and the three surfaces
   that are their own cargo workspaces likewise report none:
   `benchmarks` (82), `sdk/wasm` (57) and `fuzz` (10)
