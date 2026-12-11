@@ -1,0 +1,28 @@
+[package]
+name = "uvo-net"
+description = "UVO-0008 — a loopback-only, non-deployed prototype of multi-writer ordering: a deterministic single-threaded simulator, HIDE-signed canonical-CBOR envelopes, quorum commitment and view change. Not a network."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+uvo-types.workspace = true
+uvo-format.workspace = true
+uvo-crypto.workspace = true
+uvo-hide.workspace = true
+uvo-value.workspace = true
+uvo-transaction.workspace = true
+uvo-execution.workspace = true
+uvo-state.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+uvo-types.workspace = true
+uvo-format.workspace = true
+uvo-execution.workspace = true
+uvo-hide.workspace = true
+
+[lints]
+workspace = true

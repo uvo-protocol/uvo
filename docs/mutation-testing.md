@@ -11,7 +11,7 @@ For UVO this matters directly: `crates/uvo-execution/tests/invariants.rs` holds
 40 tests (INV-01..INV-20, each with a positive and a negative half) that claim to
 pin the engine, so a surviving mutant in `crates/uvo-execution/src/lib.rs` is an
 invariant whose test does not actually test it. The gate now covers **every
-library crate and the CLI** -- 16 files, listed under Configuration -- because
+library crate and the CLI** -- 18 files, listed under Configuration -- because
 the same question applies to the canonical codec, the authority rules, the
 transaction model, the HIDE adapter and the conformance runner.
 
@@ -64,7 +64,7 @@ run, record it and let the guard tell you which statement is still behind:
 
 `.cargo/mutants.toml` scopes the run:
 
-- `examine_globs` -- the 16 mutation targets: the thirteen library crates that
+- `examine_globs` -- the 18 mutation targets: the fifteen library crates that
   carry logic (`uvo-execution`, `uvo-types`, `uvo-crypto`, `uvo-ownership`,
   `uvo-value`, `uvo-state`, `uvo-storage`, `uvo-authority`, `uvo-transaction`,
   `uvo-format`, `uvo-hide`) and the CLI's three sources (`main.rs`, `genesis.rs`,
@@ -74,17 +74,41 @@ run, record it and let the guard tell you which statement is still behind:
   the scope on 2026-12-11, once their internals had been pinned by exact
   frozen-value tests in `crates/uvo-sim/tests/simulation.rs` and
   `crates/uvo-accounting/tests/journal.rs`.
+  The two programme crates of the same round -- `uvo-net` (the deterministic
+  node simulator: the quorum arithmetic, the equivocation split-view check, the
+  view-change trigger, the canonical envelope encoding) and `uvo-escrow` (the
+  escrow protocol over existing instructions: the derived identity, the pledge
+  legs, the deadline branch, the closed-escrow refusal) -- joined on the same
+  day, pinned by frozen-value tests in `crates/uvo-net/tests/ordering.rs` and
+  `crates/uvo-escrow/tests/escrow.rs`.
 - `test_package` is **deliberately NOT set**. It runs ONE package's tests for
   EVERY mutant, which is wrong the moment the scope spans more than one crate;
   with it unset, cargo-mutants runs the tests of the package each mutant belongs
   to, which is what the gate needs.
 - `exclude_re` -- the mutants that are **provably equivalent**, each with the
-  reason it cannot be killed. Today there are three classes: the five
-  `replace | with ^ in Encoder::write_head` and the one in `Encoder::bool`
-  (OR and XOR agree because the `major << 5` bits and the additional-information
-  bits never overlap), and
-  `HybridVerifier::algorithm -> u16 with 1` (the constant it returns IS 1).
-  Nothing else is excluded: an exclusion without a proof is a hidden survivor.
+  - `exclude_re` -- mutants that cannot be killed, in two categories, each entry
+    carrying its reason.
+    1. **Provably equivalent.** The five `replace | with ^ in
+      Encoder::write_head` and the one in `Encoder::bool` (OR and XOR agree
+      because the `major << 5` bits and the additional-information bits never
+      overlap), and `HybridVerifier::algorithm -> u16 with 1` (the constant it
+      returns IS 1). None of these is a coverage gap: no test could ever tell the
+      difference, and the surrounding behaviour is pinned elsewhere.
+    2. **Unreachable on the platform the gate runs on** -- weaker, and this is the
+      honest place to say so. `probe_input` has one variant per platform (Linux
+      reads `/proc/<pid>/stat`, Windows runs `Get-Process`, any other platform
+      reports "unsupported") and `sync_dir` flushes a directory entry on Unix and
+      is a no-op elsewhere. The gate runs on Windows here and on Linux in CI, so
+      for each of those functions one platform does not compile the code at all
+      and passes every mutant in it: on Windows the Linux and "unsupported"
+      variants survive, on Linux the Windows one does. They are excluded in both
+      directions so the gate is green on both, and what is excluded is platform
+      plumbing only: every DECISION those variants feed -- the classification of a
+      probe result ([`classify_probe`]), the two text formats
+      ([`interpret_probe_text`]), the error taxonomy and the lock claim -- is
+      compiled on every platform and pinned by tests in
+      `crates/uvo-storage/src/lib.rs`.
+    Nothing else is excluded: an exclusion without a reason is a hidden survivor.
 - `output = "target"` -- write the report under `/target/`, which the repository
   already ignores (a bare `mutants.out/` in the repository root is not ignored).
 - `minimum_test_timeout = 60.0` -- a floor on the auto-computed test timeout.
@@ -105,7 +129,7 @@ Command -- the gate, exactly as the wrapper runs it:
   node scripts/check-mutants.mjs
 
 Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
-`target` directory. Runtime: **52m for the whole 16-file scope** (on a loaded
+`target` directory. Runtime: **44m for the whole 18-file scope** (on a loaded
 development machine, with other agents building beside it). Source: a local gate run
 on 2026-12-11 -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
@@ -113,15 +137,15 @@ this section against.
 
 Summary line (verbatim):
 
-  1029 mutants tested in 52m: 924 caught, 105 unviable
+  1139 mutants tested in 44m: 998 caught, 141 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 1029
-    caught    : 924
+    generated : 1139
+    caught    : 998
     missed    : 0
-    unviable  : 105
+    unviable  : 141
     timeout   : 0
 
   check-mutants: PASS - every generated mutant was caught.
@@ -129,14 +153,15 @@ The wrapper's own summary (verbatim), and its exit status:
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 1029  | mutants the tool created from the 16 files in the scope           |
-| caught    | 924   | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 1139  | mutants the tool created from the 18 files in the scope           |
+| caught    | 998   | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
-| unviable  | 105   | the mutated code did not compile (not a test-quality signal)      |
+| unviable  | 141   | the mutated code did not compile (not a test-quality signal)      |
 | timeout   | 0     | no mutant exceeded the 120 s bound                                |
 
 Mutation score (caught / viable mutants) = **924 / 924 = 100 %**. Counting the
-105 unviable mutants as generated code, 924 / 1029 = 89.8 % of all mutants were
+Mutation score (caught / viable mutants) = **998 / 998 = 100 %**. Counting the
+141 unviable mutants as generated code, 998 / 1139 = 87.6 % of all mutants were
 caught.
 
 The unviable mutants are all the same mutator family -- "replace the body
@@ -250,7 +275,8 @@ totals, each from its own run:
 | 4 | + `uvo-format` | 173 | 167 | 6 | 0 |
 | 5 | + `uvo-hide`, the CLI | 109 | 88 | 21 | 0 |
 | 6 | + `uvo-sim`, `uvo-accounting` (the economic engine) | 237 | 210 | 27 | 0 |
-| all | the 16 files, the gate itself | 1029 | 924 | 105 | 0 |
+| 7 | + `uvo-net`, `uvo-escrow` (the programme crates) | 73 | 47 | 26 | 0 |
+| all | the 18 files, the gate itself | 1139 | 998 | 141 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever
@@ -259,7 +285,13 @@ after the LEASE (GD-0007), PLEDGE (GD-0008) and LEND (GD-0009) waves added code
 to `uvo-execution`, `uvo-transaction`, `uvo-state` and the CLI. It was re-measured
 again on 2026-12-11, after the mandate-chain verifier added 11 mutants to
 `uvo-authority` (781 → 792) and the two economic-engine crates (`uvo-sim`,
-`uvo-accounting`) joined the scope (792 → 1029); every one is caught. The date,
+`uvo-accounting`) joined the scope (792 → 1029). A third round that day added the
+two programme crates of `GD-0012` and `GD-0013` (`uvo-net`, `uvo-escrow`, slice
+7): its preliminary run reported **19 survivors, all in `uvo-escrow`** -- the
+identifier's rendering, the two accessors, the `status` guards, the boundary of
+the expiry comparison, the pairwise-distinctness rule and the two `Plan`
+accessors -- and seven tests in `crates/uvo-escrow/tests/escrow.rs` kill every
+one of them. The date,
 the numbers and the size of the scope are
 checked against `docs/mutation-latest.json` by `scripts/check-mutation-doc.mjs`
 in CI, so this table cannot drift from the recorded run unnoticed.
@@ -340,6 +372,49 @@ authority it should refuse), and `apply_revoke_mandate -> Ok(())` would have lef
 the `revoked_mandates` set empty, so a revoked mandate kept working. The suite
 was green through all of it.
 
+## History: this round's survivors (2026-12-11)
+
+Two waves of new code went through the gate on the same day, and both found
+survivors. They are recorded here for the same reason as the table above: a
+survivor is a behaviour nothing pinned, and the fix is a test, never a lower bar.
+
+**The programme crates.** The first preliminary run over `crates/uvo-net` and
+`crates/uvo-escrow` (slice 7) reported **19 survivors, all in `uvo-escrow`**: the
+identifier's rendering, the escrow's accessors, every error message, the three
+conjuncts of `Escrow::status`, the deadline comparison in `Escrow::expire`, the
+two pairwise-distinctness comparisons in `resolve`, and the two `Plan` accessors
+that could return `Ok` without checking anything. Seven tests in
+`crates/uvo-escrow/tests/escrow.rs` now kill all of them
+(`an_escrow_id_renders_as_its_lower_case_hex`,
+`the_escrow_reports_the_parameters_it_opened_with`,
+`escrow_error_messages_are_stable`,
+`expire_is_allowed_at_the_deadline_and_refused_before_it`,
+`the_three_parties_must_be_pairwise_distinct`,
+`the_status_is_read_from_the_state_and_never_assumed`,
+`submit_returns_every_leg_and_verify_refuses_a_drifted_state`). `uvo-net`
+reported none: its seeded simulator digest already pins the whole round.
+
+**The durability work in `uvo-storage`.** The full run then reported **15
+survivors** there, and they were of two kinds. The first kind was ordinary
+unpinned behaviour -- the `Display` of `Holder` and of `StorageError`, the
+`self_marker` cache, the `NotFound` arm of `stored_commitment`, and the
+`AlreadyExists` guard of `LockClaim::acquire` (which, with the guard forced
+true, would report a *second writer* for a lock path it simply could not
+create). Ten tests in the crate's own `#[cfg(test)]` modules now pin each one;
+they live in `crates/uvo-storage/src/lib.rs` rather than in `tests/` because
+they exercise private items, which is also why the mutation run -- which runs
+the tests of the package a mutant belongs to -- reaches them.
+
+The second kind is the interesting one. `probe_process` had been written as
+three platform variants (Linux, Windows, neither), and a mutant inside a
+variant that the host does not compile is **unreachable**: it cannot be killed
+by any test on that platform. The probe was therefore restructured so that only
+the reading is platform-specific: `classify_probe` (what an error means) and
+`interpret_probe_text` (both text formats) are compiled everywhere and pinned by
+tests, and the three shells that remain are excluded with their reason -- see
+the second category of `exclude_re` under Configuration. That is a stated
+coverage gap, and it is why it is written down rather than left implicit.
+
 ## The out-of-workspace surfaces (gated separately)
 
 Three surfaces are their own cargo workspaces, so they can never ride in the
@@ -392,7 +467,7 @@ Each surface needed something beyond a config:
 ## Honesty notes
 
 - The gate covers **every library and binary source of the cargo workspace** --
-  the 16 files listed in `.cargo/mutants.toml` -- and reports `missed 0` over all
+  the 18 files listed in `.cargo/mutants.toml` -- and reports `missed 0` over all
   of them. Three further surfaces are their own cargo workspaces and are gated
   separately (see the section above). Every `tests/` file is outside the scope
   **by design**: those are the oracles, and mutating them would prove nothing

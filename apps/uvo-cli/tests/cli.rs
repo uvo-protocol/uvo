@@ -215,3 +215,32 @@ fn simulate_runs_the_frozen_scenario_and_refuses_an_unknown_one() {
     assert!(!unknown.status.success(), "an unknown scenario exited zero");
     assert!(stderr(&unknown).contains("unknown scenario"), "{}", stderr(&unknown));
 }
+
+/// `uvo net --simulate` prints the agreed commitment, frozen byte for byte.
+///
+/// These two tests live in the CLI package on purpose: cargo-mutants runs the
+/// tests of the package a mutant belongs to, so a test in `uvo-net` cannot pin
+/// `fn main`'s branch selection. A surviving `delete ! in main` was exactly that
+/// mistake (2026-12-11) — the mutated binary took the wrong branch and nothing in
+/// this package noticed.
+#[test]
+fn net_simulate_prints_the_frozen_commitment() {
+    let simulated = run(&["net", "--simulate", "--nodes", "4", "--seed", "7"]);
+    assert!(simulated.status.success(), "{:?}", simulated.status.code());
+    assert_eq!(
+        stdout(&simulated),
+        concat!(
+            "net-prototype: nodes=4 seed=7\n",
+            "committed = 88cd635a395a448719eb3740eda77cffdd40d33a6024545c3d7e2addfe155310\n",
+            "trace_digest = 52b6e8ba6cd7b986ad195a14faa90ddb5ecf66fcd0bf64580a1178d2327a028c\n",
+        )
+    );
+}
+
+/// A bare `uvo net` refuses instead of pretending to be a network.
+#[test]
+fn a_bare_net_is_refused_without_simulate() {
+    let bare = run(&["net", "--nodes", "4"]);
+    assert!(!bare.status.success(), "a bare `uvo net` exited zero");
+    assert!(stderr(&bare).contains("only --simulate"), "{}", stderr(&bare));
+}

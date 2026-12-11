@@ -23,7 +23,7 @@ the implementation evidence is the round's commits.
 | G-I6 | `uvo-node` blocks on a long run | `apps/uvo-node/src/server.mjs` runs the child asynchronously with a bounded timeout; `/health` answered during a run |
 | G-D2 | `docs/performance.md` measured table | one real lane measured with its command + a machine caveat (no invented numbers) |
 | G-D9 | stale tracker row WP-1 | `docs/UVO.ledger.jsonl`: WP-1, WP-4, WP-5, WP-6 set `done` via `scripts/track.mjs` |
-| G-T2 / G-F1 | formal model coverage / refinement | PARTIAL: the TLA+ model now checks **six** of twenty invariants (adds INV-03) **and is enforced** by the `formal` CI job (`scripts/check-formal.mjs`); still a model, not a refinement proof (see G-T1) |
+| G-T2 / G-F1 | formal model coverage / refinement | PARTIAL: the TLA+ model now checks **twelve** of twenty invariants (INV-01, INV-02, INV-03, INV-04, INV-08, INV-09, INV-10, INV-12, INV-13, INV-14, INV-18, INV-20) **and is enforced** by the `formal` CI job (`scripts/check-formal.mjs`); still a model, not a refinement proof (see G-T1) |
 | G-X2 | land gate for uvo | `scripts/land_gate.ps1` + `landGate.uvo` in `bin/agentq-config.json` |
 
 ## OUT of the finish line — named limitations, not defects
@@ -49,7 +49,7 @@ the implementation evidence is the round's commits.
 | G-D3 / G-D4 | governance council; trademark clearance | Owner decisions (OWN-1, OWN-4). |
 | G-D5 | third-party cryptographic audit | An external engagement; not engineering. |
 | G-D6 / G-D7 | trust-model profiles; threat-model bridge mitigations | Layered on the network/consensus + cross-domain finality (G-S1/G-S2/G-S3). |
-| G-D8 | DNS record for `uvo.apps.codwen.com` | Needs domain access (owner/Cloudflare). |
+| G-D8 | DNS record for `uvo.apps.codwen.com` | **Not created**; the address is configured in the site build. Blocked on a production Brivio key with `dns:write` — the available credential is a sandbox key refused with `403 SCOPE_REQUIRED: Missing required scope: dns:read`. |
 | G-X1 | `E:\gh\axiom\AGENTS.md` is a TODO template | A trust-surface edit needs an owner ticket. |
 | G-X3 | codai `packages/uvo-*` value/ledger/settlement | A separate, owner-gated programme (ADR 0016 Decision 2). The read-only verifier half already ships. |
 

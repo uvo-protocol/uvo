@@ -30,8 +30,29 @@ once the project reaches 1.0.0.
 - **Full delegation-chain evaluation** in `uvo-authority`
   (`verify_delegation_chain`): a sub-mandate is checked against its whole ancestry to
   the root principal, with no amplification at any hop and a bounded depth.
-- The TLA+ model now checks **six** invariants (INV-03 added) and is enforced by a
-  blocking CI job (`scripts/check-formal.mjs`).
+- **`crates/uvo-net`** — a loopback-only, in-process prototype of one multi-writer
+  ordering round (GD-0012): a fixed leader, a quorum of `2f+1` of `3f+1` signing the
+  same `State::commitment`, a view change on leader silence, and equivocation
+  detected as a split view. It binds no socket outside its own tests, no consensus
+  protocol is committed to, and nothing is deployed; `uvo net --simulate` prints the
+  agreed commitment.
+- **`crates/uvo-escrow`** — escrow with a conditional release, as a protocol over
+  the instructions the engine already has (GD-0013): a derived escrow identity, a
+  bounded `Delegate` mandate and a `PLEDGE` as the hold, with the arbiter releasing
+  or refunding before the deadline and only the payee able to claim after it. No new
+  `TxBody` variant, wire discriminant or state field, and no cross-domain escrow
+  (that needs the per-domain finality proof of SR-11).
+- The TLA+ model now checks **twelve** of the twenty invariants
+  (INV-01/02/03/04/08/09/10/12/13/14/18/20) and is enforced by a blocking CI job
+  (`scripts/check-formal.mjs`). The model's `Transfer` action had been dead — its
+  bounds forced two outputs where the encoding allowed one, so INV-01 and INV-02
+  were vacuous there — and was fixed.
+- **Five governance records** for the open programme rows (`GD-0012`..`GD-0016` and
+  `docs/decisions/0012..0016`), with the index at
+  `docs/status/2026-12-11-uvo-final-build/WP-programmes.md`.
+- **`docs/legal/`** — a MiCA classification brief for counsel, carrying the
+  regulation's own article numbers (retrieved from the EU Publications Office
+  Cellar), and the public-register evidence for the open naming decision.
 - `scripts/land_gate.ps1` (the `agentq` land gate) and the Codwen-Standard
   conformance files (`codwen.platform.json` real facts, `attestations`,
   `CHANGELOG.md`, `.github/instructions/`, `.github/skills/`, `THIRD-PARTY-NOTICES.md`,
@@ -39,6 +60,15 @@ once the project reaches 1.0.0.
 
 ### Changed
 
+- **`uvo-storage` durability.** `save_state` now replaces the state atomically (a
+  temp file in the same directory, `sync_all`, then `rename`) and the commitment is
+  derived from the state bytes and re-verified by `open_checked`; `Store::open`
+  takes an exclusive single-writer claim and releases it on drop, and `break_lock`
+  reclaims a stale lock while refusing a live holder. Two limitations stated in
+  `spec/consensus/finality.md` §2 are closed and the residual ones are re-stated
+  there.
+- The documentation site gained a `Programmes` page publishing the five programme
+  rows and the condition that closes each one.
 - Every external-standard claim in `spec/` now cites its source (RFC 8949 §4.2.1 and
   §4.2.2, FIPS 204, W3C VC 2.0, RDFC-1.0, ISO 20022, MiCA); the "one canonical
   encoding" claim is scoped to UVO's CBOR, and the Ed25519 + ML-DSA signature
@@ -50,9 +80,13 @@ once the project reaches 1.0.0.
 
 ### Notes
 
-- `crates/uvo-sim` and `crates/uvo-accounting` are covered by
-  `cargo test --workspace` but are not yet in the mutation scope
-  (`.cargo/mutants.toml`); their metric/PRNG internals need golden tests first.
+- `crates/uvo-sim`, `crates/uvo-accounting`, `crates/uvo-net` and
+  `crates/uvo-escrow` joined the mutation scope
+  (`.cargo/mutants.toml`, 18 files): the full-scope gate reports 1139 mutants generated, 998 caught, 0 missed and 141 unviable.
+- No third-party audit has been performed, no monetary policy is chosen, no
+  trademark clearance is held, no cross-domain finality proof exists and no network
+  is deployed. The conditions that would close each of those are recorded in
+  `GD-0012`..`GD-0016`.
 
 ## [0.1.0] - 2026-12-10
 

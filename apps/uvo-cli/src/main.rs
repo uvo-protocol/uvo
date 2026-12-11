@@ -18,7 +18,7 @@ mod conformance;
 mod genesis;
 mod simulate;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -44,6 +44,25 @@ enum Command {
     },
     /// Run the deterministic economic simulator (UVO-0018).
     Simulate(simulate::SimulateArgs),
+    /// Run the loopback-only multi-writer ordering prototype (UVO-0008).
+    ///
+    /// NOT a network: an in-process, deterministic simulator of a quorum round
+    /// with a view change and equivocation detection. Nothing is deployed.
+    Net(NetArgs),
+}
+
+/// Arguments of the `net` subcommand.
+#[derive(Args)]
+struct NetArgs {
+    /// Run the deterministic in-process simulation (the only mode today).
+    #[arg(long)]
+    simulate: bool,
+    /// The number of validator nodes.
+    #[arg(long, default_value_t = 4)]
+    nodes: usize,
+    /// The PRNG seed.
+    #[arg(long, default_value_t = 7)]
+    seed: u64,
 }
 
 #[derive(Subcommand)]
@@ -132,6 +151,25 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Command::Net(args) => {
+            if !args.simulate {
+                eprintln!("net: only --simulate is available in this prototype");
+                ExitCode::FAILURE
+            } else {
+                match uvo_net::Sim::demo(args.seed, args.nodes) {
+                    Ok(report) => {
+                        println!("net-prototype: nodes={} seed={}", args.nodes, args.seed);
+                        println!("committed = {}", report.commitment.to_hex());
+                        println!("trace_digest = {}", report.trace_digest.to_hex());
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => {
+                        eprintln!("net failed: {error}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+        }
         Command::State { what } => match what {
             StateCommand::Commitment { file } => {
                 match std::fs::read(&file).map_err(|error| error.to_string()).and_then(|bytes| {

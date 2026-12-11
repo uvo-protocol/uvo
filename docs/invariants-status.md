@@ -41,8 +41,9 @@ Where a test lives:
 - **proven** — nobody has produced a machine-checked proof (`formal/tla/` holds
   the model of the transition function, not a proof of its refinement). No
   invariant is marked *proven*. The TLA+ model is checked by TLC in CI
-  (`scripts/check-formal.mjs`) and states six of the twenty invariants
-  (INV-01/02/03/04/08/12) over the reachable states of a bounded abstraction — a
+  (`scripts/check-formal.mjs`) and states twelve of the twenty invariants
+  (INV-01, INV-02, INV-03, INV-04, INV-08, INV-09, INV-10, INV-12, INV-13,
+  INV-14, INV-18, INV-20) over the reachable states of a bounded abstraction — a
   regression guard on the model, not a proof covering the engine.
 - **not demonstrated** — see `docs/limitations.md`. Several restrictions that a
   reader might assume are present (cross-domain finality proofs, a transparency

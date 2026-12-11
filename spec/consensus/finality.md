@@ -24,7 +24,7 @@ a public network exists:
 
 | Profile | A state is final when … | Mechanism | Built today |
 |---|---|---|---|
-| **Local registry** (Genesis) | the resulting state snapshot is durably written and its commitment stored | `uvo-storage::Store` | **built** |
+| **Local registry** (Genesis) | the resulting state snapshot is durably written, its commitment stored, and the store exclusively claimed | `uvo-storage::Store` (atomic write, single-writer claim) | **built** |
 | **Bank / single operator** | as local, but the writer is a separate legal entity | same write, plus the audit trail | specified, not built |
 | **Federated** | a fixed validator set has ordered the transition under a BFT protocol | consensus among known nodes | specified, not built |
 | **Public** | an open proposer/validator set has ordered it under a BFT protocol with Sybil resistance | consensus + an admission rule | specified, not built |
@@ -39,17 +39,31 @@ In Genesis a transaction becomes final through one durable write:
 1. `uvo-execution::apply(state, tx, auth)` returns the next `State` or a typed
    `Rejection`. It is a **pure function** — no clock, no I/O, no float — so the
    decision it makes is reproducible on any machine (INV-05).
-2. `uvo-storage::Store::save_state(&state)` writes two files:
-   - `state.cbor` — the canonical encoding of the state (`State::to_bytes`),
-   - `state.commit` — `state.commitment()`, the SHA-256 of that encoding.
-3. `uvo-storage::Store::append_tx(&tx)` appends the transaction, length-prefixed,
+2. `uvo-storage::Store::save_state(&state)` replaces the state pair as **one
+   atomic unit**. `state.cbor` (the canonical encoding of the state,
+   `State::to_bytes`) is written to a temporary file in the same directory,
+   flushed with `sync_all`, and renamed over the target — a single atomic
+   `rename`. The commitment is **derived from those bytes** (`State::commitment`,
+   the SHA-256 of the encoding) and the `state.commit` file is a mirror of it, so
+   a reader can never observe the state and its commitment disagreeing because a
+   crash landed between two writes. `uvo-storage::Store::open_checked` re-hashes
+   the state and refuses a store whose `state.commit` mirror does not match
+   (`StorageError::CommitmentMismatch`).
+3. `uvo-storage::Store::open` takes an **exclusive claim** on the directory: it
+   creates `store.lock` with `create_new`, recording the holder's pid and an
+   OS-supplied process-start marker. A second opener of the same directory is
+   refused (`StorageError::SecondWriter`, naming the holder), and the claim is
+   released when the `Store` drops. `uvo-storage::Store::break_lock` reclaims a
+   genuinely stale lock and **refuses** to break a lock whose holder process is
+   still alive.
+4. `uvo-storage::Store::append_tx(&tx)` appends the transaction, length-prefixed,
    to `transactions.log`.
 
 When `save_state` returns `Ok`, the effect survives a process restart, and — this
-is the clause that makes it *finality* rather than *durability* — **there is no
-second writer** that could produce a conflicting successor. This is
-**single-writer finality**: the local engine is one process over one store
-directory.
+is the clause that makes it *finality* rather than *durability* — **the store is
+exclusively claimed**, so no second writer can open the same directory and
+produce a conflicting successor. This is **single-writer finality**: the local
+engine is one process over one store directory.
 
 `state.commit` is the value a signature or an external audit pins: two parties
 that agree on the 32-byte commitment agree on the entire state, because the
@@ -57,15 +71,23 @@ encoding is canonical (`uvo-format`, UVO-0002).
 
 ### What local finality does not provide
 
-- **No protection against a second writer.** Two processes over the same store
-  directory can interleave and diverge; nothing detects it.
-- **No crash-atomicity guarantee at the file level.** `save_state` performs two
-  independent `fs::write` calls, and there is no `fsync` or atomic rename; a
-  crash between them can leave `state.cbor` and `state.commit` inconsistent.
-  Recovery is by replaying `transactions.log` (`Store::read_log`), which the
-  caller must verify — the store snapshots and appends, it does not judge.
-- **No conflicting-branch detection.** With one writer there is no branch to
-  detect.
+- **No conflicting-branch detection between writers that do not share a store.**
+  The claim `Store::open` takes is a single-directory lock: it refuses a second
+  writer only when that writer opens *the same* store directory. It is not a
+  membership rule — a process that copies the directory, runs on another machine,
+  or deletes `store.lock` is not detected, and two stores that never share a
+  directory cannot see one another's branches.
+- **The claim is local and unauthenticated, and can be broken.** `store.lock`
+  records a pid and a process-start marker so a *stale* lock can be reclaimed
+  deliberately (`Store::break_lock`); nothing cryptographically binds the lock to
+  the process that wrote it, and an operator with access to the directory can
+  break a live lock or remove `store.lock` altogether.
+- **`transactions.log` appends are not individually crash-atomic.** `append_tx`
+  writes a length prefix and then the frame; a crash between them leaves a
+  partial frame, which `Store::read_log` **refuses** (a truncated frame is a
+  malformed log, not a silent short read). The snapshot pair is atomic; the log
+  is recovered by replaying it up to the last complete frame, and the caller must
+  verify that replay — the store snapshots and appends, it does not judge.
 - **No non-repudiation of the operator.** A dishonest single operator can rewrite
   its own store; the hash-linked history (INV-07) and the commitment make the
   rewrite *detectable by a holder of an earlier commitment*, but nothing stops it

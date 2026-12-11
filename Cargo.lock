@@ -1045,6 +1045,7 @@ dependencies = [
  "uvo-execution",
  "uvo-format",
  "uvo-hide",
+ "uvo-net",
  "uvo-ownership",
  "uvo-sim",
  "uvo-state",
@@ -1061,6 +1062,20 @@ dependencies = [
  "sha2",
  "uvo-format",
  "uvo-types",
+]
+
+[[package]]
+name = "uvo-escrow"
+version = "0.1.0"
+dependencies = [
+ "uvo-authority",
+ "uvo-crypto",
+ "uvo-execution",
+ "uvo-ownership",
+ "uvo-state",
+ "uvo-transaction",
+ "uvo-types",
+ "uvo-value",
 ]
 
 [[package]]
@@ -1094,6 +1109,21 @@ dependencies = [
  "hide-sign",
  "uvo-crypto",
  "uvo-types",
+]
+
+[[package]]
+name = "uvo-net"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "uvo-crypto",
+ "uvo-execution",
+ "uvo-format",
+ "uvo-hide",
+ "uvo-state",
+ "uvo-transaction",
+ "uvo-types",
+ "uvo-value",
 ]
 
 [[package]]

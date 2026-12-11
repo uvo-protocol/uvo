@@ -11,12 +11,14 @@ Two rules apply throughout (`../GOVERNANCE.md`):
   own artefacts, which concern the *local deterministic engine* only.
 - **A level is met only if a command shows it.** A written claim is not a level.
 
-State as of **2026-12-08**. The repository has commits on `main` and six green CI
-jobs (`conformance`, `mutation`, `mutation-surfaces`, `mutation-record`, `site`,
-`codwen`; 6/6 green on run `48140143671` at `58f828d`, re-read 2026-12-10), and
-`main` requires the two mutation jobs before a merge. Where this document did not run the
-command itself, it says so and tags the claim **EXPECTED**; a claim backed by a
-file that exists is **VERIFIED** by reading it.
+State as of **2026-12-11**. The repository has commits on `main` and seven CI jobs in
+`.github/workflows/ci.yml` (`conformance`, `mutation`, `mutation-surfaces`,
+`mutation-record`, `site`, `codwen`, `formal`), and `main` requires the two mutation
+jobs before a merge. The most recent all-green run this document read was run
+`48140143671` at `58f828d` (read 2026-12-10); it is not re-verified here, and the job
+list above is read from the workflow file rather than from that run. Where this
+document did not run the command itself, it says so and tags the claim **EXPECTED**; a
+claim backed by a file that exists is **VERIFIED** by reading it.
 
 Legend: **Met** = the exit criteria hold today · **Partial** = some hold · **Not
 met** = the criteria do not hold.
@@ -134,7 +136,9 @@ discovery, synchronisation and partition protection exist, and a conflict
 resolution rule is specified **and** implemented.
 
 **Evidence.** `spec/consensus/network.md` is `not built`; `spec/consensus/finality.md`
-is `specified` (a rule is written, not implemented).
+is `specified` (a rule is written, not implemented); `crates/uvo-net` is a
+loopback-only, in-process prototype of one ordering round, in which a quorum signs
+the same state commitment and equivocation is detected (GD-0012).
 
 **Why not met.** `docs/limitations.md` ("Consensus, network, settlement"): "No
 consensus… No network. No P2P transport, no discovery, no synchronisation, no
@@ -174,10 +178,17 @@ parser is fuzzed to a production bar.
 **Why not met.** "No third-party audit"; "No hardware key protection"; "No
 machine-checked proof… No invariant is marked *proven*"; the property and fuzz
 suites are "shallow relative to a production system". The 20 invariants are
-`tested`, not `proven`. The TLA+ model now checks **six** of the twenty
-invariants (`TypeOK` + INV-01, INV-02, INV-03, INV-04, INV-08, INV-12) and is
-enforced by a blocking CI job (`scripts/check-formal.mjs`), but it remains a
-**model**, not a refinement proof of the Rust — so it does not move this level.
+`tested`, not `proven`. The TLA+ model now checks **twelve** of the twenty
+invariants (`TypeOK` + INV-01, INV-02, INV-03, INV-04, INV-08, INV-09, INV-10,
+INV-12, INV-13, INV-14, INV-18, INV-20) and is enforced by a blocking CI job
+(`scripts/check-formal.mjs`), but it remains a **model**, not a refinement proof
+of the Rust — so it does not move this level. One thing did close in-repo on
+2026-12-11: the durability half of the local store (`uvo-storage` replaces the
+state atomically, refuses a store whose commitment does not match, takes an
+exclusive single-writer claim and releases it on drop, and `break_lock` reclaims
+a stale lock while refusing a live holder). The three conditions of this
+programme are recorded in **GD-0014**; the level still stands **Not met**, with
+no audit, no hardware key and no proof.
 
 ## 8. Economic Ready — Not met
 
@@ -185,9 +196,10 @@ enforced by a blocking CI job (`scripts/check-formal.mjs`), but it remains a
 `CONSUME`, `REDEEM`, `EXCHANGE`, `LEASE`, `PLEDGE`, `LEND`, `ATTEST` and `PROVE`); a monetary policy is
 chosen; metered settlement exists; the economic simulation runs.
 
-**Evidence.** `spec/registry.json`: `UVO-0011` (monetary models) = `draft` ("no
-policy chosen"), `UVO-0018` (simulation) = `not built`; `docs/limitations.md`
-("Economic engine").
+**Evidence.** `spec/registry.json`: `UVO-0011` (monetary models) = `specified`
+(`build: not built`) — the policy is unchosen **by decision** (GD-0016);
+`UVO-0018` (simulation) = `implemented`; `docs/limitations.md` ("Economic
+engine").
 
 **Why not met.** A monetary policy is not chosen (`UVO-0011` = "no policy
 chosen") and metered settlement does not exist (`UVO-0012` settlement = `partial`).

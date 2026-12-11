@@ -26,7 +26,7 @@ Start here, then follow the path that matches what you need.
 - `trust-model.md` — what each deployment profile assumes about its peers.
 - `invariants-status.md` — the honest status of every property.
 - `mutation-testing.md` — what happens when the code is deliberately broken: the measured kill rate
-  over the 16 workspace files (1029 mutants, 924 caught, 105 unviable, 0 surviving) and the three
+  over the 18 workspace files (1139 mutants, 998 caught, 141 unviable, 0 surviving) and the three
   out-of-workspace surfaces (`benchmarks`, `sdk/wasm`, `fuzz`, 0 surviving each), how the scope was
   widened crate by crate, the history of the 30 engine mutants that once survived and the test now
   pinning each, and the blocking CI gates, so the tests are not taken on trust.
@@ -35,6 +35,13 @@ Start here, then follow the path that matches what you need.
   decided question, including the monetary scope (GD-0002) and what it does **not** yet authorise.
 - `legal/monetary-scope-options.md` — the three monetary scopes, what each costs legally, and the one
   that was chosen.
+- `legal/mica-classification-brief.md` — the brief for counsel that GD-0002 requires before any coin
+  exists: MiCA's own decision tree with its article numbers, and the questions a classifier must
+  answer per unit. It makes no classification. The regulation's text was read from the EU
+  Publications Office Cellar (CELEX 32023R1114).
+- `legal/trademark-search-OWN-1.md` — the public-register evidence for the open naming decision
+  (OWN-1): the "collides with the Kia mark" premise could **not** be confirmed, while classes 9 and
+  42 are crowded with `…UVO…` marks. Not a clearance opinion.
 
 ## For someone joining the project
 

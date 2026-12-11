@@ -10,6 +10,14 @@ to the differential conformance harness. It has **no dependencies**.
 > (`../docs/limitations.md`). `uvo-node` runs on one machine, is single-writer,
 > and has no authentication and no TLS. Do not expose it beyond `localhost`.
 
+> **The ordering prototype is `crates/uvo-net`, not this service.** A
+> loopback-only, in-process, single-threaded simulator of one ordering round
+> (a fixed leader proposes a batch, a `2f + 1` quorum signs a `State::commitment`,
+> a silent leader triggers a view change, and an equivocating leader is refused)
+> lives in `crates/uvo-net`. It is a prototype, deploys nothing and is **not**
+> part of `uvo-node`. This service stays a local, loopback-only wrapper over the
+> CLI and gains no transport.
+
 ## Requirements
 
 - **Node.js ≥ 20** (verified on Node 26). No packages to install.

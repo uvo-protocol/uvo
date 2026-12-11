@@ -116,11 +116,11 @@ jobs:
   mutation:
     name: mutation testing (blocking)
     runs-on: ubuntu-latest
-    # The gate rebuilds and re-runs the tests once per mutant, over the 14 files
-    # in .cargo/mutants.toml: 669 mutants, measured at 16 minutes on a GitHub
-    # runner with a warm cache (34 minutes on a developer machine with a warm
-    # target directory). The bound is several times that. It is still a bound: a
-    # wedged run fails the job instead of hanging for hours.
+    # The gate rebuilds and re-runs the tests once per mutant, over the 18 files
+    # in .cargo/mutants.toml: 1139 mutants, measured at 44m on a developer
+    # machine with a warm target directory (record:
+    # docs/mutation-latest.json). The bound is several times that. It is still a
+    # bound: a wedged run fails the job instead of hanging for hours.
     timeout-minutes: 120
     permissions:
       contents: read

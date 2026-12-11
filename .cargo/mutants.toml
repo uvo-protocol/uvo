@@ -34,6 +34,14 @@
 # (`class_net`, `balance_sheet`, the `post` comparisons) are pinned by exact
 # frozen-value tests in `crates/uvo-sim/tests/simulation.rs` and
 # `crates/uvo-accounting/tests/journal.rs` (narrowed run: 237 mutants, 0 missed).
+# The same round added the two programme crates: `crates/uvo-net` (the
+# deterministic node simulator: quorum arithmetic, the equivocation split-view
+# check, the view-change trigger and the canonical envelope encoding) and
+# `crates/uvo-escrow` (the escrow protocol over existing instructions: the
+# derived identity, the pledge legs, the deadline branch and the closed escrow
+# refusal). Both carry frozen-value tests -- `crates/uvo-net/tests/ordering.rs`
+# and `crates/uvo-escrow/tests/escrow.rs` -- including the seeded simulator
+# digest, so a changed bound or branch makes a test fail rather than pass.
 examine_globs = [
   "crates/uvo-execution/src/lib.rs",
   "crates/uvo-types/src/lib.rs",
@@ -48,6 +56,8 @@ examine_globs = [
   "crates/uvo-hide/src/lib.rs",
   "crates/uvo-sim/src/lib.rs",
   "crates/uvo-accounting/src/lib.rs",
+  "crates/uvo-net/src/lib.rs",
+  "crates/uvo-escrow/src/lib.rs",
   "apps/uvo-cli/src/main.rs",
   "apps/uvo-cli/src/genesis.rs",
   "apps/uvo-cli/src/conformance.rs",
@@ -71,7 +81,22 @@ examine_globs = [
 # these: the exhaustively tested header boundaries (see
 # crates/uvo-format/tests/mutation_coverage.rs) already pin every other mutant
 # in both functions.
+# The second category is different, and it is weaker: a mutant that is UNREACHABLE
+# on the platform the gate runs on. `probe_input` exists in three variants, one
+# per platform (Linux reads `/proc/<pid>/stat`, Windows runs `Get-Process`, and
+# any other platform reports "unsupported"), and `sync_dir` is a directory flush
+# on Unix and a no-op elsewhere. The gate runs on Windows here and on Linux in
+# CI, so for each of those functions one platform cannot compile a mutant in it
+# at all and no test can kill it. Everything they DECIDE -- the classification of
+# a probe result, the two text formats, the error taxonomy, the lock claim -- is
+# in functions compiled everywhere and pinned by tests in
+# crates/uvo-storage/src/lib.rs, so what is excluded is platform plumbing, not a
+# rule. This is a coverage gap, stated as one; it is not "equivalent code".
 exclude_re = [
+  'in probe_input',
+  'replace probe_input -> ProbeInput with',
+  'in sync_dir',
+  'replace sync_dir with',
   'replace \| with \^ in Encoder::write_head',
   'replace \| with \^ in Encoder::bool',
   'replace <impl SignatureVerifier for HybridVerifier>::algorithm -> u16 with 1',

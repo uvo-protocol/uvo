@@ -23,6 +23,7 @@ export default defineConfig({
         { label: 'Conformance', slug: 'conformance' },
         { label: 'Conformance results', slug: 'conformance-results' },
         { label: 'Limitations', slug: 'limitations' },
+        { label: 'Programmes', slug: 'programmes' },
       ],
     }),
   ],

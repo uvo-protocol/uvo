@@ -42,11 +42,19 @@ below is a "TODO" — these are facts about the current state.
 ## Consensus, network, settlement
 
 - **No consensus.** There is no conflict resolution between peers; the reference
-  implementation is a single-writer local engine.
+  implementation is a single-writer local engine. A **loopback-only, in-process
+  prototype of one ordering round** now exists (`crates/uvo-net`): a fixed leader
+  proposes a batch, a quorum of `2f + 1` of `3f + 1` nodes sign the *same*
+  `State::commitment`, a silent leader triggers a view change, and an equivocating
+  leader is detected as a split view (agreement is never reported for that round).
+  **No consensus protocol is committed to**, nothing is deployed, and
+  `uvo-execution::apply` stays the only transition function (GD-0012).
 - **No network.** No P2P transport, no discovery, no synchronisation, no
   partition protection. `apps/uvo-node` is a local, unauthenticated wrapper over
   the CLI — a service that binds loopback HTTP, **not** a network node (see
-  `apps/uvo-node/README.md`).
+  `apps/uvo-node/README.md`). The ordering prototype binds **no socket outside its
+  own tests**: it is a local model of the ordering *shape*, not a conforming peer
+  (UVO-0008).
 - **No cross-domain finality proofs.** The interoperability specification
   describes per-domain finality and cross-domain duplication prevention, and the
   replay binding to `(domain, chain, entrypoint)` **is** implemented (the domain
@@ -55,20 +63,42 @@ below is a "TODO" — these are facts about the current state.
   The finality *proof* between two independent domains is **not** implemented:
   there is no per-domain finality proof, no duplication guard keyed by source
   object id and no cross-domain move instruction (UVO-0015).
-- **Atomic local exchange is built; escrow and conditional transfer are not.**
-  Two independent principals can swap value atomically **inside one domain**
-  (`EXCHANGE`/`SWAP`, `TxBody::Exchange`, kind 10, GD-0006;
-  `crates/uvo-execution/src/lib.rs` `apply_exchange`): both legs commit together
-  or the whole transition is refused (INV-06). There is still **no escrow** as a
-  first-class flow, **no conditional transfer** and no dispute flow. Pure custody
-  is expressible with `Lock`/`Unlock`, but a **conditional** settlement a
-  counterparty can rely on is not: it needs a machine-checkable finality rule the
-  counterparty verifies without trusting the operator (UVO-0012 SR-11), which
-  does not exist (UVO-0015).
+- **Atomic local exchange is built, and so is escrow with a conditional release;
+  cross-domain escrow is not.** Two independent principals can swap value
+  atomically **inside one domain** (`EXCHANGE`/`SWAP`, `TxBody::Exchange`, kind
+  10, GD-0006; `crates/uvo-execution/src/lib.rs` `apply_exchange`): both legs
+  commit together or the whole transition is refused (INV-06). Escrow with a
+  conditional release is built as a **protocol layer over the instruction set**
+  (`crates/uvo-escrow`, SR-14..SR-20, GD-0013): a deterministically derived escrow
+  identity, a bounded `Delegate` transfer mandate and a **`PLEDGE`** as the hold,
+  with the arbiter releasing or refunding before the deadline and only the payee
+  able to claim after it. It adds no `TxBody` variant, no wire discriminant and no
+  state field. **Absent:** cross-domain escrow (it needs the per-domain finality
+  proof of SR-11, UVO-0015), a dispute flow, external rails, a compute market and
+  an order book. The escrow protocol's own named trust assumption is that the
+  engine enforces the escrow identity **signed**, never *who may wield that key*
+  (SR-20).
+  Unlike `uvo-net`, the escrow crate is reached by the suite rather than by a CLI
+  command: `uvo escrow` does not exist, so the protocol is exercised through
+  `cargo test -p uvo-escrow` and its seven behaviour tests, and it has no frozen
+  demonstration digest the way `uvo net-prototype` does.
 - **No settlement into external rails.** There is no bridge to a banking rail or
   another chain and no ISO 20022 mapping in code (UVO-0012 SR-12); ISO 20022 is
   noted only as the settlement-domain vocabulary a future profile could map to.
 - **No compute market, no order book, no dispute flow.**
+- **The local store's durability changed; what it still does not hold.**
+  `uvo-storage` now replaces the state **atomically** — a temporary file,
+  `sync_all`, a single `rename` — with the commitment **derived from the bytes**
+  that survive the rename and re-verified on a **checked open**
+  (`Store::open_checked`), and it takes an **exclusive single-writer claim**
+  (`Store::open`) released on drop; `Store::break_lock` reclaims a genuinely stale
+  lock while **refusing** a live holder. What still does **not** hold: the claim is
+  **local and unauthenticated** (a process that copies the directory, runs
+  elsewhere or deletes `store.lock` is not detected), `transactions.log` appends
+  are **not individually crash-atomic** (a crash between the length prefix and the
+  frame leaves a partial frame the reader refuses), and there is **no cross-store
+  conflicting-branch detection** and **no operator non-repudiation** (UVO-0007
+  §2).
 
 ## Economic engine
 
@@ -96,7 +126,10 @@ below is a "TODO" — these are facts about the current state.
 ## Verification
 
 - **No machine-checked proof.** `formal/tla/` models the transition function and
-  the conflict rule; it does not prove the Rust refines the model. No invariant
+  the conflict rule; it does not prove the Rust refines the model. The TLA+ model
+  now checks **twelve** of the twenty invariants (INV-01/02/03/04/08/09/10/12/13/
+  14/18/20, `formal/invariants/invariants.md`) over a **bounded abstraction** — a
+  regression guard on the model, not a refinement proof of the Rust. No invariant
   is marked *proven*.
 - **Property and fuzz testing are shallow relative to a production system.** The
   property suite covers the codec (round-trip, single-byte mutation, agreement of
@@ -104,15 +137,24 @@ below is a "TODO" — these are facts about the current state.
   a bounded run count. Neither replaces an audit.
 - **Mutation testing covers the workspace and the three out-of-workspace
   surfaces, at 100 %.** A `cargo mutants` run over `.cargo/mutants.toml` reports
-  **no survivors out of 1029 mutants generated across the 16 workspace files**
-  (924 caught, 105 unviable -- the tool's "replace the body with `Default`"
+  **no survivors out of 1139 mutants generated across the 18 workspace files**
+  (998 caught, 141 unviable -- the tool's "replace the body with `Default`"
   mutator applied where the return type has no `Default`), and the three surfaces
   that are their own cargo workspaces likewise report none:
   `benchmarks` (82), `sdk/wasm` (57) and `fuzz` (10)
   (`node scripts/check-mutants-surfaces.mjs`). The gates are blocking in CI
-  (`docs/mutation-testing.md`). Every excluded mutant is *provably equivalent* --
-  OR/XOR over disjoint bit fields (six mutants across two encoders) and a function
-  returning the constant `1` -- and each carries its proof in the owning config. This is a statement about
+  (`docs/mutation-testing.md`). Excluded mutants are of two kinds, each carrying
+  its reason in the owning config. The first is **provably equivalent**: OR/XOR
+  over disjoint bit fields (six mutants across two encoders) and a function
+  returning the constant `1`. The second kind is weaker and is stated as such: a
+  mutant **unreachable on the host that runs the gate** -- the three platform
+  variants of the liveness probe and the two of the directory flush. The gate runs
+  on Windows on a developer machine and on Linux in CI, so for each of those
+  functions one platform does not compile the code at all and cannot kill a mutant
+  in it. What those variants feed (the probe result's classification, both text
+  formats, the error taxonomy, the lock claim) is compiled everywhere and pinned by
+  tests; the exclusion covers platform plumbing, and it is a coverage gap on the
+  other platform, not a proof. This is a statement about
   the **tests**, not about correctness: it says no simple edit of this code goes
   unnoticed, not that the code has no bugs. Every `tests/` file sits outside the
   scope by design: those are the oracles, and mutating them would prove nothing
@@ -125,14 +167,29 @@ below is a "TODO" — these are facts about the current state.
 
 ## Legal and naming
 
-- **The name "UVO" is provisional.** It collides with an automotive mark. Legal
-  clearance in Nice classes 9/36/42 is the owner's decision and is not obtained.
+- **The name "UVO" is provisional, and the collision premise is unverified.** A
+  reading of the public registers on 2026-12-11 found **no Kia "UVO" mark in Nice
+  classes 9/36/42** — the only exact `UVO` mark EUIPO holds is class 34 and removed
+  from the register, classes 9 and 42 are crowded with `…UVO…` marks, and USPTO and
+  WIPO were unreachable to a non-browser client — so the premise that the name
+  "collides with an automotive mark" is recorded **UNVERIFIED**, neither confirmed
+  nor refuted (`docs/legal/trademark-search-OWN-1.md`). Legal clearance in Nice
+  classes 9/36/42 is the owner's decision and is not obtained; **the name stays
+  provisional**.
 - **No token, no mainnet, no custody.** The Genesis phase deliberately launches
   none of these. Any monetary asset and its EU regulatory perimeter (**MiCA**,
   Regulation (EU) 2023/1114) is an owner decision, not an engineering default;
   **the classification is per-unit**, and being a specification does not place
-  units built on it outside ART/EMT/other (UVO-0011 §2.7; the MiCA EUR-Lex text was
-  not fetched, so no article number is quoted).
+  units built on it outside ART/EMT/other (UVO-0011 §2.7). The MiCA article numbers
+  are now quoted from the regulation's own text: `docs/legal/mica-classification-brief.md`
+  holds Article 3(1)(6)/3(1)(7), Title II Art 4, Art 16/36/39 and Art 48, retrieved
+  from the EU Publications Office Cellar (CELEX 32023R1114). The brief makes **no**
+  classification and grants **no** permission to mint.
+- **The documentation site address is configured; no clearance does.** The address
+  `uvo.apps.codwen.com` is set in the site build, but its **DNS record does not
+  exist** — the host serves nothing (the `codwen.com` zone is served by Cloudflare
+  nameservers, GD-0015). Creating the record needs a production Brivio key with
+  `dns:write`, which the agent does not hold; no trademark clearance is held either.
 
 ## What is demonstrated
 

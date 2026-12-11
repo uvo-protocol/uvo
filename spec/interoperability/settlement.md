@@ -1,11 +1,11 @@
 # UVO-0012 — Settlement and atomic exchange
 
 - **Identifier:** UVO-0012
-- **Status:** specified, partial — the replay binding to `(domain, chain, entrypoint)` is implemented and covered by a test, and the **atomic local exchange** between independent principals is now an engine instruction (`EXCHANGE`/`SWAP`, kind 10, GD-0006). Real **cross-party settlement into external rails is not implemented**: there is no escrow, no conditional transfer and no settlement into an external rail. The normative text below is complete; the build column stays honest where the proof layer is not built.
+- **Status:** specified, partial — the replay binding to `(domain, chain, entrypoint)` is implemented and covered by a test; the **atomic local exchange** between independent principals is an engine instruction (`EXCHANGE`/`SWAP`, kind 10, GD-0006); and **escrow with a conditional release** is implemented as a **protocol layer over the instruction set** (`uvo-escrow`, §2.4) — no new instruction, no new wire discriminant and no new state field. Real **cross-party settlement into external rails, and escrow across domains, are not implemented**: each still needs a per-domain finality proof the counterparty can verify (SR-11). The normative text below is complete; the build column stays honest where the proof layer is not built.
 - **Normative:** yes — normative for the parts marked *built*; the parts marked *not built* are requirements on a future settlement layer, not descriptions of code.
 - **Scope:** what "settlement" means; atomic local settlement (all-or-nothing); the replay binding to `(domain, chain, entrypoint)`; the settlement finality predicate; what cross-party and cross-domain settlement still lack.
 - **Invariants:** INV-06 (atomicity), INV-07 (history integrity), INV-10 (domain separation), INV-12 (no reuse of finalized transactions); touching INV-01, INV-02, INV-20.
-- **Code:** `uvo-execution` (`apply`, `apply_transfer`, `RejectionCode`), `uvo-transaction` (`Transaction`, `Transaction::id`, `TxBody::instruction`), `uvo-state` (`State::applied`, `State::commitment`), `uvo-storage` (`Store::save_state`, `Store::load_commitment`).
+- **Code:** `uvo-execution` (`apply`, `apply_transfer`, `RejectionCode`), `uvo-transaction` (`Transaction`, `Transaction::id`, `TxBody::instruction`), `uvo-state` (`State::applied`, `State::commitment`), `uvo-storage` (`Store::save_state`, `Store::load_commitment`), `uvo-escrow` (`Escrow`, `Plan`, `EscrowError`).
 - **Related:** `spec/consensus/domains.md` (UVO-0010, the domain boundary), `spec/consensus/finality.md` (UVO-0007), `spec/interoperability/cross-domain-finality.md` (UVO-0015, the finality proof a settlement would need), `docs/invariants-status.md`, `docs/limitations.md`.
 
 ---
@@ -38,6 +38,15 @@ Every term used normatively below.
 - **External rail** — a payment or settlement system outside UVO. ISO 20022 is
   the settlement-domain vocabulary such a profile would map to (§11) — a message
   scheme to express *into*, not a state model or a finality mechanism.
+- **Escrow** — a hold of one value object for a payer until a condition
+  resolves, released to a payee or returned to the payer (§2.4).
+- **Escrow identity** — the single identity, derived deterministically from the
+  escrow's parameters, that the engine authorises as the holder of the escrow's
+  encumbrance and the delegate of the payer's release mandate (§2.4). The engine
+  cannot see an *arbiter* or a *payee*; it sees only this identity.
+- **Escrow deadline** — a caller-supplied logical tick after which only the payee
+  may claim a still-open escrow; it is carried as a transaction `timestamp`, never
+  read from a clock (§2.4, SR-13, SR-19).
 - **Built / partial / not built** — status vocabulary used on every rule in §2.
 
 ## 2. Normative rules
@@ -60,9 +69,10 @@ as described in RFC 2119. Each rule names its **build status**.
 - **SR-5** An atomic exchange between two *independent principals* (escrow, an
   atomic swap, a conditional transfer) **MUST** be expressible as transitions that
   either all commit or none commit, and **MUST** carry the replay binding of §2.2.
-  **Partially built** — the atomic *local* exchange is the `EXCHANGE` instruction
-  (GD-0006): two legs commit together or the whole transition is refused. Escrow,
-  conditional transfer and exchange against an external rail are still not built.
+  **Built** — the atomic *local* exchange is the `EXCHANGE` instruction (GD-0006):
+  two legs commit together or the whole transition is refused; and escrow with a
+  *conditional* release is the protocol layer of §2.4 (`uvo-escrow`). An exchange
+  against an external rail is still not built.
 
 ### 2.2 The replay binding to `(domain, chain, entrypoint)` (built)
 
@@ -98,6 +108,56 @@ as described in RFC 2119. Each rule names its **build status**.
   in the transaction — never a clock read; the engine has no clock and **MUST NOT**
   acquire one (INV-05).
 
+### 2.4 Escrow and the conditional release (built, one domain)
+
+An **escrow** holds one value object for a payer until a condition resolves. It
+is a **protocol layer over the instruction set**: it adds no `TxBody` variant, no
+wire discriminant and no state field, and every transaction it produces verifies
+under `apply` unchanged.
+
+- **SR-14** An escrow **MUST** be expressible using only the existing instruction
+  set; a settlement layer **MUST NOT** require a new `TxBody` variant, a new wire
+  discriminant or a new state field to offer one. **Built** — `uvo-escrow`
+  composes `BindIdentity`, `Delegate`, `Pledge`, `Unlock` and `Transfer`.
+- **SR-15** While an escrow is open its object **MUST** be unspendable by **both**
+  the payer and the payee. The layer **MUST** enforce this by reading the object's
+  **encumbrance**, never by trusting the caller; a submitted spend **MUST** be
+  refused by the engine (`ObjectLocked`, INV-13). **Built** — the hold is a `Lock`
+  whose holder is the escrow identity (`Pledge`), so `apply` refuses any transfer
+  of the object. Because `TxBody::Lock` always records the object's **owner** as
+  the holder, the holding primitive **MUST** be the encumbrance whose holder is a
+  named counterparty with **no term** — `Pledge`.
+- **SR-16** The actor the engine authorises **MUST** be a single identity derived
+  deterministically from the escrow's parameters — the **escrow identity**. The
+  protocol **MUST NOT** ask the engine to distinguish the *arbiter* from the
+  *payee*: the engine enforces only that the escrow identity (the lock holder and
+  the mandate delegate) signed. **Built**.
+- **SR-17** Before the deadline an open escrow **MUST** be releasable to the payee
+  or refundable to the payer only by the **arbiter**; at or after the deadline
+  only the **payee** **MAY** claim it. The layer **MUST** refuse to produce a
+  release, refund or claim that violates this rule, and **MUST** re-verify every
+  leg through `apply` before returning it (INV-06): a plan one of whose legs would
+  be refused **MUST NOT** be produced. **Built**.
+- **SR-18** A closed escrow **MUST NOT** reopen. Once released, refunded or
+  expired, no transition **MAY** be produced for it, and its escrow identity
+  **MUST** be creatable at most once. **Built**.
+- **SR-19** The deadline **MUST** be a caller-supplied logical tick carried as the
+  `timestamp` of the transactions the plan emits; the layer **MUST NOT** read a
+  clock and **MUST NOT** use randomness (INV-05, SR-9, SR-13). **Built**.
+- **SR-20** Cross-domain escrow, and escrow against an external rail, **MUST**
+  still present a per-domain finality proof the counterparty can verify
+  (SR-10..SR-12). The escrow layer **MUST NOT** claim such a proof, and custody of
+  the escrow identity's key **MUST** be named as a **trust assumption** of the
+  profile — the engine enforces that the escrow identity signed, never who may
+  wield it. **Not built** — this is the same proof layer SR-11 leaves open, so
+  escrow across domains is **out of scope**.
+
+The mechanism, in order: (1) bind the escrow identity; (2) the payer grants it a
+`Transfer` mandate bounded to the object's asset, amount and the payee; (3) the
+payer `Pledge`s the object to the escrow identity — the hold; (4) a release or
+claim `Unlock`s the object and `Transfer`s it to the payee through the mandate;
+(5) a refund or expiry `Unlock`s the object back to the payer.
+
 ## 3. Refusals
 
 A conforming engine **MUST** refuse each row below with a typed rejection, and
@@ -112,6 +172,9 @@ A conforming engine **MUST** refuse each row below with a typed rejection, and
 | R-5 | a transfer that cannot apply in full | INV-06 (SR-1, SR-4) |
 | R-6 | a "settlement" asserted final on the operator's word alone | not a proof (SR-11) |
 | R-7 | a settlement claiming an external rail without a named mapping | SR-12 |
+| R-8 | a spend of an object held by an open escrow | INV-13 (SR-15) — `ObjectLocked` |
+| R-9 | a release or refund by anyone other than the arbiter before the deadline, by the arbiter at or after it, or a claim before the deadline | SR-17 |
+| R-10 | any transition on a closed escrow, or a second escrow reusing a bound escrow identity | SR-18 |
 
 ## 4. Worked example
 
@@ -137,6 +200,23 @@ commitment `H` from `Store::load_commitment` treats a move as settled **iff**
 `state.commitment() == H` (and, in Genesis, exactly one writer exists). This is the
 only predicate that holds today; the cross-party predicate of SR-11 is not built.
 
+**An escrow and its release, in five transactions (§2.4).** Payer `P` escrows one
+object `O` (1000) for payee `Y` with arbiter `A`, over escrow id `E_id`; the
+derived escrow identity is `X`. The opening `Plan` is applied first, the release
+`Plan` second.
+
+| # | instruction | signers | effect |
+|---|---|---|---|
+| 1 | `BindIdentity { identity: X, … }` | `X` | `X` is registered (once) |
+| 2 | `Delegate { mandate: P→X, Transfer, asset, limit 1000, recipient Y }` | `P` | `X` may pay `Y` this asset, at most 1000 |
+| 3 | `Pledge { object: O, pledgee: X }` | `P` | `O` is held; holder `X`, no term |
+| 4 | `Unlock { lock }` | `X`, `A` | the hold is removed |
+| 5 | `Transfer { inputs: [O], outputs: [{ to: Y, amount: 1000 }] }` | `X`, `A` | `O` moves to `Y` through the mandate |
+
+`apply` accepts all five. Transactions 4 and 5 act through the mandate of
+transaction 2, so revoking that mandate makes a release plan **refuse to be
+produced** rather than emit a leg the engine would reject (SR-17, INV-06).
+
 ## 5. Testability
 
 - **Replay binding, runnable today.** `crates/uvo-transaction/src/lib.rs`
@@ -155,6 +235,14 @@ only predicate that holds today; the cross-party predicate of SR-11 is not built
 - **No-reuse.** `inv12_replay_positive` / `inv12_replay_negative` pin SR-8.
 - **Replay across domains (future).** A test **MUST** present a transaction signed
   for domain A to a state in domain B and assert `RejectionCode::DomainMismatch`.
+- **Escrow, runnable today.** `cargo test -p uvo-escrow` — every plan is applied
+  through `uvo_execution::apply` and **MUST** be accepted. The seven behaviour
+  tests (`crates/uvo-escrow/tests/escrow.rs`) each **MUST** fail if the rule they
+  name breaks: release before the deadline, refund before the deadline, payee-only
+  claim at the deadline, no reopen, the held object unspendable by either party, no
+  plan whose leg would be refused, and determinism (same inputs → the same ids).
+- **The hold is the engine's.** The refusal of a spend of a held object **MUST** be
+  the engine's `ObjectLocked`, not a check the layer could forget (SR-15).
 
 ---
 
@@ -313,11 +401,15 @@ in UVO-0015 and **not built** (see below).
 
 Stated plainly, so no reader assumes more than the code provides:
 
-- **No cross-party settlement beyond the local swap.** An *atomic local exchange*
-  between two independent principals is built (`EXCHANGE`, GD-0006): two legs of
-  value objects commit together or the whole transition is refused. There is still
-  no escrow, no *conditional* transfer and no dispute flow, and the engine does not
-  broker an exchange across domains or between strangers.
+- **Escrow and the conditional release are built; cross-domain settlement is not.**
+  An *atomic local exchange* between two independent principals is built
+  (`EXCHANGE`, GD-0006), and escrow with a conditional release is built as a
+  protocol layer over the instruction set (`uvo-escrow`, §2.4): the payer's object
+  is held by a `Pledge` whose holder is a derived escrow identity, the arbiter
+  releases or refunds before the caller-supplied deadline, and at or after it only
+  the payee may claim. There is still no dispute flow, and the engine does not
+  broker an escrow or an exchange **across domains or between strangers** — that
+  still needs the per-domain finality proof of SR-11.
 - **No settlement into external rails.** There is no bridge to a banking rail or
   another chain and no ISO 20022 mapping in code. ISO 20022 is noted in the
   research as the *settlement-domain vocabulary* a future profile could map to

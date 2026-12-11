@@ -6,9 +6,15 @@
 // left on the queue. A counterexample means an invariant the model states is
 // broken by the transition relation -- the model has regressed.
 //
+// It ALSO fails if the config's INVARIANTS list is not exactly the set the gate
+// requires (EXPECTED_INVARIANTS below): TLC checks only what the config names, so
+// deleting a line would make the model check pass while checking LESS. That list
+// is the mutation guard -- remove an invariant from UvoTransition.cfg and the gate
+// goes red.
+//
 // The model is a bounded MODEL, not a refinement proof (see formal/tla/README.md):
-// passing this gate says the six stated invariants hold over the reachable states
-// of the abstraction, nothing about the Rust. It exists so the model cannot
+// passing this gate says the twelve stated invariants hold over the reachable
+// states of the abstraction, nothing about the Rust. It exists so the model cannot
 // silently rot, matching the repo's rule that "a level is met only if a command
 // shows it".
 //
@@ -38,6 +44,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,6 +54,45 @@ import { dirname, join, resolve } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..");
 const tlaDir = join(repoRoot, "formal", "tla");
+
+// The invariants the model must state, in the config's INVARIANTS list. This is the
+// regression guard: TLC checks only the names the config lists, so a deleted line
+// would let the model check pass while checking less. Removing any name here (or
+// from UvoTransition.cfg) fails the gate.
+const EXPECTED_INVARIANTS = [
+  "TypeOK",
+  "Inv01Conservation",
+  "Inv02NoDoubleSpend",
+  "Inv03Authorised",
+  "Inv04IssuerOnly",
+  "Inv08TrustedDevice",
+  "Inv09Delegation",
+  "Inv10DomainSeparation",
+  "Inv12NoReplay",
+  "Inv13Locks",
+  "Inv14AssetDistinct",
+  "Inv18IdentityContinuity",
+  "Inv20CrossDomain",
+];
+
+// Parse the identifiers under INVARIANTS in a TLC config: every token on the lines
+// after the `INVARIANTS` keyword, up to a blank line or the next ALL-CAPS keyword.
+// `\*` starts a comment in a TLC config; `#` is tolerated too.
+function parseCfgInvariants(text) {
+  const names = [];
+  let inBlock = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\\\*.*$/, "").replace(/#.*$/, "").trim();
+    if (!inBlock) {
+      if (/^INVARIANTS\b/i.test(line)) inBlock = true;
+      continue;
+    }
+    if (line === "") break;
+    if (/^[A-Z][A-Z0-9_-]*$/.test(line)) break;
+    for (const tok of line.split(/\s+/)) names.push(tok);
+  }
+  return names;
+}
 
 const JAR_URL =
   "https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar";
@@ -100,6 +146,28 @@ if (javaVersion.error || javaVersion.status !== 0) {
   );
   process.exit(2);
 }
+
+// --- 2b. Assert every expected invariant is still listed in the config -------
+
+const cfgText = readFileSync(join(tlaDir, "UvoTransition.cfg"), "utf8");
+const listedInvariants = parseCfgInvariants(cfgText);
+const missing = EXPECTED_INVARIANTS.filter((n) => !listedInvariants.includes(n));
+const extra = listedInvariants.filter((n) => !EXPECTED_INVARIANTS.includes(n));
+
+if (missing.length > 0 || extra.length > 0) {
+  console.error(
+    `\ncheck-formal: FAIL - the config's INVARIANTS list does not match the ` +
+      `${EXPECTED_INVARIANTS.length} invariants this gate requires.\n` +
+      (missing.length ? `  missing: ${missing.join(", ")}\n` : "") +
+      (extra.length ? `  unexpected: ${extra.join(", ")}\n` : "") +
+      `  (TLC checks only what the config names; a deleted line would silently weaken the model.)`,
+  );
+  process.exit(1);
+}
+
+console.log(
+  `check-formal: config lists all ${EXPECTED_INVARIANTS.length} expected invariants.`,
+);
 
 // --- 3. Copy the module + config into a throwaway working directory ---------
 

@@ -74,10 +74,10 @@
     },
     {
       "id": "UVO-0007",
-      "title": "Finality and conflict resolution (not built in Genesis)",
+      "title": "Finality and conflict resolution (local finality built; consensus not)",
       "file": "consensus/finality.md",
       "status": "specified",
-      "build": "not built"
+      "build": "partial"
     },
     {
       "id": "UVO-0010",
@@ -95,7 +95,7 @@
     },
     {
       "id": "UVO-0012",
-      "title": "Atomic exchange, settlement, replay binding",
+      "title": "Atomic exchange, escrow and conditional settlement, replay binding",
       "file": "interoperability/settlement.md",
       "status": "specified",
       "build": "partial"

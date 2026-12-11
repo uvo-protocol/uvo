@@ -1,0 +1,21 @@
+[package]
+name = "uvo-escrow"
+description = "UVO-0012 §2.4: escrow and the conditional release as a protocol layer over the sixteen engine instructions (no new TxBody variant, no new state field)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+uvo-types.workspace = true
+uvo-crypto.workspace = true
+uvo-ownership.workspace = true
+uvo-authority.workspace = true
+uvo-transaction.workspace = true
+uvo-state.workspace = true
+uvo-value.workspace = true
+uvo-execution.workspace = true
+
+[lints]
+workspace = true

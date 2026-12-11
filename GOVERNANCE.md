@@ -48,10 +48,13 @@ satisfied for the whole surface, because most of the surface is not implemented
 
 ## The name
 
-"UVO" is a **provisional** name. It collides with an automotive mark; legal
-clearance for software and financial classes (Nice 9/36/42) is the owner's
-decision and is not yet obtained. The standard is designed so that a rename is a
-documentation change, not a semantic one.
+"UVO" is a **provisional** name. Legal clearance for software and financial
+classes (Nice 9/36/42) is the owner's decision and is not yet obtained, and a
+reading of the public registers on 2026-12-11 could **not** confirm the
+automotive-mark collision that was originally recorded
+(`docs/legal/trademark-search-OWN-1.md`); classes 9 and 42 are nevertheless
+crowded with `...UVO...` marks, so the provisional status stands. The standard is
+designed so that a rename is a documentation change, not a semantic one.
 
 ## Composition
 

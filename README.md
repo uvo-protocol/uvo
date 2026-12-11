@@ -96,8 +96,10 @@ concept conversation and the kickoff prompt that started the build, unedited.
 - Reference implementation: **Apache-2.0**.
 - Specifications: public, implementable independently (licence to be decided).
 - Governance: merit-based, pluralistic; no token-voting over the standard.
-- The name **"UVO" is provisional** — it collides with Kia's automotive mark; legal
-  clearance in Nice classes 9/36/42 is required before public branding.
+- The name **"UVO" is provisional** — legal clearance in Nice classes 9/36/42 is
+  required before public branding. A reading of the public registers on 2026-12-11
+  could not confirm the earlier "Kia collision" claim; the evidence is
+  `docs/legal/trademark-search-OWN-1.md`.
 
 ## 7. What must NOT be built during the Genesis phase
 
