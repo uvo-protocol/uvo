@@ -33,8 +33,8 @@ $env:PYTHONPATH = "E:\gh\uvo\sdk\python\src"
 
 ## Run the conformance vectors
 
-The vectors live in `E:\gh\uvo\conformance\vectors` (`encoding.json` and
-`rejections.json`). The exact command is:
+The vectors live in `E:\gh\uvo\conformance\vectors` (`encoding.json`,
+`encoding-bodies.json` and `rejections.json`). The exact command is:
 
 ```console
 python -m codwen_uvo.vectors E:\gh\uvo\conformance\vectors
@@ -43,7 +43,18 @@ python -m codwen_uvo.vectors E:\gh\uvo\conformance\vectors
 It exits `0` when every encoding case produces the expected canonical bytes (and
 round-trips back to the same value) and every rejection case is refused, `1` on
 any failure, and `2` on bad usage. Failures are printed one per line as
-`FAIL <case id>: <what went wrong>`.
+`FAIL <case id>: <what went wrong>`, and a success prints one count line:
+
+```console
+PASS codwen-uvo vectors: 30 encoding cases (21 values + 9 bodies) and 20 rejections in E:\gh\uvo\conformance\vectors
+```
+
+`encoding-bodies.json` pins the exact canonical bytes of the nine `TxBody`
+instructions added to UVO-0005 — BURN (kind 7), CONSUME (8), REDEEM (9),
+EXCHANGE (10), LEASE (11), PLEDGE (12), LEND (13), ATTEST (14) and PROVE (15) —
+which is what every implementation must agree on to derive the same transaction
+id. It is optional: when the file is absent the runner still passes on the other
+two and prints `SKIP codwen-uvo vectors: encoding-bodies.json not present in <dir>`.
 
 The same check is available from Python and from the installed console script:
 
@@ -134,10 +145,12 @@ encoded as **16 bytes big-endian** (a full `u128`, never minimal), `index` as a
 ## Conformance runner (`codwen_uvo.vectors`)
 
 `verify_vectors(directory) -> (ok: bool, failures: list[str])` reads
-`encoding.json` and `rejections.json` from `directory` and checks:
+`encoding.json`, `encoding-bodies.json` (when present) and `rejections.json` from
+`directory` and checks:
 
 - every encoding case encodes to its `canonical_hex` and reads back to the same
-  value;
+  value — for both the value-level cases in `encoding.json` and the body-level
+  cases in `encoding-bodies.json`, so the nine `TxBody` bodies are covered;
 - every rejection case is refused by the strict decoder.
 
 `main(argv=None) -> int` is the CLI behind `python -m codwen_uvo.vectors`.

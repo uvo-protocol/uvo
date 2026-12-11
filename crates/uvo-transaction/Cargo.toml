@@ -13,5 +13,9 @@ uvo-format.workspace = true
 uvo-crypto.workspace = true
 uvo-authority.workspace = true
 
+[dev-dependencies]
+hex.workspace = true
+serde_json.workspace = true
+
 [lints]
 workspace = true

@@ -39,13 +39,19 @@ type jsonNode struct {
 	V json.RawMessage `json:"v"`
 }
 
-// VerifyVectors runs the two frozen vector files in dir — encoding.json and
-// rejections.json — against this implementation. It returns whether every case
-// passed, and one human-readable line per case.
+// VerifyVectors runs the frozen vector files in dir against this implementation:
+// encoding.json (value-level cases), encoding-bodies.json (the canonical TxBody
+// maps whose hash is the transaction id, one per transaction instruction) and
+// rejections.json. It returns whether every case passed, and one human-readable
+// line per case.
 //
 // An encoding case passes when the encoder produces exactly the canonical bytes
 // and those bytes decode back to the same value. A rejection case passes when
 // the decoder refuses the given bytes.
+//
+// encoding.json and rejections.json are required. encoding-bodies.json is
+// optional: when it is absent the runner still verifies the other two and says
+// it skipped the bodies file, so a checkout without it is not a failure.
 func VerifyVectors(dir string) (bool, []string) {
 	var messages []string
 	ok := true
@@ -58,42 +64,41 @@ func VerifyVectors(dir string) (bool, []string) {
 	if err := json.Unmarshal(encRaw, &enc); err != nil {
 		return false, []string{fmt.Sprintf("FAIL parse encoding.json: %v", err)}
 	}
-	for _, c := range enc.Cases {
-		value, err := nodeToValue(c.Value)
+	encOK, encMessages := verifyEncodingCases(enc.Cases, "encoding")
+	messages = append(messages, encMessages...)
+	ok = ok && encOK
+
+	// encoding-bodies.json pins the canonical bytes of the TxBody maps whose
+	// hash is the transaction id — the nine instructions added to UVO-0005,
+	// kinds 7..15. It shares encoding.json's shape, so the same codec and the
+	// same assertions apply. The file is optional.
+	values := len(enc.Cases)
+	bodies := 0
+	bodyPath := filepath.Join(dir, "encoding-bodies.json")
+	if _, statErr := os.Stat(bodyPath); statErr != nil {
+		if os.IsNotExist(statErr) {
+			messages = append(messages, fmt.Sprintf("skip encoding-bodies.json: not present in %s", dir))
+		} else {
+			ok = false
+			messages = append(messages, fmt.Sprintf("FAIL read encoding-bodies.json: %v", statErr))
+		}
+	} else {
+		bodyRaw, err := os.ReadFile(bodyPath)
 		if err != nil {
 			ok = false
-			messages = append(messages, fmt.Sprintf("FAIL encoding %s: value: %v", c.ID, err))
-			continue
+			messages = append(messages, fmt.Sprintf("FAIL read encoding-bodies.json: %v", err))
+		} else {
+			var bodiesFile encodingFile
+			if err := json.Unmarshal(bodyRaw, &bodiesFile); err != nil {
+				ok = false
+				messages = append(messages, fmt.Sprintf("FAIL parse encoding-bodies.json: %v", err))
+			} else {
+				bodyOK, bodyMessages := verifyEncodingCases(bodiesFile.Cases, "encoding-body")
+				messages = append(messages, bodyMessages...)
+				ok = ok && bodyOK
+				bodies = len(bodiesFile.Cases)
+			}
 		}
-		got, err := EncodeValue(value)
-		if err != nil {
-			ok = false
-			messages = append(messages, fmt.Sprintf("FAIL encoding %s: encode: %v", c.ID, err))
-			continue
-		}
-		if gotHex := hex.EncodeToString(got); gotHex != c.CanonicalHex {
-			ok = false
-			messages = append(messages, fmt.Sprintf("FAIL encoding %s: encoded %s, want %s", c.ID, gotHex, c.CanonicalHex))
-			continue
-		}
-		canonical, err := hex.DecodeString(c.CanonicalHex)
-		if err != nil {
-			ok = false
-			messages = append(messages, fmt.Sprintf("FAIL encoding %s: canonical_hex: %v", c.ID, err))
-			continue
-		}
-		back, err := DecodeValue(canonical)
-		if err != nil {
-			ok = false
-			messages = append(messages, fmt.Sprintf("FAIL encoding %s: decode back: %v", c.ID, err))
-			continue
-		}
-		if !valueEqual(back, value) {
-			ok = false
-			messages = append(messages, fmt.Sprintf("FAIL encoding %s: round-trip mismatch", c.ID))
-			continue
-		}
-		messages = append(messages, fmt.Sprintf("ok   encoding %s", c.ID))
 	}
 
 	rejRaw, err := os.ReadFile(filepath.Join(dir, "rejections.json"))
@@ -119,6 +124,59 @@ func VerifyVectors(dir string) (bool, []string) {
 		messages = append(messages, fmt.Sprintf("ok   rejections %s", c.ID))
 	}
 
+	if ok {
+		messages = append(messages, fmt.Sprintf(
+			"PASS uvo-sdk-go: %d encoding cases (%d values + %d bodies) and %d rejections in %s",
+			values+bodies, values, bodies, len(rej.Cases), dir))
+	}
+
+	return ok, messages
+}
+
+// verifyEncodingCases applies the encoding assertions to one file's cases: the
+// value must encode to exactly its canonical bytes, and those bytes must decode
+// back to the same value. label names the source file in each line so the
+// value-level and body-level cases stay distinguishable.
+func verifyEncodingCases(cases []encodingCase, label string) (bool, []string) {
+	ok := true
+	var messages []string
+	for _, c := range cases {
+		value, err := nodeToValue(c.Value)
+		if err != nil {
+			ok = false
+			messages = append(messages, fmt.Sprintf("FAIL %s %s: value: %v", label, c.ID, err))
+			continue
+		}
+		got, err := EncodeValue(value)
+		if err != nil {
+			ok = false
+			messages = append(messages, fmt.Sprintf("FAIL %s %s: encode: %v", label, c.ID, err))
+			continue
+		}
+		if gotHex := hex.EncodeToString(got); gotHex != c.CanonicalHex {
+			ok = false
+			messages = append(messages, fmt.Sprintf("FAIL %s %s: encoded %s, want %s", label, c.ID, gotHex, c.CanonicalHex))
+			continue
+		}
+		canonical, err := hex.DecodeString(c.CanonicalHex)
+		if err != nil {
+			ok = false
+			messages = append(messages, fmt.Sprintf("FAIL %s %s: canonical_hex: %v", label, c.ID, err))
+			continue
+		}
+		back, err := DecodeValue(canonical)
+		if err != nil {
+			ok = false
+			messages = append(messages, fmt.Sprintf("FAIL %s %s: decode back: %v", label, c.ID, err))
+			continue
+		}
+		if !valueEqual(back, value) {
+			ok = false
+			messages = append(messages, fmt.Sprintf("FAIL %s %s: round-trip mismatch", label, c.ID))
+			continue
+		}
+		messages = append(messages, fmt.Sprintf("ok   %s %s", label, c.ID))
+	}
 	return ok, messages
 }
 

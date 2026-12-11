@@ -52,6 +52,14 @@ An independent, monetary-neutral standard (**UVO**) now exists as a target for e
   needs an auth/tenancy design; the EU perimeter (MiCA/TFR) applies to any real-value use.
 - **Boundary:** nothing here requires or implies a token.
 
+## Note on the standard's current surface (2026-12-11)
+
+UVO's instruction set has grown to **sixteen** kinds — `Pledge` (GD-0008),
+`Lend` (GD-0009), `Attest` (GD-0010) and `Prove` (GD-0011) are the most recent —
+and its reference plus two independent implementations agree on every frozen
+conformance vector. Codwen consumes that standard; it must not reimplement UVO's
+authority model on its own (Decision 3, "Reuse, don't duplicate").
+
 ## Proposed implementation map (NOT authorised by this ADR; for the later programme)
 
 | Path | What | Convention |

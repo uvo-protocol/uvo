@@ -1,12 +1,20 @@
 """Run the frozen UVO conformance vectors against the Python codec.
 
 The vectors are the source of truth that two independent implementations must
-agree on (`conformance/vectors/encoding.json` and `rejections.json`):
+agree on (`conformance/vectors/encoding.json`, `encoding-bodies.json` and
+`rejections.json`):
 
 * every **encoding** case names a typed value and the exact canonical CBOR bytes
-  it must produce; the check encodes the value, compares the bytes, and reads
-  them back to the same value;
+    it must produce; the check encodes the value, compares the bytes, and reads
+    them back to the same value. This covers both the value-level cases in
+    ``encoding.json`` and the body-level cases in ``encoding-bodies.json`` - the
+    latter pin the canonical bytes of the nine TxBody instructions of kinds 7..15
+    (BURN, CONSUME, REDEEM, EXCHANGE, LEASE, PLEDGE, LEND, ATTEST, PROVE) that
+    produce a transaction id in UVO-0005;
 * every **rejection** case is a byte string a canonical decoder MUST refuse.
+
+``encoding-bodies.json`` is optional: when it is absent the runner still passes
+on the other two files and says so.
 
 Run it with::
 
@@ -62,6 +70,14 @@ def _load_cases(path: Path) -> list[dict]:
     return list(document.get("cases", []))
 
 
+def _load_cases_or_none(path: Path) -> Optional[list[dict]]:
+    """Load a vector file, or ``None`` when the file is absent."""
+
+    if not path.exists():
+        return None
+    return _load_cases(path)
+
+
 def _check_encoding(case: dict, failures: list[str]) -> None:
     case_id = case.get("id", "<unnamed>")
     expected_hex = str(case["canonical_hex"]).lower()
@@ -97,9 +113,13 @@ def _check_rejection(case: dict, failures: list[str]) -> None:
 def verify_vectors(directory: "str | Path") -> tuple[bool, list[str]]:
     """Verify every encoding and rejection case in ``directory``.
 
-    ``directory`` must contain ``encoding.json`` and ``rejections.json``. Returns
-    ``(ok, failures)`` where ``ok`` is ``True`` only when the failure list is
-    empty, and each entry of ``failures`` names the case and what went wrong.
+    ``directory`` must contain ``encoding.json`` and ``rejections.json`` and may
+    contain ``encoding-bodies.json``, whose cases are checked with the same two
+    assertions as ``encoding.json`` (canonical bytes produced, and a round-trip
+    back to the same value). A missing ``encoding-bodies.json`` is skipped rather
+    than failing the run. Returns ``(ok, failures)`` where ``ok`` is ``True``
+    only when the failure list is empty, and each entry of ``failures`` names the
+    case and what went wrong.
     """
 
     base = Path(directory)
@@ -107,17 +127,27 @@ def verify_vectors(directory: "str | Path") -> tuple[bool, list[str]]:
 
     for case in _load_cases(base / "encoding.json"):
         _check_encoding(case, failures)
+    bodies = _load_cases_or_none(base / "encoding-bodies.json")
+    if bodies is not None:
+        for case in bodies:
+            _check_encoding(case, failures)
     for case in _load_cases(base / "rejections.json"):
         _check_rejection(case, failures)
 
     return (not failures, failures)
 
 
-def _count_cases(directory: Path) -> int:
-    total = 0
-    for name in ("encoding.json", "rejections.json"):
-        total += len(_load_cases(directory / name))
-    return total
+def _count_cases(directory: Path) -> tuple[int, int, int]:
+    """Return ``(values, bodies, rejections)``; a missing file counts as zero."""
+
+    values = _load_cases_or_none(directory / "encoding.json")
+    bodies = _load_cases_or_none(directory / "encoding-bodies.json")
+    rejections = _load_cases_or_none(directory / "rejections.json")
+    return (
+        len(values) if values is not None else 0,
+        len(bodies) if bodies is not None else 0,
+        len(rejections) if rejections is not None else 0,
+    )
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
@@ -135,10 +165,18 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
 
     if ok:
         try:
-            total = _count_cases(directory)
+            values, bodies, rejections = _count_cases(directory)
         except Exception:  # noqa: BLE001 - the pass line is cosmetic
-            total = 0
-        print(f"PASS codwen-uvo vectors: {total} case(s) matched in {directory}")
+            values = bodies = rejections = 0
+        if not (directory / "encoding-bodies.json").exists():
+            print(
+                f"SKIP codwen-uvo vectors: encoding-bodies.json not present in {directory}"
+            )
+        total = values + bodies
+        print(
+            f"PASS codwen-uvo vectors: {total} encoding cases "
+            f"({values} values + {bodies} bodies) and {rejections} rejections in {directory}"
+        )
     else:
         print(f"FAIL codwen-uvo vectors: {len(failures)} failure(s) in {directory}")
     return 0 if ok else 1

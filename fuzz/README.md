@@ -69,6 +69,57 @@ Seeds live in `fuzz/corpus/<target>/`. A crash is written to
 
     cargo +nightly fuzz run <target> fuzz/artifacts/<target>/crash-<hash>
 
+### Seeds for the nine instructions added to UVO-0005
+
+`fuzz/corpus/transaction_decode/` additionally holds nine seeds with
+content-derived names (the SHA-1 of the file's bytes — the naming libFuzzer uses,
+so re-generating them is a no-op). They were written by a small deterministic
+Node script from the `canonical_hex` values in
+`conformance/vectors/encoding-bodies.json`, one per instruction kind added to
+UVO-0005: BURN (7), CONSUME (8), REDEEM (9), EXCHANGE (10), LEASE (11),
+PLEDGE (12), LEND (13), ATTEST (14) and PROVE (15).
+
+**What they are:** the canonical CBOR **TxBody** byte strings for those nine
+instructions — the inner map (key 1 is the instruction kind; its remaining keys
+are the kind-specific fields) whose canonical form is frozen so every
+implementation derives the same transaction id.
+
+**What they are NOT:** they are **not** complete `SignedTransaction` frames — they
+omit the signature and the outer envelope the target actually decodes, so on
+their own they are rejected by `from_canonical::<SignedTransaction>`. They exist
+only so the coverage-guided mutator *starts* from the new map shapes (varied map
+sizes 0xa2..0xa5, array-of-ObjectId values, nested leg maps) instead of
+rediscovering them from a corpus that predates the nine instructions. They do
+**not** add or change the target's property: `transaction_decode` still asserts
+only "never panic" and "an accepted value re-parses to the same value". There is
+no per-kind fuzz target, because the single decoder already reaches every kind.
+
+**Run performed (bounded).** The toolchain is present — `cargo +nightly
+--version` → `cargo 1.101.0-nightly (3d7cf6e93 2026-09-25)`, `cargo fuzz
+--version` → `cargo-fuzz 0.13.2`. `cargo +nightly fuzz build transaction_decode`
+succeeds, and the bounded run
+
+    cargo +nightly fuzz run transaction_decode -- -runs=20000 -max_total_time=120
+
+completed cleanly: **no crash**, `exit code 0`, ending in
+
+    INFO:      106 files found in E:\gh\uvo\fuzz\corpus\transaction_decode
+    INFO: seed corpus: files: 106 min: 1b max: 155b total: 1273b rss: 42Mb
+    #20000  DONE   cov: 341 ft: 392 corp: 105/682b lim: 161 exec/s: 0 rss: 48Mb
+    Done 20000 runs in 0 second(s)
+
+The 106 files loaded are the 97 pre-existing seeds plus the nine added here; the
+155-byte maximum is this set's largest (the EXCHANGE body). `cov: 341` and
+`corp: 105` are the coverage / feature counters at the end. A clean bounded run
+is a smoke pass, not a proof.
+
+On Windows the sanitizer runtime must be on `PATH` (see the section above). On
+the machine this was run on, the LLVM 20 DLL under `C:\Program Files\LLVM` did
+**not** match the toolchain's LLVM 23 (`STATUS_ENTRYPOINT_NOT_FOUND`); the
+runtime shipped with Visual Studio 2022 (MSVC) did:
+
+    $env:PATH = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\<ver>\bin\Hostx64\x64;$env:PATH"
+
 ## Scope and limits
 
 Fuzzing **does not replace an audit**. It searches for inputs that make the

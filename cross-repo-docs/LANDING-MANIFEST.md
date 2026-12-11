@@ -66,3 +66,29 @@ the landed file, matching the convention already used for `uvo.md`.
 - **codai landing used a leased slot.** `agentq land` refuses inside the shared clone
   by design; the land ran from the leased scratch slot `codai/scratch-1`, released
   afterwards.
+
+## Update — 2026-12-11: three notes advance past the prove slice
+
+Three notes in this directory were advanced to record that UVO's economic
+instruction set has grown to **sixteen** kinds (`Pledge` GD-0008, `Lend` GD-0009,
+`Attest` GD-0010, `Prove` GD-0011) and that its reference plus two independent
+implementations agree on every frozen conformance vector. The copies **already
+landed in the sibling repos predate this paragraph**, so those three rows above are
+no longer byte-identical to this repository and need a documentation-only re-land
+(stage only that path):
+
+| Source (this repo), advanced | Target | State after 2026-12-11 |
+|---|---|---|
+| `HIDE/docs/integrations/uvo.md` | `E:\gh\HIDE\docs\integrations\uvo.md` | **in-repo copy advanced; sibling copy predates it — re-land** |
+| `axiom/docs/adr/0002-uvo-interop-scope-and-boundary.md` | `E:\gh\axiom\docs\adr\0002-uvo-interop-scope-and-boundary.md` | **in-repo copy advanced; sibling copy predates it — re-land** |
+| `codai/docs/decisions/0016-uvo-adoption.md` | `E:\gh\codai\docs\decisions\0016-uvo-adoption.md` | **in-repo copy advanced; sibling copy predates it — re-land** |
+
+Re-land command per row (the codai row keeps its leased-slot rule):
+
+    agentq publish -Paths <path> -Message 'docs(uvo): record the sixteen-kind set' -Purpose '...' -Onto main
+
+The other notes (`HIDE/docs/integrations/uvo-profile.md`,
+`standard/docs/integrations/uvo.md`, `axiom/docs/adr/0003-domain-ownership-and-license.md`)
+are unchanged, so their rows above still hold. Sibling state was confirmed
+read-only on 2026-12-11: each target file exists and none yet carries the
+sixteen-kind paragraph.

@@ -93,10 +93,22 @@ unambiguous.
 func VerifyVectors(dir string) (bool, []string)
 ```
 
-Reads `encoding.json` and `rejections.json` from `dir`, checks every encoding
-case (the canonical bytes are produced and decode back to the same value) and
-every rejection case (the bytes are refused). Returns whether all passed and one
-line per case.
+Reads `encoding.json`, `encoding-bodies.json` and `rejections.json` from `dir`.
+For every encoding case — in both `encoding.json` and `encoding-bodies.json` —
+it checks the canonical bytes are produced and decode back to the same value;
+for every rejection case it checks the bytes are refused. Returns whether all
+passed and one line per case.
+
+`encoding.json` holds value-level cases. `encoding-bodies.json` holds the nine
+**TxBody** maps of the transaction instructions added to UVO-0005 (kinds 7..15,
+including PLEDGE (12), LEND (13), ATTEST (14) and PROVE (15)). A body is the map
+whose hash **is** the transaction id, so these cases pin the exact bytes every
+implementation must produce for those instructions — without them the SDK would
+agree on values but never check a transaction id.
+
+`encoding.json` and `rejections.json` are required. `encoding-bodies.json` is
+optional: when it is absent the runner verifies the other two and reports that
+it skipped the bodies file.
 
 ## Running the vectors
 
@@ -106,10 +118,12 @@ From the module root (`sdk/go`):
 go run ./cmd/uvovectors E:\gh\uvo\conformance\vectors
 ```
 
-The command prints one `ok …` / `FAIL …` line per case and a summary, and exits
-non-zero when any case fails:
+The command prints one `ok …` / `FAIL …` line per case, a `PASS …` count line
+and a summary, and exits non-zero when any case fails:
 
 ```
-uvovectors: 34 passed, 0 failed
+PASS uvo-sdk-go: 30 encoding cases (21 values + 9 bodies) and 20 rejections in E:\gh\uvo\conformance\vectors
+uvovectors: checked encoding.json, encoding-bodies.json and rejections.json in E:\gh\uvo\conformance\vectors
+uvovectors: 50 passed, 0 failed
 uvovectors: OK
 ```

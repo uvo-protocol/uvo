@@ -34,7 +34,7 @@ the exact scope.
 |---|---|---|
 | `encoding` | `conformance/vectors/encoding.json`, `conformance/vectors/encoding-bodies.json` | The canonical CBOR encoding produces one byte-exact form |
 | `rejections` | `conformance/vectors/rejections.json` | Non-canonical or malformed input is refused |
-| `scenario` | `conformance/scenarios/genesis.json`, `conformance/scenarios/invariants.json`, `conformance/scenarios/burn-consume.json` | End-to-end runs: the Genesis scenario, the invariant scenarios, and the BURN/CONSUME scenario |
+| `scenario` | `conformance/scenarios/genesis.json`, `conformance/scenarios/invariants.json`, `conformance/scenarios/burn-consume.json`, `conformance/scenarios/redeem.json`, `conformance/scenarios/exchange.json`, `conformance/scenarios/lease.json`, `conformance/scenarios/pledge.json`, `conformance/scenarios/lend.json`, `conformance/scenarios/attest.json`, `conformance/scenarios/prove.json` | End-to-end runs: the Genesis scenario, the invariant scenarios, and one scenario per built instruction (BURN/CONSUME, REDEEM, EXCHANGE, LEASE, PLEDGE, LEND, ATTEST, PROVE) |
 
 The frozen scenario and vector files also carry the exact id derivations an
 independent implementation must reproduce, so two implementations can be built

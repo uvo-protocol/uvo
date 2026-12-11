@@ -36,8 +36,9 @@ imports and the built output stay consistent.
 
 ## Run the conformance vectors
 
-The vectors live in `E:\gh\uvo\conformance\vectors` (`encoding.json` and
-`rejections.json`). Run the source directly — no build required:
+The vectors live in `E:\gh\uvo\conformance\vectors` (`encoding.json`,
+`encoding-bodies.json` and `rejections.json`). Run the source directly — no
+build required:
 
 ```console
 node --experimental-strip-types src/index.ts E:\gh\uvo\conformance\vectors
@@ -52,7 +53,18 @@ npm run vectors -- E:\gh\uvo\conformance\vectors
 It exits `0` when every encoding case produces the expected canonical bytes (and
 round-trips back to the same value) and every rejection case is refused, and
 non-zero on any failure. Failures are printed one per line as
-`FAIL <case id>: <what went wrong>`.
+`FAIL <case id>: <what went wrong>`, and a success prints one count line:
+
+```console
+PASS uvo-sdk-node: 30 encoding cases (21 values + 9 bodies) and 20 rejections in E:\gh\uvo\conformance\vectors
+```
+
+`encoding-bodies.json` pins the exact canonical bytes of the nine `TxBody`
+instructions added to UVO-0005 — BURN (kind 7), CONSUME (8), REDEEM (9),
+EXCHANGE (10), LEASE (11), PLEDGE (12), LEND (13), ATTEST (14) and PROVE (15) —
+which is what every implementation must agree on to derive the same transaction
+id. It is optional: when the file is absent the runner still passes on the other
+two and prints `SKIP uvo-sdk-node: encoding-bodies.json not present in <dir>`.
 
 The same check is available from code:
 
@@ -136,11 +148,16 @@ Each id argument accepts raw `bytes` or a hex string (either case). `amount` is 
 
 ## Conformance runner (`src/index.ts`)
 
-`verifyVectors(directory) -> { passed: boolean; failures: string[] }` reads
-`encoding.json` and `rejections.json` from `directory` and checks that every
-encoding case encodes to its `canonical_hex` and reads back to the same value,
-and that every rejection case is refused by the strict decoder. The module also
-has a CLI entry that runs it on `process.argv[2] ?? 'conformance/vectors'`.
+`verifyVectors(directory) -> { passed, failures, counts, skipped }` reads
+`encoding.json`, `encoding-bodies.json` (when present) and `rejections.json` from
+`directory` and checks that every encoding case encodes to its `canonical_hex`
+and reads back to the same value, and that every rejection case is refused by the
+strict decoder. Both the value-level and the body-level encoding cases are
+checked with the same two assertions, so the nine `TxBody` bodies are covered by
+this SDK. `counts` is `{ values, bodies, rejections }` and `skipped` names any
+vector file that was absent (currently only `encoding-bodies.json` can be). The
+module also has a CLI entry that runs it on
+`process.argv[2] ?? 'conformance/vectors'`.
 
 ## Scope
 
