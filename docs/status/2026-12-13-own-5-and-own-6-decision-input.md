@@ -27,28 +27,45 @@ is not "which device is convenient", it is **"which device can hold or produce
 the post-quantum half"**. A keystore that supports only the classical half cannot
 satisfy the criterion by itself.
 
-**Where the key is today, measured 2026-12-13.** There is no signing seam: the
-private key lives in a concrete struct (`Device`, holding `secret:
-SigningIdentity` in `crates/uvo-hide/src/lib.rs`), the only signing entries are
-`Device::sign` plus the wrappers `sign_tx` and `sign_mandate` (all taking
-`&Device`), and `crates/uvo-net`'s `Envelope::sign` does the same. The struct
-**exports the raw seed** (`Device::seed`), and the CLI builds a device from a
-seed. Verification, unlike signing, is already behind a trait
-(`SignatureVerifier`, implemented by `HybridVerifier`).
+**Where the key is today, measured 2026-12-13.** The private key lives in a
+concrete struct (`Device`, holding `secret: SigningIdentity` in
+`crates/uvo-hide/src/lib.rs`), and that struct **exports the raw seed**
+(`Device::seed`); the CLI builds a device from a seed (`Device::from_seed`). That
+is still true: the seam below changes where a signer is plugged in, not where the
+key lives. What changed the same day is the seam itself — it was **delivered**
+(`pub trait DeviceSigner`, see the next paragraph), so the signing entries
+`sign_tx`, `sign_mandate` and `crates/uvo-net`'s `Envelope::sign` now take the
+abstraction rather than `&Device`. Verification, unlike signing, was already
+behind a trait (`SignatureVerifier`, implemented by `HybridVerifier`).
 
-**The seam a device-backed signer requires** (small, and independent of which
-platform is chosen):
+**The seam a device-backed signer requires — delivered 2026-12-13**, because it
+is the same shape whichever platform is chosen:
 
-1. a signer abstraction in `crates/uvo-hide`, implemented by today's software
-   `Device` **and** by a device-backed type;
-2. the parameter of `sign_tx`, `sign_mandate` and `Envelope::sign` widened from
-   `&Device` to that abstraction;
-3. a negative test, beside the frozen-vector test in
-   `crates/uvo-hide/tests/uvo_signature_vector.rs`, that fails when the signature
-   came from the software-seed path instead of the device path.
+1. **Delivered.** `pub trait DeviceSigner` in `crates/uvo-hide/src/lib.rs`,
+  implemented by today's software `Device`; a device-backed type implements the
+  same trait. It is deliberately narrow — the public half, a signing operation
+  and a device id — and carries **no key-material accessor**: `Device::seed` is
+  not on it.
+2. **Delivered.** `sign_tx`, `sign_mandate` and `Envelope::sign` take
+  `&dyn DeviceSigner` instead of `&Device`; the software path is unchanged
+  behind it.
+3. **In part.** Negative tests exist beside the frozen-vector test in
+  `crates/uvo-hide/tests/uvo_signature_vector.rs`:
+  `crates/uvo-hide/tests/signer_abstraction.rs` (a signer that is not a `Device`
+  signs every entry point; the hybrid blob carries both halves and neither half
+  alone verifies) and `crates/uvo-net/tests/signer_seam.rs` (the envelope path).
+  What they cannot do is fail on the software-seed path, because there is no
+  device-backed path to prefer: the test the criterion names arrives with the
+  mechanism, and it must assert which implementation produced the signature —
+  and, per `docs/status/2026-12-13-hybrid-split-designs.md`, which half the
+  device holds.
 
-Introducing the seam does **not** satisfy condition (2) — it is the extension
+Delivering the seam does **not** satisfy condition (2) — it is the extension
 point the platform plugs into, and it must not be reported as the criterion met.
+Two source-level guards now keep that honest in CI: a new place that materialises
+key material must carry an explicit `key-material-ok: <reason>`
+(`scripts/check-key-material-sites.mjs`), and every path and symbol named in
+`docs/audit-scope.md` must still exist (`scripts/check-audit-scope-symbols.mjs`).
 
 **Candidate platform classes, and the question each must answer.** These are
 classes to evaluate, not endorsements; each was chosen because it can hold a
