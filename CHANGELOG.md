@@ -14,6 +14,21 @@ once the project reaches 1.0.0.
 
 ### Added
 
+- **The private-cash programme, and the evidence base for it.** At the owner's
+  request, seven research files under `research/2026-12-13-*.md` (Monero and the
+  privacy frontier; post-quantum ledger cryptography; consensus and scaling; EU
+  regulation for privacy assets; the client surface and the store policies; the
+  pre-Bitcoin lineage and the features worth subsuming; fee-less designs, which
+  included reading the two local `H:` archives and finding nothing reusable in
+  them) plus `docs/status/2026-12-13-privacy-currency-programme-decision-input.md`,
+  which states the six axes with the property each option protects and what it
+  costs. The six decisions the owner took on 2026-12-13 are recorded as
+  **GD-0018** (`docs/decisions/0018-private-cash-programme.md`): the programme is
+  a **separate repository** (`E:\gh\uvocash`) consuming this specification, with a
+  hybrid of Chaumian ecash and a shielded pool, a fee-less block lattice, a
+  recoverable-privacy design with a voluntary disclosure path, an optional
+  unlinkable credential, and all client surfaces in parallel. This repository
+  still issues nothing. Tracker row `WP-11` carries the state.
 - **Three more guards, so the documents that carry decisions cannot drift.**
   `scripts/check-decision-records.mjs` requires every `GD-` row of
   `governance/DECISIONS.md` to name a record file that exists, and refuses a record
