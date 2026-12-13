@@ -40,5 +40,24 @@ if ($LASTEXITCODE -ne 0) {
   exit 1
 }
 
+# The two document guards are as cheap as the gate above and they answer the same
+# kind of question: does the tree still say something true? A stale reference in
+# `docs/audit-scope.md`, or a new place that materialises signing key material
+# without saying why, is worth catching before the CI round trip. The heavier
+# checks (mutation, formal, the site build) stay in CI.
+Write-Host 'land_gate: node scripts/check-audit-scope-symbols.mjs'
+& node scripts/check-audit-scope-symbols.mjs
+if ($LASTEXITCODE -ne 0) {
+  [Console]::Error.WriteLine('land_gate: the audit-scope reference gate failed')
+  exit 1
+}
+
+Write-Host 'land_gate: node scripts/check-key-material-sites.mjs'
+& node scripts/check-key-material-sites.mjs
+if ($LASTEXITCODE -ne 0) {
+  [Console]::Error.WriteLine('land_gate: the key-material sites gate failed')
+  exit 1
+}
+
 Write-Host 'land_gate: OK'
 exit 0
