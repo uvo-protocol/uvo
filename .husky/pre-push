@@ -1,0 +1,50 @@
+#!/bin/sh
+# UVO pre-push guards — the two cheap document guards, before the CI round trip.
+#
+# They answer the same kind of question as the gate the land path already runs
+# (`scripts/check-spec-status.mjs`): does the tree still say something true? A
+# stale reference in `docs/audit-scope.md`, or a new place that materialises
+# signing key material without saying why, is worth catching here rather than
+# after a push, and neither one builds anything, so the cost is about a second.
+#
+# The heavy checks stay where they are: `scripts/land_gate.ps1` for a land
+# (workspace tests, the differential conformance gate, the specification-status
+# gate and these two) and `.github/workflows/` for a push (mutation testing, the
+# TLA+ model, the site build).
+#
+# Git runs this file only when the hooks path points here:
+#
+#   git config core.hooksPath .husky
+#
+# Skip it for a documentation-only push the way the land gate is skipped:
+#
+#   UVO_SKIP_PUSH_CHECKS=1 git push
+set -u
+
+if [ "${UVO_SKIP_PUSH_CHECKS:-}" = "1" ]; then
+  echo "pre-push: skipped by UVO_SKIP_PUSH_CHECKS"
+  exit 0
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "pre-push: node is not on PATH, so the document guards cannot run" >&2
+  echo "pre-push: install Node 24 (the version CI uses) or skip with UVO_SKIP_PUSH_CHECKS=1" >&2
+  exit 1
+fi
+
+# The scripts are named literally, not looped over, so that a text search for a
+# gate finds every place it runs - including this one.
+echo "pre-push: node scripts/check-audit-scope-symbols.mjs"
+if ! node scripts/check-audit-scope-symbols.mjs; then
+  echo "pre-push: the audit-scope guard failed - fix it, or push with UVO_SKIP_PUSH_CHECKS=1" >&2
+  exit 1
+fi
+
+echo "pre-push: node scripts/check-key-material-sites.mjs"
+if ! node scripts/check-key-material-sites.mjs; then
+  echo "pre-push: the key-material guard failed - fix it, or push with UVO_SKIP_PUSH_CHECKS=1" >&2
+  exit 1
+fi
+
+echo "pre-push: OK"
+exit 0
