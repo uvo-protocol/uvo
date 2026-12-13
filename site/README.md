@@ -1,5 +1,7 @@
 # UVO documentation site
 
+[![Site liveness](https://github.com/uvo-protocol/uvo/actions/workflows/site-liveness.yml/badge.svg)](https://github.com/uvo-protocol/uvo/actions/workflows/site-liveness.yml)
+
 An [Astro Starlight](https://starlight.astro.build/) site that publishes the UVO
 protocol documentation. English only.
 
@@ -69,6 +71,13 @@ is why every override must detach first.
 The daily probe compares the headers the edge *serves* with the ones
 `site/public/_headers` *declares*, per path — including the detached ones, which
 must be absent — so a regression is caught the next morning.
+
+`scripts/check-edge-files.mjs` (a step in `ci.yml`'s `site` job, and runnable by
+hand) validates all three files without touching the network: the block and
+header shapes in `_headers`, the rule shape and duplicate sources in
+`_redirects` — including that every destination the build does not produce is a
+failure — and the `Contact`/`Expires` rules of `security.txt`, so that file
+cannot quietly expire.
 
 ## Content is derived — keep it in sync
 

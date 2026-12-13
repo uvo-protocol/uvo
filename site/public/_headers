@@ -54,3 +54,14 @@
   ! Content-Security-Policy
   ! Cache-Control
   Cache-Control: no-cache
+
+# The origin hosts must never compete with the custom domain in a search index:
+# the same pages are reachable at `uvo-8v0.pages.dev` and at
+# `uvo.apps.codwen.com`, and only the second one is the site's address (GD-0015).
+# `:project` and `:version` are Pages placeholders; the docs use exactly this
+# pattern for the purpose.
+https://:project.pages.dev/*
+  X-Robots-Tag: noindex
+
+https://:version.:project.pages.dev/*
+  X-Robots-Tag: noindex

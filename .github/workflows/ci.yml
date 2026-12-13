@@ -276,6 +276,14 @@ jobs:
         working-directory: site
         run: pnpm build
 
+      - name: Check the edge files
+        # `_headers`, `_redirects` and `.well-known/security.txt` are read by the
+        # edge, and a malformed one is ignored in silence — the site keeps
+        # answering 200 with the rule simply not applied. This runs AFTER the
+        # build so a redirect whose destination the build does not produce fails
+        # here instead of turning one 404 into a 404 one hop later.
+        run: node scripts/check-edge-files.mjs
+
   codwen:
     # Ledger + Codwen Standard facets. @codwen/standard is a PUBLIC npm package
     # (published under the @codwen scope with OIDC), so the facets run for real

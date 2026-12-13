@@ -1,0 +1,11 @@
+# UVO security.txt — RFC 9116.
+#
+# The same address and policy as the repository's SECURITY.md, published where a
+# researcher looks for them. `Expires` must stay less than a year away and in the
+# future; the repository gate `scripts/check-edge-files.mjs` fails when it is not,
+# so this file cannot quietly go stale.
+Contact: mailto:uvo-security@codai.ro
+Expires: 2027-12-01T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://uvo.apps.codwen.com/.well-known/security.txt
+Policy: https://github.com/uvo-protocol/uvo/blob/main/SECURITY.md
