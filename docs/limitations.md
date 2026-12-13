@@ -9,7 +9,9 @@ below is a "TODO" — these are facts about the current state.
 - **No third-party audit.** Neither this code nor HIDE (which provides identity
   and the hybrid Ed25519 + ML-DSA-65 signature) has been audited. The upstream
   Rust crates (`ml-dsa`, `hpke`, `ed25519-dalek`, RustCrypto) are themselves
-  unaudited at the time of writing.
+  unaudited at the time of writing. The scope a third-party audit is asked to
+  cover — and the property asked of each component — is `docs/audit-scope.md`;
+  it is a package, not an engagement.
 - **Pre-1.0 wire formats.** HIDE is pinned to `0.10.0` and its container format
   is a release candidate. A change there is a change UVO must follow.
 - **One suite, and its combiner is not standardised.** Only signature suite 1
@@ -21,7 +23,8 @@ below is a "TODO" — these are facts about the current state.
   agreement and KEM), and FIPS 204 carries a pending errata record (UVO-0004
   §3.3, §3.5).
 - **No hardware key protection.** Keys are software; there is no TPM, Keystore,
-  Secure Enclave or FIDO2 integration. A stolen seed is a stolen identity.
+  Secure Enclave or FIDO2 integration. A stolen seed is a stolen identity. The
+  acceptance criteria that would close this are in `docs/audit-scope.md`.
 - **No forward secrecy by ratchet.** HIDE's forward secrecy is by *erasure* only.
 - **Group messaging is not post-quantum** (HIDE's `hide-mls` uses X25519) and is
   Rust-only. UVO does not use it in the Genesis phase.
@@ -33,7 +36,9 @@ below is a "TODO" — these are facts about the current state.
 - **No key-transparency *service*.** The Merkle/checkpoint/witness-cosignature
   *verifiers* exist in HIDE, but **nobody operates a log or a witness**. A log
   without a witness is a promise, not a proof, and cannot detect a split view.
-  UVO consumes the verifiers; it does not run the service.
+  UVO consumes the verifiers; it does not run the service. What an operated log
+  with a co-signing witness must satisfy is stated as acceptance criteria in
+  `docs/audit-scope.md`.
 - **Recovery authority is delegated to HIDE.** The economic engine records that
   an identity update arrived through the recovery path, but it does not itself
   verify the offline recovery key — that verification is HIDE's. A profile that
@@ -175,7 +180,8 @@ below is a "TODO" — these are facts about the current state.
   "collides with an automotive mark" is recorded **UNVERIFIED**, neither confirmed
   nor refuted (`docs/legal/trademark-search-OWN-1.md`). Legal clearance in Nice
   classes 9/36/42 is the owner's decision and is not obtained; **the name stays
-  provisional**.
+  provisional**. The brief to hand counsel is
+  `docs/legal/counsel-brief-OWN-1.md`.
 - **No token, no mainnet, no custody.** The Genesis phase deliberately launches
   none of these. Any monetary asset and its EU regulatory perimeter (**MiCA**,
   Regulation (EU) 2023/1114) is an owner decision, not an engineering default;
@@ -184,7 +190,8 @@ below is a "TODO" — these are facts about the current state.
   are now quoted from the regulation's own text: `docs/legal/mica-classification-brief.md`
   holds Article 3(1)(6)/3(1)(7), Title II Art 4, Art 16/36/39 and Art 48, retrieved
   from the EU Publications Office Cellar (CELEX 32023R1114). The brief makes **no**
-  classification and grants **no** permission to mint.
+  classification and grants **no** permission to mint. The per-unit description a
+  classification attaches to is `docs/legal/mica-unit-description.md`.
 - **The documentation site address is live; no clearance is.** The address
   `uvo.apps.codwen.com` is set in the site build and, since 2026-12-11, the host
   both resolves and serves the site: the `codwen.com` zone (Cloudflare

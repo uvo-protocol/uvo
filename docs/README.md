@@ -42,6 +42,18 @@ Start here, then follow the path that matches what you need.
 - `legal/trademark-search-OWN-1.md` — the public-register evidence for the open naming decision
   (OWN-1): the "collides with the Kia mark" premise could **not** be confirmed, while classes 9 and
   42 are crowded with `…UVO…` marks. Not a clearance opinion.
+- `audit-scope.md` — the engagement package for a third-party cryptographic audit: the component
+  scope with the property asked of each, the out-of-scope list, the threat claims to falsify, the
+  inputs handed over and what the report must contain. It also carries the **acceptance criteria**
+  for the other two security conditions (hardware key protection; an operated transparency log with
+  a co-signing witness). No audit is commissioned, and none is claimed.
+- `legal/counsel-brief-OWN-1.md` — the brief to hand a trademark attorney: the ask, the scope of
+  search required (including the registers the 2026-12-11 reading could not reach), the evidence
+  already in hand, and what a usable clearance opinion must contain. It is an instruction to
+  counsel, not an opinion.
+- `legal/mica-unit-description.md` — the per-unit description a MiCA classification attaches to,
+  each field mapped to the gate it feeds; the regulation's article text stays in
+  `legal/mica-classification-brief.md`. It describes no unit and classifies nothing.
 
 ## For someone joining the project
 

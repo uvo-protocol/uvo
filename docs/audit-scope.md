@@ -1,0 +1,205 @@
+# Cryptographic audit — scope and engagement package
+
+- **Prepared:** 2026-12-13, for the security programme recorded in GD-0014.
+- **Decision:** `docs/decisions/0014-security-programme.md` (GD-0014, accepted 2026-12-11); row `GD-0014`
+  in `governance/DECISIONS.md`.
+- **Status:** an engagement package for a third-party cryptographic audit, plus the acceptance criteria for
+  the two other security conditions. It is a scope an auditor can price and execute; it is not a report.
+- **Standing:** `governance/LEVELS.md` §7 (Security Ready) is **Not met**; `docs/limitations.md`
+  ("Cryptography", "Identity", "Verification") is the authority on what is asserted but not demonstrated.
+
+**No audit has been commissioned, and none is claimed.** Nothing in this repository has been examined by
+an independent cryptographic auditor. No invariant is marked *proven*. The material below describes work
+to be done by parties outside this repository, and the criteria by which each condition is judged closed.
+
+## The security programme in one paragraph
+
+GD-0014 records three security conditions, each of them **outside this repository**, and none of them met.
+**(1)** A third-party cryptographic audit, owner-commissioned: the scope is named here, the auditor is not
+engaged. **(2)** Hardware key protection — an engineering slice that must build a mechanism for holding a
+signing key in a device rather than a software seed. **(3)** An operated key-transparency log with a
+co-signing witness — an operator, running a service this repository does not run. What did close **in this
+repository** on 2026-12-11 is the durability half of the local store (`crates/uvo-storage`): the state pair
+is replaced atomically, a store whose commitment does not match is refused, an exclusive single-writer claim
+is taken and released on drop, and `break_lock` reclaims a genuinely stale lock while refusing a live
+holder. That is a code property, not a security guarantee, and it is not a substitute for any of the three
+conditions.
+
+## Scope of the audit
+
+### In scope
+
+One row per component: the auditor tests the property in the third column, and the fourth column states why
+the component is in scope, not that it currently holds the property. The property detail follows the table.
+
+| Component | Path | The property to be tested | Why it is in scope |
+|---|---|---|---|
+| Hybrid Ed25519 + ML-DSA-65 combiner | `crates/uvo-hide/src/lib.rs` | Both halves verify; the suite id binds the signature; no input leaves one half sufficient | HIDE/UVO's own construction, not a standardised scheme; where a forgery would enter |
+| Algorithm registry (no downgrade) | `crates/uvo-crypto/src/lib.rs` | An unknown identifier is a hard failure, never a fallback; resolution is exact over a closed set | A silent fallback is the shape of an algorithm-downgrade attack |
+| Canonical CBOR codec | `crates/uvo-format/src/lib.rs` | Encoder/decoder agreement; every non-canonical form rejected; length rules enforced | A signature is over bytes; two encodings for one value is a malleability bug |
+| Mandate evaluator | `crates/uvo-authority/src/lib.rs` | Deny-by-default and pure; scoping; no-amplification (INV-17); chain validity at every hop; revocation | It gives an AI delegate no implicit authority; a defect is an authorisation bypass |
+| Store | `crates/uvo-storage/src/lib.rs` | Atomic replace; commitment-verified open; exclusive claim; `break_lock` refuses a live holder | The one security-relevant slice built in-repo; its claim is deliberately local |
+| Transaction and state encoding | `crates/uvo-transaction/src/lib.rs` | Deterministic id over the canonical body; replay binding to `(domain, chain, entrypoint)` | The built cross-domain safety mechanism, and it is inside the signed bytes |
+
+**Property detail.**
+
+- **Hybrid combiner** (`crates/uvo-hide/src/lib.rs`): that `HybridVerifier::verify` accepts only when both
+  halves verify, that a signature is bound to an explicit suite identifier, and that no input makes one half
+  sufficient. The combiner is HIDE/UVO's **own construction and is not standardised** (UVO-0004 §3.3, §3.5;
+  `docs/limitations.md` "Cryptography").
+- **Algorithm registry** (`crates/uvo-crypto/src/lib.rs`): that `is_known_algorithm` and `VerifierRegistry::get`
+  agree over the closed set, that an unknown algorithm is `UvoError::Unsupported` rather than a default, and
+  that suite 1 is the only registered suite.
+- **CBOR codec** (`crates/uvo-format/src/lib.rs`): round-trip yields identical bytes, and every non-canonical
+  form the module documents is rejected — non-shortest integer and length headers, indefinite-length items,
+  map keys not strictly ascending or repeated, a tag-2 bignum used where a plain integer fits, a bignum with
+  a leading zero byte, and any byte after the top-level value — plus the `MAX_BYTES` and `MAX_ITEMS` limits.
+- **Mandate evaluator** (`crates/uvo-authority/src/lib.rs`): that `evaluate` is deny-by-default and pure
+  (no clock, no I/O), that each scope clause can refuse on its own, that `check_no_amplification` refuses a
+  sub-mandate exceeding its direct parent, that `verify_delegation_chain` checks validity and no-amplification
+  at every hop and refuses a cycle or a chain past `MAX_MANDATE_CHAIN_DEPTH`, and that a revoked device is
+  denied.
+- **Store** (`crates/uvo-storage/src/lib.rs`): that `save_state` replaces the state atomically (temp file,
+  `sync_all`, single `rename`) with the commitment derived from the surviving bytes; that `open_checked`
+  refuses a mismatch (`StorageError::CommitmentMismatch`); that `Store::open` takes an exclusive claim and
+  refuses a second opener (`StorageError::SecondWriter`); that `break_lock` reclaims only a holder that is
+  provably gone and refuses a live one.
+- **Transaction and state encoding** (`crates/uvo-transaction/src/lib.rs`): that `Transaction::id` is SHA-256
+  over the canonical body and therefore binds `(domain, chain, entrypoint)` and the nonce, that two logically
+  equal transactions share an id on every machine, and that the domain, chain and instruction occupy body
+  fields 1, 2 and 5.
+
+### Out of scope
+
+- **The upstream cryptographic crates themselves** — `ml-dsa`, `hpke`, `ed25519-dalek` and the RustCrypto
+  crates. They are unaudited by their own authors at the time of writing (`docs/limitations.md`
+  "Cryptography"); this engagement reviews how UVO consumes them, not the primitives they implement.
+- **HIDE's internals beyond the pinned interface.** UVO consumes HIDE version `0.10.0` through
+  `crates/uvo-hide` and adds no primitive; the identity-log, key-agreement and container internals are
+  HIDE's surface and are named as unaudited in `docs/limitations.md`.
+- **The loopback ordering prototype `crates/uvo-net`.** It is an in-process, non-deployed model of one
+  ordering round that binds no socket outside its own tests (GD-0012, UVO-0008); it is not a consensus
+  protocol and not part of the deployed surface.
+- **Anything requiring a deployed network.** There is no P2P transport, no consensus, no cross-domain
+  finality proof and no operator service; each of these layers is specified and not built
+  (`docs/limitations.md` "Consensus, network, settlement"; `docs/trust-model.md`).
+
+## Threat claims the audit is asked to test
+
+Each line names a claim the audit should attempt to **falsify**, and where it is recorded.
+
+- A stolen device can spend until a revocation lands, and a stolen **recovery** seed cannot be revoked by
+  anyone — `docs/threat-model.md` "Key theft"; `docs/trust-model.md` Genesis assumption 3.
+- A spent value object cannot be consumed twice (the spent tombstone, `RejectionCode::DoubleSpend`,
+  INV-02) — `docs/threat-model.md` "Double-spend"; `docs/invariants-status.md` INV-02.
+- A transaction signed for one domain cannot be replayed in another, because `(domain, chain, entrypoint)`
+  are inside the hashed, signed bytes (INV-10) — `docs/threat-model.md` "Replay across domains";
+  `docs/trust-model.md` "cryptographically enforced".
+- A compromised delegate can spend **at most** its limit, to the allowed recipients, until the next applied
+  revocation — `docs/threat-model.md` "Compromised agent"; `docs/invariants-status.md` INV-09, INV-17.
+- A future quantum computer cannot forge a transaction signature from recorded public data, because both
+  halves of the hybrid suite must verify — `docs/threat-model.md` "Quantum attack".
+- Pinning narrows, but does not remove, supply-chain trust: HIDE is pinned to `0.10.0`, the codec is fuzzed
+  and the conformance vectors are frozen — `docs/threat-model.md` "Supply chain".
+- A written state snapshot cannot be observed disagreeing with its commitment across a crash, and a second
+  writer is refused — `docs/trust-model.md` "cryptographically enforced"; `docs/limitations.md`
+  "Consensus, network, settlement".
+- A valid signature proves **a key** signed, never that a person did — `docs/limitations.md` "Identity";
+  `docs/trust-model.md` "What is NOT enforced".
+
+## What we hand the auditor
+
+Each readiness input, as an exact path.
+
+- **Pinned dependency set** — `Cargo.toml` (the `[workspace.dependencies]` block), `crates/uvo-hide/Cargo.toml`.
+- **The HIDE pin** — `hide-identity = "=0.10.0"`, `hide-sign = "=0.10.0"`, `hide-format = "=0.10.0"` in
+  `Cargo.toml`; the adapter at `crates/uvo-hide/src/lib.rs` records `HIDE_VERSION = "0.10.0"`.
+- **Build and test commands** — `cargo test --workspace`; `cargo run -p uvo-cli -- genesis`;
+  `cargo run -p uvo-cli -- conformance run`; `node conformance/harness/run.mjs --require-complete`.
+- **Our own mutation result** — `docs/mutation-testing.md`. It records a coverage metric over the **tests**,
+  not a correctness claim: 1139 mutants generated over 18 files, 0 survivors, with **two documented
+  exclusion categories** (provably equivalent mutants, and mutants unreachable on the platform that runs the
+  gate). The scope is pinned by `.cargo/mutants.toml`.
+- **Invariant status** — `docs/invariants-status.md` (every invariant is `tested`, **none** `proven`).
+- **Frozen conformance vectors** — `conformance/vectors/encoding.json`, `conformance/vectors/rejections.json`,
+  `conformance/vectors/encoding-bodies.json`; the registry of implementations is
+  `conformance/harness/implementations.json`.
+- **The TLA+ model, explicitly a bounded model and not a refinement proof** — `formal/tla/UvoTransition.tla`
+  and `formal/tla/UvoTransition.cfg`. It checks **twelve of twenty** invariants over a bounded abstraction;
+  it does **not** prove the Rust refines the model, and it says nothing about the combiner, the codec as
+  deployed, or the store under a hostile operator.
+- **Threat and trust registers** — `docs/threat-model.md`, `docs/trust-model.md`.
+
+## What the report must contain
+
+- **Findings, one per item**, each with: a stable finding id; the component and the exact path; the property
+  under test; a minimal reproduction or the inference that rules it out; the impact in terms of the
+  invariant or claim it defeats; and a recommended disposition.
+- **A severity per finding** on a stated scale (for example informational / low / medium / high / critical),
+  with the reasoning that places it, not only the label.
+- **The exact commit audited** — the full commit sha (and any tag), so the finding is bound to a byte-exact
+  tree.
+- **The environment** — toolchain version, the HIDE version resolved, the target platform, and the command
+  used to build.
+- **A statement of coverage** — what the auditor **did not** cover, naming the out-of-scope items above
+  explicitly, so that absence of a finding is never read as evidence about a surface that was not examined.
+
+## Condition (2): hardware key protection — the acceptance criteria
+
+This condition counts as **met** when **all** of the following hold:
+
+- A signing key is held by a **device** (a secure element, platform keystore or equivalent) rather than a
+  software seed read into process memory.
+- A **named mechanism** is specified for **at least one supported platform**, identified precisely enough to
+  be built against (for example a platform keystore, a TPM, a Secure Enclave or a FIDO2 authenticator).
+- The private key is **never extractable** from that device through the interface UVO uses.
+- A **documented signing path** exists: how a transaction or mandate is presented to the device, how the
+  device produces the signature, and how the result is verified against the same hybrid suite.
+- A **test that fails** when the software-seed path is used instead of the device path — the property is
+  pinned by a test named for it, not asserted.
+
+**No such mechanism exists today.** `docs/limitations.md` ("Cryptography") records that keys are software
+and that there is no TPM, Keystore, Secure Enclave or FIDO2 integration; `docs/trust-model.md` places key
+custody with the operating system and the machine, and states that a stolen seed is a stolen identity.
+
+## Condition (3): an operated key-transparency log — the acceptance criteria
+
+This condition counts as **met** when a log and a witness are **operated** — run as services with an owner
+and an availability claim — and **all** of the following hold:
+
+- A **running log** exists with **append-only** semantics: entries can be added and cannot be silently
+  removed or rewritten.
+- A **co-signing witness** observes the log and **detects a split view** — two different views of the log's
+  history cannot both be presented without the disagreement being detectable.
+- **Checkpoints are published**, so a verifier can hold a signed head and detect an inconsistent append.
+- A **verifier** consumes the log. The repository **already has** the Merkle/checkpoint/witness-cosignature
+  *verifiers* in HIDE; it does **not** operate them and does not run the service (`docs/limitations.md`
+  "Identity"; `docs/trust-model.md`).
+
+**Nobody operates a log or a witness today.** A log without a witness is a promise, not a proof, and cannot
+detect a split view. This repository consumes the verifiers; it runs no transparency service.
+
+## How the conditions close
+
+- **Condition (1)** closes when **the owner commissions the audit** and **records the engagement** — the
+  auditor, the commit audited and the report outcome. The audit is owner-gated; it is not an engineering
+  change here.
+- **Condition (2)** closes when an **engineering slice** delivers the hardware-key mechanism and the test
+  that fails on the software-seed path.
+- **Condition (3)** closes when an **operator** runs the log with a witness, publishes checkpoints, and a
+  verifier consumes it.
+- Each closure that **is** a decision adds a record under `docs/decisions/` and a row to
+  `governance/DECISIONS.md` (the GD-00xx log), following the flow in `governance/README.md`.
+- Each closure updates `docs/limitations.md` and its **site mirror** at `site/src/content/docs/limitations.mdx`
+  with the new state, so the published limitations stay true.
+
+## Ground rules
+
+- **No audit exists.** This document is an engagement package; it is not a report and no auditor has been
+  engaged. Nothing here implies that any property has been independently verified.
+- **Our own tests imply no guarantee.** The mutation result in `docs/mutation-testing.md` is a statement about
+  the **tests** — that no simple edit of this code goes unnoticed — not about correctness. The TLA+ model is
+  a bounded model, not a refinement proof. Neither is an audit.
+- **Nothing here claims Security Ready.** `governance/LEVELS.md` §7 needs a third-party audit, hardware-held
+  keys and machine-checked proofs; the level is **Not met**, and it is not moved by this document. No
+  invariant is marked *proven*.

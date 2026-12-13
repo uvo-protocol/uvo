@@ -42,6 +42,23 @@ not a category.
 | **WP-10** | **counsel / owner** — deliberately nothing: no coin, no policy, no validator set | a MiCA classification of a described future unit (GD-0002's precondition) and a monetary policy chosen with counsel | counsel (classification), the owner (the policy) |
 | **OWN-1** | **counsel** — open and unadvanced: a reading of the public registers found **no** Kia "UVO" mark in Nice classes 9/36/42, but classes 9 and 42 are crowded with `…UVO…` marks, and USPTO/WIPO were unreachable to a non-browser client (recorded **UNVERIFIED**) | a trademark attorney's clearance opinion on a complete register reading; the evidence gathered so far is `docs/legal/trademark-search-OWN-1.md` | counsel (the opinion); the coexist-versus-rename choice is the owner's |
 
+## The prepared package for each external condition (2026-12-13)
+
+Each condition that a third party acts on now has the artifact that third party
+works from, so the condition is **commissionable** rather than only named. A
+package is an input, not an outcome: **no clearance is held, no audit is
+commissioned and no classification is made**.
+
+| Condition | The package | Who acts on it |
+|---|---|---|
+| **OWN-1** — clearance of the name | `docs/legal/counsel-brief-OWN-1.md` — the ask, the scope of search required, the evidence already in hand, what a usable opinion must contain and what the repository does with it | counsel (the opinion); the owner records the outcome and closes OWN-1 |
+| **WP-8 (1)** — the cryptographic audit | `docs/audit-scope.md` — the named scope with the property asked of each component, the out-of-scope list, the threat claims to falsify, the inputs handed over and what the report must contain; it also carries the **acceptance criteria** for conditions (2) and (3) | the owner commissions the audit (OWN-5); an engineering slice delivers the hardware key; an operator runs the log (OWN-6) |
+| **WP-10** — the MiCA classification | `docs/legal/mica-unit-description.md` — the per-unit description a classification attaches to, each field mapped to the gate it feeds; the article text stays in `docs/legal/mica-classification-brief.md` | the issuer supplies a described unit; counsel classifies it; the owner chooses the policy |
+
+Nothing in these documents asserts that a condition is met, and none of them
+moves `governance/LEVELS.md`: level 7 (Security Ready) still requires all three
+WP-8 conditions, and level 9 still requires OWN-1 and OWN-4.
+
 The two engineering rows above (WP-2, WP-7) are dormant by decision, not stalled:
 GD-0012 records that no order of work is committed to, and a prototype is not a
 commitment to build a network. The rows held by the owner (WP-8), by

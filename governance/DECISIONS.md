@@ -104,6 +104,8 @@ normative).
 | OWN-1 | 2026-12-07 | Trademark | Coexist with the Kia mark in Nice classes 9/36/42, or rename? | Legal clearance and the brand decision are the owner's. | open — owner |
 | OWN-2 | 2026-12-07 | Domains | Which domains to register, and which defensive registrations? | A naming and spend decision the owner controls. | open — owner |
 | OWN-4 | 2026-12-07 | Governance composition | Who composes the initial technical council or foundation, and when? | A structural decision about who holds the standard, not a technical one. | open — owner |
+| OWN-5 | 2026-12-13 | The cryptographic audit and the hardware key | Commission the third-party cryptographic audit (the scope is `docs/audit-scope.md`), and choose the platform whose secure element holds a signing key? | A spend and procurement decision with an engagement to sign, and a platform choice that outlives one slice. The scope is written so it can be priced; the hardware-key criteria are written so "met" is checkable. | open — owner |
+| OWN-6 | 2026-12-13 | The key-transparency log | Who operates the key-transparency log with a co-signing witness, on what infrastructure, under what availability claim? | Running a log and a witness is an operated service, not a code change: an operator with an availability claim is the missing party (`docs/audit-scope.md` § *Condition (3)*). | open — owner |
 
 **Re-checked 2026-12-11 (the programme round).** The three rows above are still open and now each
 has a named condition, so a reader can see what would close it rather than only that it is open:
@@ -112,6 +114,9 @@ has a named condition, so a reader can see what would close it rather than only 
   `docs/legal/trademark-search-OWN-1.md`. What closes it: counsel's clearance opinion (or a rename)
   for Nice classes 9/36/42, given that classes 9 and 42 are crowded with `…UVO…` marks and the
   Kia-collision premise could not be confirmed. Record of the state: **GD-0015**.
+  The brief to hand counsel is `docs/legal/counsel-brief-OWN-1.md`: the ask, the scope of search
+  required (including the registers the 2026-12-11 reading could not reach), the evidence in hand,
+  and what a usable opinion must contain.
 - **OWN-2 (domains)** — `uvo.apps.codwen.com` is configured in the site build (GD-0015) **and, since
   2026-12-11, serves the site**: the zone carries a proxied `CNAME uvo.apps → uvo-8v0.pages.dev`
   whose origin is a Cloudflare Pages project, and the address answers `200` over HTTPS. The record
@@ -121,6 +126,17 @@ has a named condition, so a reader can see what would close it rather than only 
   **defensive-registration spend** — which further names to register and in which TLDs.
 - **OWN-4 (governance composition)** — unchanged, and it is the gate on `governance/LEVELS.md`
   level 9 together with OWN-1.
+
+**Prepared for the third parties, 2026-12-13.** Each external condition now has the artifact the
+third party works from, so it is commissionable rather than only named:
+`docs/legal/counsel-brief-OWN-1.md` (the trademark clearance, closing OWN-1);
+`docs/audit-scope.md` (the cryptographic audit scope, plus the acceptance criteria for hardware key
+protection and for an operated transparency log with a witness); and
+`docs/legal/mica-unit-description.md` (the per-unit description a MiCA classification attaches to,
+with the regulation's article text staying in `docs/legal/mica-classification-brief.md`). These are
+**inputs, not outcomes**: no clearance is held, no audit is commissioned and no classification is
+made. The two engagements they prepare are recorded as **OWN-5** (commission the audit; choose the
+hardware-key platform) and **OWN-6** (operate the log).
 
 The five programme rows (WP-2, WP-7, WP-8, WP-9, WP-10) are **closed as recorded decisions**
 (GD-0012..GD-0016) whose conditions are listed in
