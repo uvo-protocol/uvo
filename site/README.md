@@ -50,16 +50,25 @@ home page still the UVO site with its canonical address, an unknown path still
 404, `http://` still redirected, and the certificate valid, covering the host and
 more than 14 days from expiry.
 
-A deployment that **changes `_headers` needs one more step**. The edge serves
-static assets from cache for four hours, and a cached response keeps the headers
-it was stored with. Measured on 2026-12-11: after the CSP was added,
+`_headers` deliberately **excludes the CSP from `/pagefind/*`**, and that is not
+an oversight. A cached response keeps the headers it was stored with, and these
+files are cached for four hours. Measured on 2026-12-11: after the CSP was added,
 `/pagefind/pagefind-worker.js` was still served with the previous policy, so the
 search worker inherited a policy without `'wasm-unsafe-eval'`,
 `WebAssembly.instantiate()` was refused, and search returned nothing while every
-page still answered 200. Purge the affected URLs (Caching → Configuration →
-Custom Purge → by URL). The daily probe compares the policy the edge *serves*
-with the one `site/public/_headers` *declares*, on the document and on the search
-worker, so a repeat is caught the next morning.
+page still answered 200. Detaching the CSP there means no stale copy can impose a
+superseded policy; the document policy that governs the page is unaffected.
+
+Two related facts, both measured, so nobody re-derives them: Cloudflare Pages
+pins its own `Cache-Control: max-age=14400` on the `.js` assets and `_headers`
+cannot take it over, even using the documented `! Cache-Control` detach (it does
+work on the index and the `.pagefind` wasm); and a header set twice in `_headers`
+is **joined**, with caches using the first value for conflicting directives, which
+is why every override must detach first.
+
+The daily probe compares the headers the edge *serves* with the ones
+`site/public/_headers` *declares*, per path — including the detached ones, which
+must be absent — so a regression is caught the next morning.
 
 ## Content is derived — keep it in sync
 

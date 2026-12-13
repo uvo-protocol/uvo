@@ -23,26 +23,46 @@ import { parseArgs } from "node:util";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
-/** The `/*` block of `site/public/_headers`, lower-cased, or null when absent.
+/** The blocks of `site/public/_headers`, in file order, or null when absent.
  * The declared policy is the expectation the live response is measured against:
  * a deployment whose cached asset still carries the PREVIOUS policy is exactly
- * how the site's search broke on 2026-12-11, and text in a file cannot notice. */
-function declaredEdgeHeaders() {
+ * how the site's search broke on 2026-12-11, and text in a file cannot notice.
+ * Only the pattern shapes the file uses are supported: an exact path, or a
+ * trailing `*` matching a prefix. */
+function declaredEdgeHeaderBlocks() {
   const file = join(repoRoot, "site", "public", "_headers");
   if (!existsSync(file)) return null;
-  const out = {};
-  let inBlock = false;
+  const blocks = [];
   for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
     const trimmed = line.trim();
     if (trimmed === "") continue;
     if (!/^[ \t]/.test(line)) {
-      inBlock = trimmed === "/*";
+      blocks.push({ pattern: trimmed, set: {}, detach: [] });
       continue;
     }
-    if (!inBlock) continue;
+    const block = blocks.at(-1);
+    if (block === undefined) continue;
+    if (trimmed.startsWith("!")) {
+      block.detach.push(trimmed.slice(1).trim().toLowerCase());
+      continue;
+    }
     const at = trimmed.indexOf(":");
-    if (at <= 0) continue;
-    out[trimmed.slice(0, at).toLowerCase()] = trimmed.slice(at + 1).trim();
+    if (at > 0) block.set[trimmed.slice(0, at).toLowerCase()] = trimmed.slice(at + 1).trim();
+  }
+  return blocks;
+}
+
+/** The headers a request to `path` should carry, merged the way Pages merges
+ * them: every matching block in file order, detaches first, then sets. */
+function expectedHeadersFor(blocks, path) {
+  const out = {};
+  for (const block of blocks) {
+    const matches = block.pattern.endsWith("*")
+      ? path.startsWith(block.pattern.slice(0, -1))
+      : path === block.pattern;
+    if (!matches) continue;
+    for (const name of block.detach) delete out[name];
+    Object.assign(out, block.set);
   }
   return out;
 }
@@ -203,11 +223,11 @@ try {
   record("http:// redirects to https://", false, err.message);
 }
 
-// 4. The edge serves the headers the repository declares. A deployment whose
-//    asset was still cached with the previous `_headers` served two different
-//    policies at once, and the stale one broke search.
-const declared = declaredEdgeHeaders();
-if (declared === null) {
+// 4. The edge serves the headers the repository declares, per path. A deployment
+//    whose asset was still cached with the previous `_headers` served two
+//    different policies at once, and the stale one broke search.
+const blocks = declaredEdgeHeaderBlocks();
+if (blocks === null) {
   record("site/public/_headers is readable", false, "file not found; the edge policy was not checked");
 } else {
   const targets = [
@@ -223,13 +243,22 @@ if (declared === null) {
         signal: AbortSignal.timeout(timeoutMs),
         headers: { "user-agent": "uvo-site-liveness/1.0 (+repository gate)" },
       });
+      const expected = expectedHeadersFor(blocks, path);
       for (const name of ["content-security-policy", "x-frame-options", "referrer-policy"]) {
-        if (!declared[name]) continue;
+        const want = expected[name];
         const live = res.headers.get(name);
         record(
           `${label} serves the declared ${name}`,
-          live === declared[name],
-          live === null ? "(absent)" : live === declared[name] ? "matches" : `live value differs: ${live.slice(0, 120)}`,
+          live === (want ?? null),
+          want === undefined
+            ? live === null
+              ? "absent, as declared"
+              : `should be absent (declared detached) but is: ${live.slice(0, 80)}`
+            : live === want
+              ? "matches"
+              : live === null
+                ? "(absent)"
+                : `live value differs: ${live.slice(0, 120)}`,
         );
       }
     } catch (err) {

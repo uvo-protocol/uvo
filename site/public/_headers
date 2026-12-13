@@ -33,3 +33,24 @@
   Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
+
+# The search assets are the one path where the CSP is deliberately NOT applied.
+#
+# A cached response keeps the headers it was stored with, and these files are
+# cached for four hours. Measured on 2026-12-11: a `pagefind-worker.js` stored
+# under the previous policy kept it, so the worker inherited a CSP without
+# `'wasm-unsafe-eval'`, WebAssembly compilation was refused, and search returned
+# nothing while every page still answered 200. Detaching the CSP here means no
+# stale copy of these files can ever impose a superseded policy, and the document
+# policy that governs the page is unaffected. The `!` line must come first: it
+# removes only what earlier rules added.
+#
+# `! Cache-Control` + `no-cache` is the documented way to give one path a
+# different cache lifetime: a header set twice in this file is joined with a
+# comma and, for conflicting directives, caches use the first value. It applies
+# to the files Cloudflare Pages does not classify as static assets (the index and
+# the `.pagefind` wasm); Pages pins its own `max-age=14400` on the `.js` ones.
+/pagefind/*
+  ! Content-Security-Policy
+  ! Cache-Control
+  Cache-Control: no-cache
