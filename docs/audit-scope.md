@@ -66,8 +66,8 @@ the component is in scope, not that it currently holds the property. The propert
   provably gone and refuses a live one.
 - **Transaction and state encoding** (`crates/uvo-transaction/src/lib.rs`): that `Transaction::id` is SHA-256
   over the canonical body and therefore binds `(domain, chain, entrypoint)` and the nonce, that two logically
-  equal transactions share an id on every machine, and that the domain, chain and instruction occupy body
-  fields 1, 2 and 5.
+  equal transactions share an id on every machine, and that the transaction map's field 1 is the domain,
+  field 2 is the chain and field 5 is the body — whose own key 1 is the instruction kind.
 
 ### Out of scope
 
@@ -161,6 +161,35 @@ This condition counts as **met** when **all** of the following hold:
 **No such mechanism exists today.** `docs/limitations.md` ("Cryptography") records that keys are software
 and that there is no TPM, Keystore, Secure Enclave or FIDO2 integration; `docs/trust-model.md` places key
 custody with the operating system and the machine, and states that a stolen seed is a stolen identity.
+
+**The seam, measured 2026-12-13.** The work above lands at one place, and it is not where an assumption
+would put it. There is **no signing trait**: `Device` is a concrete struct holding `secret: SigningIdentity`
+(`crates/uvo-hide/src/lib.rs`), and the only signing entries are `Device::sign` plus the two wrappers
+`sign_tx` and `sign_mandate`, all taking `&Device`; `Envelope::sign` in `crates/uvo-net` does the same. A
+device-backed signer therefore cannot be substituted behind the existing method — a seam has to be
+**introduced**: a signer abstraction implemented by today's software `Device` and by a device-backed type,
+with the parameter of `sign_tx`, `sign_mandate` and `Envelope::sign` widened from `&Device` to that
+abstraction. Verification, by contrast, is already behind a trait (`SignatureVerifier` in
+`crates/uvo-crypto`, implemented by `HybridVerifier`), so only the signing half needs the seam.
+
+**A factual correction that matters to the criterion.** The private key material *does* enter this
+repository's own code today: `Device` holds the secret in a field and **exports the raw seed**
+(`Device::seed`), and the CLI builds a device with `Device::from_seed`. "The key never enters our code" is
+false as of 2026-12-13, so the criterion is not satisfied by the existing architecture — it is satisfied
+only when a signing path exists from which the key cannot be exported.
+
+**The constraint that shapes the platform choice.** The signature is **hybrid** — Ed25519 *and* ML-DSA-65
+under one context — and verification accepts neither half alone. A platform whose keystore can hold only
+the classical half therefore cannot satisfy this criterion by itself; whether the hybrid is split across a
+device key and a software key, or held whole by one device, is part of the platform decision recorded as
+**OWN-5** (`governance/DECISIONS.md`). The decision input for that choice, with the candidates and the
+questions each one has to answer, is `docs/status/2026-12-13-own-5-and-own-6-decision-input.md`.
+
+**The test the criterion asks for sits here.** A negative test named for the property belongs beside the
+frozen-vector test at `crates/uvo-hide/tests/uvo_signature_vector.rs`, the only existing test that exercises
+a real signature through the adapter; it would assert that a signature was produced by the device-backed
+path rather than by `Device::from_seed`. The conformance corpus is not a test target: it models a signer as
+verified and derives a stub id, so no vector signs.
 
 ## Condition (3): an operated key-transparency log — the acceptance criteria
 

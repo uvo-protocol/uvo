@@ -29,7 +29,7 @@ thing offered by a specific person in a specific place; the article text behind
 each gate is in the companion brief, `docs/legal/mica-classification-brief.md`.
 
 The specification is **monetary-neutral**. `spec/economy/monetary-models.md`
-(UVO-0011) names no unit of account and states that it "MUST NOT ship, privilege
+(UVO-0011 §2.2) names no unit of account and states that it "MUST NOT ship, privilege
 or reserve a 'native' asset class"; it models no price, peg, interest, yield,
 collateral or oracle, and its §2.7 states that the classification of any given
 unit (ART / EMT / other) "is a per-unit legal determination, not a property of

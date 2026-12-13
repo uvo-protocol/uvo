@@ -54,6 +54,11 @@ Start here, then follow the path that matches what you need.
 - `legal/mica-unit-description.md` — the per-unit description a MiCA classification attaches to,
   each field mapped to the gate it feeds; the regulation's article text stays in
   `legal/mica-classification-brief.md`. It describes no unit and classifies nothing.
+- `status/2026-12-13-own-5-and-own-6-decision-input.md` — the input for the two owner decisions the
+  security programme leaves open: the hybrid-signature constraint that decides which platform can
+  hold the signing key, the measured signer seam (none exists today: the three call sites that would
+  change), the candidate platform classes each with the single question it must answer, and what an
+  operated transparency log with a co-signing witness must satisfy. Input, not a decision.
 
 ## For someone joining the project
 
