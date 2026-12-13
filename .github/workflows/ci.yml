@@ -174,6 +174,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          # The record names the commit it measured, and the check asks whether
+          # that commit is an ancestor of HEAD. `actions/checkout` fetches with
+          # depth 1 by default, so the answer was "the object is not here" for a
+          # correct record (measured 2026-12-13). The repository is small; the
+          # full history makes the question answerable instead of merely noted.
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

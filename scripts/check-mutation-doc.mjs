@@ -228,6 +228,9 @@ const doc = numbersFromDoc(readText(docPath));
 const scope = scopeFiles();
 
 const failures = [];
+// Things that could NOT be checked, reported rather than passed over silently and
+// never counted as failures (a shallow clone is not a defect in the record).
+const notes = [];
 
 // The record must say WHICH tree it measured, or a reader cannot tell whether the
 // numbers describe the code in front of them - and it must be a commit on this
@@ -239,8 +242,24 @@ if (typeof record.sha !== "string" || !/^[0-9a-f]{40}$/.test(record.sha)) {
       "re-record with `--from-target`, which writes the sha it measured",
   );
 } else {
-  const ancestor = run("git", ["merge-base", "--is-ancestor", record.sha, "HEAD"]);
-  if (ancestor.status !== 0) {
+  // A SHALLOW clone cannot answer the question, and answering it anyway produces a
+  // false finding: measured 2026-12-13, `actions/checkout@v5` fetches with depth 1,
+  // the pack still carried the commit the record names (as a delta base) while the
+  // graft cut the parent link, so `merge-base --is-ancestor` said "not an ancestor"
+  // for a perfectly good record. Ask whether the clone is shallow, not whether the
+  // object happens to be present.
+  const shallow = run("git", ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true";
+  if (shallow) {
+    notes.push(
+      "this clone is shallow, so the record's commit ancestry was not checked; " +
+        "fetch the full history (the CI job that runs this check uses fetch-depth 0) to have it checked",
+    );
+  } else if (run("git", ["cat-file", "-e", `${record.sha}^{commit}`]).status !== 0) {
+    failures.push(
+      `the record names a commit this repository does not contain: ${record.sha}. ` +
+        "The numbers describe a tree that is not in this clone at all",
+    );
+  } else if (run("git", ["merge-base", "--is-ancestor", record.sha, "HEAD"]).status !== 0) {
     failures.push(
       `the record was measured on ${record.sha.slice(0, 12)}, which is not an ancestor of HEAD: ` +
         "the numbers describe a tree this one does not contain",
@@ -405,6 +424,7 @@ for (const entry of PROSE_CHECKS) {
 if (failures.length > 0) {
   console.error("check-mutation-doc: FAIL - the document and the recorded run disagree:");
   for (const failure of failures) console.error(`  ${failure}`);
+  for (const note of notes) console.error(`  note: ${note}`);
   console.error(
     "\n  The fix is to re-run the gate, record it with `--from-target`, and transcribe the " +
       "numbers into docs/mutation-testing.md.",
@@ -412,6 +432,7 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
+for (const note of notes) console.log(`note: ${note}`);
 console.log(
   `check-mutation-doc: PASS - docs/mutation-testing.md quotes the recorded run ` +
     `(${record.generated} generated, ${record.caught} caught, ${record.missed} missed, ` +
