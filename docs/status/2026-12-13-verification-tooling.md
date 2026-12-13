@@ -38,6 +38,16 @@
   its markers live in one place and are meant to grow with the code.
 - **The audit-scope guard reads text.** A symbol that appears only in a comment
   counts as present.
+- **The owner-rows guard checks presence, not attribution.** It requires that
+  some section outside the table names the row's id and names a file that
+  exists; it does **not** judge whether that section is that row's own closure.
+  A paragraph that lists several open rows therefore satisfies each of them, as
+  the shared "Prepared for the third parties" paragraph does today. Closing that
+  gap would mean parsing intent, which is a reviewer's job; the guard's job is to
+  make sure a row cannot sit there with no pointer at all.
+- **The decision-records guard checks the pair, not the content.** It requires a
+  record file per `GD-` row and no orphan file; whether the record says what the
+  row decided is a reader's question.
 - **The pre-push hook is not installed by cloning.** Git runs hooks from
   `core.hooksPath`, so a fresh clone runs nothing until that is set; the file is
   there, and `CONTRIBUTING.md` says how to enable it. On a POSIX clone it also
