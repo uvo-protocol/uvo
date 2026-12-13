@@ -14,6 +14,33 @@ once the project reaches 1.0.0.
 
 ### Added
 
+- **A signing seam, so a key held by a device can replace the software one.**
+  `crates/uvo-hide` gains `DeviceSigner` — the public half, a signing operation and
+  a device id — implemented by the software `Device`, and deliberately carrying
+  **no key-material accessor** (`Device::seed` is not on it), so an implementation
+  that cannot export its key is possible. Two negative tests pin it:
+  `crates/uvo-hide/tests/signer_abstraction.rs` (a signer that is not a `Device`
+  signs every entry point; the hybrid blob carries both halves and neither half
+  alone verifies) and `crates/uvo-net/tests/signer_seam.rs` (the envelope path).
+  The seam satisfies no security condition: no device-backed implementation exists,
+  the seed is still exportable through `Device::seed`, and the reported limitations
+  say so.
+- **Two source-level guards**, wired as a new `document guards` CI job:
+  `scripts/check-key-material-sites.mjs` (a new place that materialises signing key
+  material must carry an explicit `key-material-ok: <reason>`, on its line or the
+  line above) and `scripts/check-audit-scope-symbols.mjs` (every path and symbol
+  named in `docs/audit-scope.md` must still exist). Both carry a `--self-test` with
+  fixtures and a population floor, so a rule that had gone deaf fails instead of
+  passing in silence.
+- **`docs/status/2026-12-13-hybrid-split-designs.md`** — the three ways a hybrid
+  signature can be split between a device and software, what each one holds and what
+  it leaves unprotected, and the measured limit that shapes all three: through the
+  pinned `hide-sign 0.10.0` the two halves sign a payload built by a private
+  binding, and the half lengths are private, so a signature assembled from two
+  separately-held halves is not expressible through that interface.
+- **`docs/legal/cover-notes-2026-12-13.md`** — the cover note for each engagement
+  already prepared: the trademark clearance request to counsel (OWN-1) and the
+  request for proposal to an audit firm (OWN-5 (b)).
 - **A third independent implementation**
   (`conformance/implementations/independent-python/run.py`, Python standard library
   only, importing no `uvo-*` crate). The differential harness now compares the Rust
@@ -60,6 +87,11 @@ once the project reaches 1.0.0.
 
 ### Changed
 
+- **`sign_tx`, `sign_mandate` and `Envelope::sign` take `&dyn DeviceSigner` instead
+  of `&Device`** — a breaking signature change for a caller that names the concrete
+  type; the software path is unchanged behind it. `crates/uvo-hide` re-exports
+  `uvo_crypto`, so an implementor outside the crate can name the signature type it
+  must return.
 - **`uvo-storage` durability.** `save_state` now replaces the state atomically (a
   temp file in the same directory, `sync_all`, then `rename`) and the commitment is
   derived from the state bytes and re-verified by `open_checked`; `Store::open`
