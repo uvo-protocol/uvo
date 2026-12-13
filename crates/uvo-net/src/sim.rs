@@ -255,6 +255,9 @@ impl Sim {
         let mut nodes = Vec::with_capacity(config.nodes);
         for index in 0..config.nodes {
             let seed = rng.seed32();
+            // The ordering prototype derives node devices from its own PRNG so
+            // that one run is reproducible from one seed.
+            // key-material-ok: reproducible prototype devices from one seed.
             let device = Device::from_seed(&seed)
                 .map_err(|_| NetError::Transport("the HIDE device could not be built"))?;
             let key = device.verifying().to_bytes().to_vec();

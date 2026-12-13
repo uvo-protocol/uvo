@@ -26,6 +26,11 @@
 
 pub use hide_identity;
 pub use hide_sign;
+// Re-exported because [`DeviceSigner::sign`] returns `uvo_crypto::Signature`: an
+// implementor outside this crate must be able to name that type, and pinning it
+// to the same version this crate compiles against is the only way to promise
+// that.
+pub use uvo_crypto;
 
 use hide_identity::IdentityLog;
 use hide_sign::{SigningIdentity, VerifyingIdentity};
@@ -53,6 +58,7 @@ pub struct Device {
 impl Device {
     /// Generate a fresh device (32 bytes of operating-system randomness).
     pub fn generate() -> Result<Device, UvoError> {
+        // key-material-ok: the adapter's only software key generator.
         SigningIdentity::generate()
             .map(|secret| Device { secret })
             .map_err(hide_err)
@@ -60,6 +66,7 @@ impl Device {
 
     /// Rebuild a device from its 32-byte seed.
     pub fn from_seed(seed: &[u8; 32]) -> Result<Device, UvoError> {
+        // key-material-ok: seed restore - the exportable path the criteria name.
         SigningIdentity::from_bytes(seed)
             .map(|secret| Device { secret })
             .map_err(hide_err)
@@ -86,6 +93,41 @@ impl Device {
             algorithm: SUITE_HYBRID_ED25519_ML_DSA_65,
             bytes: self.secret.sign(context, message).to_vec(),
         }
+    }
+}
+
+/// Anything that can hold a signing key and produce a UVO hybrid signature.
+///
+/// Today the only implementation is the software [`Device`]. A key held by a
+/// device that cannot export it — a secure element, a platform keystore or an
+/// HSM — implements this same trait, and every signature-producing entry point
+/// takes this abstraction rather than the concrete type, so a device-backed
+/// signer is a substitution rather than a rewrite.
+///
+/// The surface is deliberately narrow: the public half, the device identifier
+/// and a signing operation, and **nothing that returns key material**. That
+/// narrowness is the property a device-backed implementation needs, and it is
+/// why [`Device::seed`] is not part of this trait.
+pub trait DeviceSigner {
+    /// The public half.
+    fn verifying(&self) -> VerifyingIdentity;
+
+    /// Sign `message` under `context` with the hybrid scheme.
+    fn sign(&self, context: &[u8], message: &[u8]) -> Signature;
+
+    /// The device's stable identifier (the hash of its verifying key).
+    fn id(&self) -> DeviceId {
+        DeviceId::from_bytes(hide_identity::device_id(&self.verifying()))
+    }
+}
+
+impl DeviceSigner for Device {
+    fn verifying(&self) -> VerifyingIdentity {
+        Device::verifying(self)
+    }
+
+    fn sign(&self, context: &[u8], message: &[u8]) -> Signature {
+        Device::sign(self, context, message)
     }
 }
 
@@ -129,7 +171,9 @@ impl Identity {
     /// Create a fresh identity with one founder device and an offline recovery
     /// key.
     pub fn create(label: &str) -> Result<Identity, UvoError> {
+        // key-material-ok: identity bootstrap, the founding device.
         let founder = Device::generate()?;
+        // key-material-ok: identity bootstrap, the offline recovery key.
         let recovery = Device::generate()?;
         let log = IdentityLog::create(&founder.secret, label, &recovery.verifying())
             .map_err(hide_err)?;
@@ -184,9 +228,9 @@ impl Identity {
     }
 }
 
-/// Sign a 32-byte transaction identifier with a device.
-pub fn sign_tx(device: &Device, tx_id: Hash32) -> Signature {
-    device.sign(TX_CONTEXT, tx_id.as_bytes())
+/// Sign a 32-byte transaction identifier with any signer.
+pub fn sign_tx(signer: &dyn DeviceSigner, tx_id: Hash32) -> Signature {
+    signer.sign(TX_CONTEXT, tx_id.as_bytes())
 }
 
 /// Verify a transaction signature against a device's public key.
@@ -194,9 +238,9 @@ pub fn verify_tx(public_key: &[u8], tx_id: Hash32, signature: &[u8]) -> Result<(
     HybridVerifier.verify(TX_CONTEXT, tx_id.as_bytes(), public_key, signature)
 }
 
-/// Sign a mandate identifier with a device.
-pub fn sign_mandate(device: &Device, mandate_id: Hash32) -> Signature {
-    device.sign(MANDATE_CONTEXT, mandate_id.as_bytes())
+/// Sign a mandate identifier with any signer.
+pub fn sign_mandate(signer: &dyn DeviceSigner, mandate_id: Hash32) -> Signature {
+    signer.sign(MANDATE_CONTEXT, mandate_id.as_bytes())
 }
 
 /// Verify a mandate signature against a principal device's public key.

@@ -59,6 +59,20 @@ Start here, then follow the path that matches what you need.
   hold the signing key, the measured signer seam (none exists today: the three call sites that would
   change), the candidate platform classes each with the single question it must answer, and what an
   operated transparency log with a co-signing witness must satisfy. Input, not a decision.
+- `status/2026-12-13-hybrid-split-designs.md` — the three ways a hybrid signature can be
+  split between a device and software, what each one holds and what it leaves unprotected,
+  and the measured limit that shapes all three: the two halves sign a payload produced by a
+  **private** binding inside the pinned `hide-sign 0.10.0`, so a signature assembled from two
+  separately-held halves is not expressible through the interface this repository compiles
+  against. It also states the signing-oracle question (a device that signs any context it is
+  handed) and what the criterion's negative test must assert per design. No vendor is named
+  and no criterion is met.
+- `legal/cover-notes-2026-12-13.md` — the cover note for each engagement already written: the
+  trademark clearance request to counsel (OWN-1) and the request for proposal to an audit firm
+  (OWN-5 (b)), with what is attached, what is asked, what is deliberately not asserted, and how
+  the answer is recorded (a `governance/DECISIONS.md` row, a record under `decisions/`, and an
+  update to the limitations page and its site mirror). Drafts for the owner to send; no agent
+  sends them.
 
 ## For someone joining the project
 

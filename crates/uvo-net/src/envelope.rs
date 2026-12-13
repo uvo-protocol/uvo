@@ -10,7 +10,7 @@
 
 use uvo_crypto::{Signature, SignatureVerifier, SUITE_HYBRID_ED25519_ML_DSA_65};
 use uvo_format::{Decode, Encode, Encoder, MapReader};
-use uvo_hide::{Device, HybridVerifier};
+use uvo_hide::{DeviceSigner, HybridVerifier};
 use uvo_transaction::Transaction;
 use uvo_types::{Hash32, UvoError};
 
@@ -212,10 +212,10 @@ pub struct Envelope {
 }
 
 impl Envelope {
-    /// Sign `body` with `device`, producing an envelope a peer can verify.
-    pub fn sign(body: EnvelopeBody, device: &Device) -> Envelope {
+    /// Sign `body` with any signer, producing an envelope a peer can verify.
+    pub fn sign(body: EnvelopeBody, signer: &dyn DeviceSigner) -> Envelope {
         let bytes = uvo_format::to_canonical(&body);
-        let signature = device.sign(ENVELOPE_CONTEXT, &bytes);
+        let signature = signer.sign(ENVELOPE_CONTEXT, &bytes);
         Envelope { body, signature }
     }
 

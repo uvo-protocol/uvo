@@ -23,8 +23,18 @@ below is a "TODO" — these are facts about the current state.
   agreement and KEM), and FIPS 204 carries a pending errata record (UVO-0004
   §3.3, §3.5).
 - **No hardware key protection.** Keys are software; there is no TPM, Keystore,
-  Secure Enclave or FIDO2 integration. A stolen seed is a stolen identity. The
-  acceptance criteria that would close this are in `docs/audit-scope.md`.
+  Secure Enclave or FIDO2 integration. A stolen seed is a stolen identity, and the
+  seed is not merely held in process memory — it is **exportable through the
+  adapter**: `Device::seed` (`crates/uvo-hide/src/lib.rs`), and the CLI rebuilds a
+  device from one with `Device::from_seed`. A signing **seam** now exists — the
+  `DeviceSigner` trait, taken by `sign_tx`, `sign_mandate` and `Envelope::sign` in
+  place of a concrete `Device` — so a device-backed signer can be substituted
+  without touching a caller. No device-backed implementation exists, and the seam
+  does **not** by itself meet the criterion that the key be non-extractable: it
+  changes where a signer is plugged in, not where a key lives. The acceptance
+  criteria that would close this are in `docs/audit-scope.md`; what each way of
+  splitting the hybrid signature holds, and what it leaves unprotected, is
+  `docs/status/2026-12-13-hybrid-split-designs.md`.
 - **No forward secrecy by ratchet.** HIDE's forward secrecy is by *erasure* only.
 - **Group messaging is not post-quantum** (HIDE's `hide-mls` uses X25519) and is
   Rust-only. UVO does not use it in the Genesis phase.

@@ -20,8 +20,17 @@ is a "TODO" — these are facts about the current state.**
   registry supports adding a suite id, but there is no second suite to migrate to,
   so agility is a design property, not a demonstrated migration.
 - **No hardware key protection.** Keys are software; there is no TPM, Keystore,
-  Secure Enclave or FIDO2 integration. A stolen seed is a stolen identity. The
-  acceptance criteria that would close this are in `docs/audit-scope.md`.
+  Secure Enclave or FIDO2 integration. A stolen seed is a stolen identity, and the
+  seed is **exportable through the adapter** (`Device::seed`,
+  `crates/uvo-hide/src/lib.rs`), not merely held in process memory. A signing
+  **seam** exists — the `DeviceSigner` trait, taken by `sign_tx`, `sign_mandate`
+  and `Envelope::sign` in place of a concrete `Device` — so a device-backed signer
+  can be substituted without touching a caller; but no device-backed
+  implementation exists, and the seam does not by itself make a key
+  non-extractable. The acceptance criteria that would close this are in
+  `docs/audit-scope.md`; what each way of splitting the hybrid signature holds,
+  and what it leaves unprotected, is
+  `docs/status/2026-12-13-hybrid-split-designs.md`.
 - **No forward secrecy by ratchet.** HIDE's forward secrecy is by *erasure* only.
 - **Group messaging is not post-quantum** (HIDE's `hide-mls` uses X25519) and is
   Rust-only. UVO does not use it in the Genesis phase.

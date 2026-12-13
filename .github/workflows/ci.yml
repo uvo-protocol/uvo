@@ -319,6 +319,48 @@ jobs:
           codwen validate --root .
           codwen check --root .
 
+  guards:
+    # Two classes of claim that no compiler reads, both of them about documents
+    # the outside world acts on. Neither script needs a toolchain, so this job is
+    # seconds of work rather than minutes.
+    #
+    #   - `scripts/check-audit-scope-symbols.mjs`: every path and symbol named in
+    #     `docs/audit-scope.md` must still exist. A rename would silently turn a
+    #     priced engagement scope into a scope for code that is not there.
+    #   - `scripts/check-key-material-sites.mjs`: a new place that materialises
+    #     signing key material needs an explicit `key-material-ok: <reason>`
+    #     marker, because where a signing key comes into being is a
+    #     security-relevant change and must be visible in review.
+    #
+    # Both carry a `--self-test` with fixtures and a population floor, and both
+    # are run here: a rule that had gone deaf (an empty document, a corpus walk
+    # that found nothing) would otherwise pass in silence.
+    name: document guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Audit scope names code that exists
+        run: |
+          set -euo pipefail
+          node scripts/check-audit-scope-symbols.mjs
+          node scripts/check-audit-scope-symbols.mjs --self-test
+
+      - name: Key-material sites are declared
+        run: |
+          set -euo pipefail
+          node scripts/check-key-material-sites.mjs
+          node scripts/check-key-material-sites.mjs --self-test
+
   formal:
     # The TLA+ model is a bounded MODEL, not a refinement proof (see
     # formal/tla/README.md), but the check that it still holds must itself be

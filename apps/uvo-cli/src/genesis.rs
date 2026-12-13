@@ -56,7 +56,7 @@ impl World {
         // Verify the real hybrid signatures, exactly as a peer would.
         let mut auth = AuthReport::new();
         for (identity, device) in signers {
-            let signature = uvo_hide::sign_tx(device, tx_id.to_hash());
+            let signature = uvo_hide::sign_tx(*device, tx_id.to_hash());
             uvo_hide::verify_tx(&device.verifying().to_bytes(), tx_id.to_hash(), &signature.bytes).map_err(
                 |error| Rejection {
                     code: RejectionCode::SignatureMissing,
@@ -136,11 +136,16 @@ pub fn run_genesis() -> Result<String, String> {
     // --- identities (real HIDE device logs) -------------------------------
     let emitter = Identity::create("emitter").map_err(|e| e.to_string())?;
     let mut alice = Identity::create("alice").map_err(|e| e.to_string())?;
+    // The Genesis scenario rebuilds a device from its stored seed to show that
+    // recovery reproduces the same device.
+    // key-material-ok: seed restore in the Genesis scenario.
     let alice_p = Device::from_seed(&alice.founder.seed()).map_err(|e| e.to_string())?;
+    // key-material-ok: the Genesis scenario generates a second, enrolled device.
     let alice_s = Device::generate().map_err(|e| e.to_string())?;
     alice
         .enrol(&alice_p, &alice_s, "alice-tablet")
         .map_err(|e| e.to_string())?;
+    // key-material-ok: the Genesis scenario generates the recovery replacement.
     let alice_new = Device::generate().map_err(|e| e.to_string())?;
     let bob = Identity::create("bob").map_err(|e| e.to_string())?;
     let agent = Identity::create("agent").map_err(|e| e.to_string())?;

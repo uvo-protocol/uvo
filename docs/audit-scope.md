@@ -162,15 +162,20 @@ This condition counts as **met** when **all** of the following hold:
 and that there is no TPM, Keystore, Secure Enclave or FIDO2 integration; `docs/trust-model.md` places key
 custody with the operating system and the machine, and states that a stolen seed is a stolen identity.
 
-**The seam, measured 2026-12-13.** The work above lands at one place, and it is not where an assumption
-would put it. There is **no signing trait**: `Device` is a concrete struct holding `secret: SigningIdentity`
-(`crates/uvo-hide/src/lib.rs`), and the only signing entries are `Device::sign` plus the two wrappers
-`sign_tx` and `sign_mandate`, all taking `&Device`; `Envelope::sign` in `crates/uvo-net` does the same. A
-device-backed signer therefore cannot be substituted behind the existing method — a seam has to be
-**introduced**: a signer abstraction implemented by today's software `Device` and by a device-backed type,
-with the parameter of `sign_tx`, `sign_mandate` and `Envelope::sign` widened from `&Device` to that
-abstraction. Verification, by contrast, is already behind a trait (`SignatureVerifier` in
-`crates/uvo-crypto`, implemented by `HybridVerifier`), so only the signing half needs the seam.
+**The seam, measured 2026-12-13.** At the start of that day there was **no signing trait**: `Device` was a
+concrete struct holding `secret: SigningIdentity` (`crates/uvo-hide/src/lib.rs`), and the signing entries
+were `Device::sign` plus the wrappers `sign_tx` and `sign_mandate`, all taking `&Device`; `Envelope::sign`
+in `crates/uvo-net` did the same. A device-backed signer therefore could not be substituted behind the
+existing method, so the seam was **introduced** in the same round: `pub trait DeviceSigner` in
+`crates/uvo-hide/src/lib.rs`, implemented by today's software `Device`, with the parameter of `sign_tx`,
+`sign_mandate` and `Envelope::sign` widened from `&Device` to it. The trait is deliberately narrow — the
+public half, a signing operation and a device id — and carries **no key-material accessor**: `Device::seed`
+is not part of it, so a device-backed implementor can be non-exportable while the software path keeps
+working unchanged. Verification, by contrast, was already behind a trait (`SignatureVerifier` in
+`crates/uvo-crypto`, implemented by `HybridVerifier`).
+
+**The seam satisfies no criterion.** It is the socket the chosen platform plugs into, nothing more: no
+device-backed implementation exists, and the paragraph below still holds as written.
 
 **A factual correction that matters to the criterion.** The private key material *does* enter this
 repository's own code today: `Device` holds the secret in a field and **exports the raw seed**
@@ -183,13 +188,24 @@ under one context — and verification accepts neither half alone. A platform wh
 the classical half therefore cannot satisfy this criterion by itself; whether the hybrid is split across a
 device key and a software key, or held whole by one device, is part of the platform decision recorded as
 **OWN-5** (`governance/DECISIONS.md`). The decision input for that choice, with the candidates and the
-questions each one has to answer, is `docs/status/2026-12-13-own-5-and-own-6-decision-input.md`.
+questions each one has to answer, is `docs/status/2026-12-13-own-5-and-own-6-decision-input.md`; the three
+possible splits, what each one holds and what it leaves unprotected — including why a split across two
+separately-held halves cannot be assembled through the pinned HIDE interface — are worked out in
+`docs/status/2026-12-13-hybrid-split-designs.md`.
 
-**The test the criterion asks for sits here.** A negative test named for the property belongs beside the
-frozen-vector test at `crates/uvo-hide/tests/uvo_signature_vector.rs`, the only existing test that exercises
-a real signature through the adapter; it would assert that a signature was produced by the device-backed
-path rather than by `Device::from_seed`. The conformance corpus is not a test target: it models a signer as
-verified and derives a stub id, so no vector signs.
+**The test the criterion asks for sits here — and it is not the one that exists.** The seam's own negative
+tests exist now, beside the frozen-vector test at `crates/uvo-hide/tests/uvo_signature_vector.rs`, which
+remains the only test that exercises a real hybrid signature through the adapter:
+`crates/uvo-hide/tests/signer_abstraction.rs` pins that a signer which is **not** a `Device` can sign every
+entry point, and that the hybrid blob carries both halves (neither half alone verifies); and
+`crates/uvo-net/tests/signer_seam.rs` pins the same substitution on the envelope path. What neither test
+can do is fail on the software-seed path, because there is no device-backed path to prefer: they pin the
+**substitution point and the hybrid requirement**, not the criterion. The test the criterion asks for
+arrives with the mechanism, and it must assert which implementation produced the signature — and, per the
+splits worked out in `docs/status/2026-12-13-hybrid-split-designs.md`, which half the device holds, since a
+test that only asks "was the signer not a software seed holder?" would pass while half the criterion was
+unmet. The conformance corpus is not a test target: it models a signer as verified and derives a stub id,
+so no vector signs.
 
 ## Condition (3): an operated key-transparency log — the acceptance criteria
 
