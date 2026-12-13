@@ -3,8 +3,10 @@ UVO land gate — the command `agentq land` runs before it merges this repositor
 
 It runs the commands the repository's own Definition of Done names
 (`governance/LEVELS.md`): the workspace test suite, the differential conformance
-gate and the specification-status gate. The mutation and formal jobs are heavier
-and live in CI (`.github/workflows/ci.yml`), so a land slot does not carry them.
+gate, the specification-status gate and the four cheap document guards (the audit
+scope, the key-material sites, the decision records and the owner rows). The
+mutation and formal jobs are heavier and live in CI
+(`.github/workflows/ci.yml`), so a land slot does not carry them.
 
 Set UVO_SKIP_PUSH_CHECKS=1 to skip — the same escape used for a documentation-only
 land.
@@ -63,6 +65,20 @@ Write-Host 'land_gate: node scripts/check-verify-coverage.mjs'
 & node scripts/check-verify-coverage.mjs
 if ($LASTEXITCODE -ne 0) {
   [Console]::Error.WriteLine('land_gate: the verifier-coverage gate failed')
+  exit 1
+}
+
+Write-Host 'land_gate: node scripts/check-decision-records.mjs'
+& node scripts/check-decision-records.mjs
+if ($LASTEXITCODE -ne 0) {
+  [Console]::Error.WriteLine('land_gate: the decision-records gate failed')
+  exit 1
+}
+
+Write-Host 'land_gate: node scripts/check-owner-rows.mjs'
+& node scripts/check-owner-rows.mjs
+if ($LASTEXITCODE -ne 0) {
+  [Console]::Error.WriteLine('land_gate: the owner-rows gate failed')
   exit 1
 }
 

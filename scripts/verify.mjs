@@ -91,6 +91,16 @@ const steps = [
     why: "every path and symbol named in the audit scope still exists",
   },
   {
+    name: "decision-records",
+    command: ["node", "scripts/check-decision-records.mjs"],
+    why: "every GD- row in the decision log names a record file that exists, and no record is orphaned",
+  },
+  {
+    name: "owner-rows",
+    command: ["node", "scripts/check-owner-rows.mjs"],
+    why: "every open owner decision says what would close it and points at an artifact that exists",
+  },
+  {
     name: "verify-coverage",
     command: ["node", "scripts/check-verify-coverage.mjs"],
     why: "no gate a workflow runs is missing from this verifier",
@@ -103,6 +113,16 @@ if (values["with-site"]) {
     command: ["pnpm", "build"],
     cwd: join(repoRoot, "site"),
     why: "the documentation site builds (bad MDX, dangling links, invalid frontmatter)",
+    // On Windows `pnpm` is a `pnpm.cmd` shim, and Node refuses to spawn a
+    // `.cmd` without a shell (measured 2026-12-13: the step reported
+    // "FAIL (exit null)" - a spawn failure, not a build failure). The other
+    // steps are real executables (`cargo`, `node`) and need no shell.
+    shell: true,
+  });
+  steps.push({
+    name: "site-numbers",
+    command: ["node", "scripts/check-site-numbers.mjs"],
+    why: "the rendered page carries the numbers the mutation record carries, not stale ones",
   });
 }
 
@@ -133,8 +153,8 @@ Steps: ${steps.map((step) => step.name).join(", ")}`);
 
 if (values.list) {
   for (const step of steps) {
-    console.log(`${step.name.padEnd(14)} ${step.command.join(" ")}`);
-    console.log(`${"".padEnd(14)} ${step.why}`);
+    console.log(`${step.name.padEnd(17)} ${step.command.join(" ")}`);
+    console.log(`${"".padEnd(17)} ${step.why}`);
   }
   process.exit(0);
 }
@@ -161,10 +181,16 @@ for (const step of steps) {
   }
   console.log(`\n=== ${step.name}: ${step.command.join(" ")}`);
   console.log(`    (${step.why})`);
-  const run = spawnSync(step.command[0], step.command.slice(1), { cwd, stdio: "inherit", shell: false });
+  const run = spawnSync(step.command[0], step.command.slice(1), {
+    cwd,
+    stdio: "inherit",
+    shell: step.shell === true,
+  });
   const ok = run.status === 0;
   results.push({ name: step.name, ok, skipped: false });
-  console.log(`=== ${step.name}: ${ok ? "PASS" : `FAIL (exit ${run.status})`}`);
+  // A `null` status is a spawn failure, not a failing command: say which.
+  const why = run.error ? `spawn failed: ${run.error.code ?? run.error.message}` : `exit ${run.status}`;
+  console.log(`=== ${step.name}: ${ok ? "PASS" : `FAIL (${why})`}`);
 }
 
 console.log("\nverify summary");

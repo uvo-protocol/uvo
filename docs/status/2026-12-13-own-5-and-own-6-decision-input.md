@@ -19,6 +19,22 @@
 - **OWN-6.** A key-transparency log with a co-signing witness must be **operated**
   — run as a service with an owner and an availability claim.
 
+## The owner's answer, 2026-12-13
+
+**OWN-5 (a), the platform, was decided** the day after this input was written and is recorded as
+**GD-0017** (`docs/decisions/0017-hardware-key-platform.md`): one secure element per key, holding
+**both** halves of the hybrid signature — a device secure element of the Android Keystore class for keys
+a person holds, and a cloud HSM or KMS supporting both Ed25519 and ML-DSA-65 for the keys a service or a
+node holds. The **class** was chosen and no **vendor** was: the vendor, the attestation story and the key
+ceremony are settled with the auditor's opinion.
+
+What that changes in this document: the candidate designs below are no longer equally open — the first is
+the chosen class, and the other two are refused on the measured ground worked out in
+`docs/status/2026-12-13-hybrid-split-designs.md`. What it does **not** change: no key has been generated
+inside such an element, the software seed stays exportable through `Device::seed`, condition (2) of
+`docs/audit-scope.md` stays **not met**, and **OWN-5 (b) — commissioning the audit — is still open**,
+because signing an engagement is not something on this machine can do.
+
 ## OWN-5 (a) — the platform: the constraint that decides it
 
 **The signature is hybrid.** A UVO signature is Ed25519 **and** ML-DSA-65 under a

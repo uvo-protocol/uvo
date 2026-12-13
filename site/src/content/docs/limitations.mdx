@@ -30,7 +30,13 @@ is a "TODO" — these are facts about the current state.**
   non-extractable. The acceptance criteria that would close this are in
   `docs/audit-scope.md`; what each way of splitting the hybrid signature holds,
   and what it leaves unprotected, is
-  `docs/status/2026-12-13-hybrid-split-designs.md`.
+  `docs/status/2026-12-13-hybrid-split-designs.md`. **The platform is decided but
+  not built** (GD-0017, 2026-12-13): one secure element per key, holding both
+  halves of the hybrid signature, because the two halves cannot be joined through
+  the pinned HIDE interface
+  (`docs/decisions/0017-hardware-key-platform.md`). No vendor is chosen, no key
+  has been generated in such an element, and nothing here changes what a reader
+  must assume about a key held today.
 - **No forward secrecy by ratchet.** HIDE's forward secrecy is by *erasure* only.
 - **Group messaging is not post-quantum** (HIDE's `hide-mls` uses X25519) and is
   Rust-only. UVO does not use it in the Genesis phase.

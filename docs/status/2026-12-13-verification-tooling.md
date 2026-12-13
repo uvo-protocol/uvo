@@ -1,9 +1,9 @@
 # The verification tooling — what runs where, and what each piece protects
 
 - **Prepared:** 2026-12-13.
-- **Why this file exists:** the repository gained four pieces of machinery in one
-  day (a one-command verifier, a scope guard, a pre-push hook and a separate
-  mutation workflow), and "which gate runs where" is the kind of fact that decays
+- **Why this file exists:** the repository gained seven pieces of machinery in two
+  days (a one-command verifier, three document guards, a scope guard, a pre-push
+  hook and a separate mutation workflow), and "which gate runs where" is the kind of fact that decays
   silently — a hook nobody enabled looks identical to a hook that never fires.
   Each row below states where the piece runs, what it protects and what it does
   **not** do; the authoritative commands stay in `AGENTS.md`, `CONTRIBUTING.md`
@@ -18,6 +18,9 @@
 | `scripts/check-mutant-scope.mjs` | `.github/workflows/mutation.yml`, the verifier | that the recorded mutation numbers still describe the scope: `cargo mutants --list` enumerates it in seconds (no build) and the count, and the digest when the record carries one, must match. |
 | `scripts/check-key-material-sites.mjs` | CI job `guards`, the land gate, the pre-push hook, the verifier | that a new place which materialises signing key material carries an explicit `key-material-ok: <reason>` — where a signing key comes into being is a security-relevant change. |
 | `scripts/check-audit-scope-symbols.mjs` | CI job `guards`, the land gate, the pre-push hook, the verifier | that every path and symbol named in `docs/audit-scope.md` still exists — a rename would otherwise turn a priced engagement scope into a scope for code that is not there. |
+| `scripts/check-decision-records.mjs` | CI job `guards`, the land gate, the verifier | that `governance/DECISIONS.md` and `docs/decisions/` agree: every `GD-` row names a record file that exists, the file's number matches its row, and no record file sits there unnamed. A decision log that quietly loses its reasoning is the failure this catches. |
+| `scripts/check-owner-rows.mjs` | CI job `guards`, the land gate, the verifier | that each open owner decision (`OWN-` rows) has a section outside the table saying **what would close it** and naming an artifact that exists. A row that only says "open" tells a reader nothing about who unblocks it. |
+| `scripts/check-site-numbers.mjs` | CI job `site` (after the build), and the verifier's `--with-site` arm | that the **rendered** page carries the numbers the record carries (`docs/mutation-latest.json`): the published limitations mirror cannot silently drift from the measurement, and a record with survivors refuses to be presented as fine. |
 | `.husky/pre-push` | a push, where `git config core.hooksPath .husky` is set | the two cheap guards above, before the CI round trip. It builds nothing, so the cost is about a second; `UVO_SKIP_PUSH_CHECKS=1` is the documented skip. |
 | `.github/workflows/mutation.yml` | a push and a pull request | the blocking mutation gate, in a workflow **without** a `concurrency` block: measured 2026-12-13, three consecutive pushes cancelled three mutation runs through `ci.yml`'s `cancel-in-progress`, so the gate delivered no verdict at all. |
 | `docs/mutation-latest.json` | written by `node scripts/check-mutation-doc.mjs --from-target` | the machine-readable record the documents are checked against. It now carries the **commit sha** the run measured and a **digest of the mutant list**, so a reader can tell whether the numbers describe the tree in front of them. |

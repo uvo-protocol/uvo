@@ -224,6 +224,24 @@ and an availability claim — and **all** of the following hold:
 **Nobody operates a log or a witness today.** A log without a witness is a promise, not a proof, and cannot
 detect a split view. This repository consumes the verifiers; it runs no transparency service.
 
+## Traceability: each condition, its measured evidence today, and the check that keeps it honest
+
+An auditor's first question is "what is in front of me". This table answers it with a command per row
+rather than a claim, and it is the table to re-measure at the start of an engagement. Prepared 2026-12-13;
+every "check" column names something a reader can run on this tree.
+
+| Condition | Measured evidence on 2026-12-13 | The check that keeps it honest |
+|---|---|---|
+| (1) third-party cryptographic audit | **Not commissioned.** The scope, the out-of-scope list, the readiness inputs and the report requirements are written and self-checked: every path and symbol this document names is verified to still exist, so the priced scope cannot quietly describe code that is gone. | `scripts/check-audit-scope-symbols.mjs` (CI job `guards`, the land gate, the pre-push hook and the verifier), with a `--self-test` and a population floor. |
+| (2) hardware key protection | **Not met.** Where key material comes into being is enumerated and each site must say why: 8 marked sites in 22 production files. The platform class is decided (**GD-0017**, `docs/decisions/0017-hardware-key-platform.md`); the software seed stays exportable through `Device::seed`; the signer seam and its tests exist and are described under the condition above. | `scripts/check-key-material-sites.mjs` (same four places), whose negative arm was proved with a temporary unmarked call. |
+| (3) an operated key-transparency log with a witness | **Not operated.** This repository consumes HIDE's verifiers and runs no transparency service; no witness exists. | no mechanical check exists yet: the condition is closed by an operator, not by a script, and this row is the honest statement of that gap. |
+
+Two further checks keep the *record* of all three from drifting: `scripts/check-decision-records.mjs`
+(every `GD-` row names a record file that exists, and every record file is named by a row) and
+`scripts/check-owner-rows.mjs` (every open owner decision has a section saying what would close it, and
+pointing at the artifact). Both run in the verifier; where each piece runs is written up in
+`docs/status/2026-12-13-verification-tooling.md`.
+
 ## How the conditions close
 
 - **Condition (1)** closes when **the owner commissions the audit** and **records the engagement** — the

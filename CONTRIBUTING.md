@@ -42,11 +42,12 @@ hooks path points at them):
 git config core.hooksPath .husky
 ```
 
-`.husky/pre-push` runs the two cheap document guards
-(`scripts/check-audit-scope-symbols.mjs`, `scripts/check-key-material-sites.mjs`)
-and builds nothing. Skip it for a documentation-only push the way the land gate
-is skipped, with `UVO_SKIP_PUSH_CHECKS=1`. On a clone made with a POSIX git,
-make it executable once: `chmod +x .husky/pre-push`.
+`.husky/pre-push` runs the four cheap document guards
+(`scripts/check-audit-scope-symbols.mjs`, `scripts/check-key-material-sites.mjs`,
+`scripts/check-decision-records.mjs`, `scripts/check-owner-rows.mjs`) and builds
+nothing. Skip it for a documentation-only push the way the land gate is skipped,
+with `UVO_SKIP_PUSH_CHECKS=1`. On a clone made with a POSIX git, make it
+executable once: `chmod +x .husky/pre-push`.
 
 If you change an encoding, an id derivation or an engine rule, you **must**:
 
@@ -56,6 +57,29 @@ If you change an encoding, an id derivation or an engine rule, you **must**:
    `conformance/implementations/independent-go`) pass them too — a change that
    only one implementation follows is not a change to a standard,
 3. update `docs/invariants-status.md` if an invariant's status moved.
+
+## Trust surfaces, and the owner ticket
+
+Some files here change how every agent on the machine behaves rather than what
+UVO does. Those are *trust surfaces*: a rule file, a hook, an instruction file or
+`AGENTS.md` itself. An edit there can silently change what the next agent is
+allowed to do, so a guard refuses it unless a **ticket the owner issued
+interactively** covers the path:
+
+```powershell
+& "$env:USERPROFILE\.copilot\hooks\rules-ticket.ps1" -Issue -Hours 24 `
+  -Reason "what the change is for" -Scope 'E:\gh\uvo\AGENTS.md'
+& "$env:USERPROFILE\.copilot\hooks\rules-ticket.ps1" -Show   # expect: scope count = 1
+```
+
+Two traps, both measured: a scope written as `-Scope 'a','b'` and passed through
+`pwsh -File` binds as **one** string, which authorises nothing while printing
+`VALID` — check `scope count` instead; and a ticket is bound to this machine and
+expires, so it is issued when the edit is ready rather than in advance.
+
+`scripts/`, `docs/` and the workflows are **not** trust surfaces: a guard, a
+verifier or a CI job is changed the ordinary way, with `node scripts/verify.mjs`
+as the evidence.
 
 ## What a pull request must contain
 

@@ -236,6 +236,15 @@ jobs:
         # here instead of turning one 404 into a 404 one hop later.
         run: node scripts/check-edge-files.mjs
 
+      - name: The rendered page carries the recorded numbers
+        # The site mirrors a few measured facts from this repository, the
+        # mutation totals among them. Nothing used to compare the published page
+        # with the record it quotes, so a stale total could be served forever;
+        # this step reads docs/mutation-latest.json and the built HTML (that is
+        # why it runs after the build) and fails on a number the page does not
+        # carry. A record with surviving mutants is refused outright.
+        run: node scripts/check-site-numbers.mjs
+
   codwen:
     # Ledger + Codwen Standard facets. @codwen/standard is a PUBLIC npm package
     # (published under the @codwen scope with OIDC), so the facets run for real
@@ -272,9 +281,9 @@ jobs:
           codwen check --root .
 
   guards:
-    # Two classes of claim that no compiler reads, both of them about documents
-    # the outside world acts on. Neither script needs a toolchain, so this job is
-    # seconds of work rather than minutes.
+    # Four classes of claim that no compiler reads, all of them about documents
+    # the outside world acts on. None of the scripts needs a toolchain, so this
+    # job is seconds of work rather than minutes.
     #
     #   - `scripts/check-audit-scope-symbols.mjs`: every path and symbol named in
     #     `docs/audit-scope.md` must still exist. A rename would silently turn a
@@ -283,10 +292,18 @@ jobs:
     #     signing key material needs an explicit `key-material-ok: <reason>`
     #     marker, because where a signing key comes into being is a
     #     security-relevant change and must be visible in review.
+    #   - `scripts/check-decision-records.mjs`: every `GD-` row of
+    #     `governance/DECISIONS.md` names a record file under `docs/decisions/`
+    #     that exists, the number matches the row, and no record file is
+    #     orphaned - a decision log that loses its reasoning is unauditable.
+    #   - `scripts/check-owner-rows.mjs`: every open owner decision has a section
+    #     outside the table saying what would close it, and naming an artifact
+    #     that still exists. A row that only says "open" tells nobody who
+    #     unblocks it.
     #
-    # Both carry a `--self-test` with fixtures and a population floor, and both
-    # are run here: a rule that had gone deaf (an empty document, a corpus walk
-    # that found nothing) would otherwise pass in silence.
+    # All four carry a `--self-test` with fixtures and a population floor, and
+    # all four are run here: a rule that had gone deaf (an empty document, a
+    # corpus walk that found nothing) would otherwise pass in silence.
     name: document guards
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -318,6 +335,18 @@ jobs:
           set -euo pipefail
           node scripts/check-verify-coverage.mjs
           node scripts/check-verify-coverage.mjs --self-test
+
+      - name: Every decision row has its record
+        run: |
+          set -euo pipefail
+          node scripts/check-decision-records.mjs
+          node scripts/check-decision-records.mjs --self-test
+
+      - name: Every open owner decision says what would close it
+        run: |
+          set -euo pipefail
+          node scripts/check-owner-rows.mjs
+          node scripts/check-owner-rows.mjs --self-test
 
   formal:
     # The TLA+ model is a bounded MODEL, not a refinement proof (see

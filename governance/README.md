@@ -12,7 +12,7 @@ index, the definition-of-done levels, and the decision log.
 | This index | `governance/README.md` | The map of governance documents, and the flow a change follows from proposal to land. |
 | Definition-of-done levels | `governance/LEVELS.md` | Concept Ready … Standard Ready, with verifiable exit criteria and the current state of each. |
 | Decision log | `governance/DECISIONS.md` | Every decision recorded so far (D1–D10) and the open owner decisions. |
-| Decision records | `../docs/decisions/` | One numbered record per normative change. **This directory does not exist yet** — the first normative change creates it and adds the first file. Until then the log in `DECISIONS.md` is the whole record. |
+| Decision records | `../docs/decisions/` | One numbered record per `GD-` row of `DECISIONS.md` (17 rows, 17 records on 2026-12-13), the normatives included. The log carries the one-line decision and the record carries the reasoning and the evidence; `../scripts/check-decision-records.mjs` keeps the pair in step, so a row cannot name a file that is missing and a file cannot sit there unnamed. The `D1`..`D10` rows predate the convention and their rationale is in `../docs/01-research-synthesis.md`. |
 | Evidence surface | `../docs/limitations.md`, `../docs/invariants-status.md` | What is asserted but not demonstrated, and the honest status of every invariant. A decision that contradicts these is wrong. |
 
 ## What counts as a change

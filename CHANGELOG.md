@@ -14,6 +14,33 @@ once the project reaches 1.0.0.
 
 ### Added
 
+- **Three more guards, so the documents that carry decisions cannot drift.**
+  `scripts/check-decision-records.mjs` requires every `GD-` row of
+  `governance/DECISIONS.md` to name a record file that exists, and refuses a record
+  no row names; `scripts/check-owner-rows.mjs` requires every open owner decision to
+  have a section outside the table saying what would close it and naming an artifact
+  that exists; `scripts/check-site-numbers.mjs` checks the **rendered** site page
+  against `docs/mutation-latest.json`, so the published mirror cannot drift from the
+  measurement. Each carries a `--self-test` with fixtures; the first two run in the
+  `guards` job, the land gate and the pre-push hook, the third in the site job after
+  the build.
+- **The hardware-key platform is decided** (**GD-0017**, record
+  `docs/decisions/0017-hardware-key-platform.md`): one secure element per key,
+  holding both halves of the hybrid signature, because the two halves cannot be
+  joined through the pinned HIDE interface. Condition (2) of `docs/audit-scope.md`
+  stays **not met**, the software seed stays exportable, and no vendor is chosen.
+- **`docs/decisions/0001-decision-log.md`** — the founding row (`GD-0001`) now
+  carries its record too, so every `GD-` row has one and the new guard has no
+  exemption list to rot.
+- **A traceability table in `docs/audit-scope.md`** — each of the three security
+  conditions with its measured evidence as of 2026-12-13 and the check that keeps it
+  honest, including the one condition no script can close.
+- **A defect in the one-command verifier, found by running it**: its `site` step
+  spawned `pnpm` without a shell, and on Windows `pnpm` is a `.cmd` shim that Node
+  refuses to spawn that way, so the step reported `FAIL (exit null)` — a spawn
+  failure presented as a build result, which had never once succeeded. A step may now
+  declare `shell: true` (the site step does, with the reason in the code), and a
+  failure line names the spawn error instead of `null`.
 - **A signing seam, so a key held by a device can replace the software one.**
   `crates/uvo-hide` gains `DeviceSigner` — the public half, a signing operation and
   a device id — implemented by the software `Device`, and deliberately carrying

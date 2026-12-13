@@ -1,11 +1,13 @@
 #!/bin/sh
-# UVO pre-push guards — the two cheap document guards, before the CI round trip.
+# UVO pre-push guards — the four cheap document guards, before the CI round trip.
 #
 # They answer the same kind of question as the gate the land path already runs
 # (`scripts/check-spec-status.mjs`): does the tree still say something true? A
-# stale reference in `docs/audit-scope.md`, or a new place that materialises
-# signing key material without saying why, is worth catching here rather than
-# after a push, and neither one builds anything, so the cost is about a second.
+# stale reference in `docs/audit-scope.md`, a new place that materialises signing
+# key material without saying why, a decision row without its record, or an open
+# owner decision that does not say what would close it, are all worth catching
+# here rather than after a push — and none of them builds anything, so the cost
+# is about a second.
 #
 # The heavy checks stay where they are: `scripts/land_gate.ps1` for a land
 # (workspace tests, the differential conformance gate, the specification-status
@@ -43,6 +45,18 @@ fi
 echo "pre-push: node scripts/check-key-material-sites.mjs"
 if ! node scripts/check-key-material-sites.mjs; then
   echo "pre-push: the key-material guard failed - fix it, or push with UVO_SKIP_PUSH_CHECKS=1" >&2
+  exit 1
+fi
+
+echo "pre-push: node scripts/check-decision-records.mjs"
+if ! node scripts/check-decision-records.mjs; then
+  echo "pre-push: the decision-records guard failed - fix it, or push with UVO_SKIP_PUSH_CHECKS=1" >&2
+  exit 1
+fi
+
+echo "pre-push: node scripts/check-owner-rows.mjs"
+if ! node scripts/check-owner-rows.mjs; then
+  echo "pre-push: the owner-rows guard failed - fix it, or push with UVO_SKIP_PUSH_CHECKS=1" >&2
   exit 1
 fi
 

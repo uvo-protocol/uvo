@@ -31,7 +31,13 @@ below is a "TODO" — these are facts about the current state.
   place of a concrete `Device` — so a device-backed signer can be substituted
   without touching a caller. No device-backed implementation exists, and the seam
   does **not** by itself meet the criterion that the key be non-extractable: it
-  changes where a signer is plugged in, not where a key lives. The acceptance
+  changes where a signer is plugged in, not where a key lives. **The platform is
+  decided but not built** (GD-0017, 2026-12-13): one secure element per key,
+  holding both halves of the hybrid signature, because the two halves cannot be
+  joined through the pinned HIDE interface
+  (`docs/decisions/0017-hardware-key-platform.md`). No vendor is chosen, no key
+  has been generated in such an element, and nothing here changes what a reader
+  must assume about a key held today. The acceptance
   criteria that would close this are in `docs/audit-scope.md`; what each way of
   splitting the hybrid signature holds, and what it leaves unprotected, is
   `docs/status/2026-12-13-hybrid-split-designs.md`.
