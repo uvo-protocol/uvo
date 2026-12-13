@@ -1,0 +1,14 @@
+# UVO documentation site.
+#
+# The documentation is public and is meant to be found, read and cited, so the
+# crawl policy is permissive. This file REPLACES the default robots.txt the edge
+# injects when an origin serves none; that default carries content-signal
+# reservations for text and data mining, and none is expressed here.
+#
+# The search index is a build artefact rather than content: it is kept out of
+# crawls (the files are still served, so on-site search keeps working).
+User-agent: *
+Allow: /
+Disallow: /pagefind/
+
+Sitemap: https://uvo.apps.codwen.com/sitemap-index.xml

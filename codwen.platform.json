@@ -1,6 +1,6 @@
 {
   "$schema": "https://standard.codwen.com/schema/codwen.platform.json",
-  "$comment": "UVO's real surface facts. The public surface is the Astro specification site (site/), deployed at the host in site/astro.config.mjs. The product is a value-object specification with a Rust reference implementation, a CLI and library SDKs; there is no signed-in surface, so identity/roles/tenancy are deliberately absent. The registry hosts are download endpoints, not services UVO operates.",
+  "$comment": "UVO's real surface facts. The public surface is the Astro specification site (site/), deployed at the host in site/astro.config.mjs. The product is a value-object specification with a Rust reference implementation, a CLI and library SDKs; there is no signed-in surface, so identity/roles/tenancy are deliberately absent. The registry hosts are download endpoints, not services UVO operates. Hosting (2026-12-11): the docs host is served by a Cloudflare Pages project named 'uvo' whose origin is uvo-8v0.pages.dev, reached through one proxied CNAME in the codwen.com zone; it is NOT served by the GCP ALB that fronts the other codwen.com hosts, and no credential is held by the repository (a deployment is made from the Pages dashboard or with `npx wrangler pages deploy dist --project-name uvo`; the daily liveness probe is scripts/check-site-live.mjs). This file carries the fact in $comment because the schema forbids additional properties on a domain entry.",
   "surface": {
     "public": [
       "/",

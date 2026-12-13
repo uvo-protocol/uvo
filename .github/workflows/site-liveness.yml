@@ -1,0 +1,54 @@
+# UVO site liveness probe.
+#
+# `ci.yml` proves the site BUILDS; nothing proved the deployed host still
+# answers. This job runs `scripts/check-site-live.mjs` against the published
+# address once a day and on demand: every page answers 200, the home page is
+# still the UVO site with its canonical address, an unknown path still answers
+# 404, plain HTTP still redirects to HTTPS, and the certificate is still valid,
+# still covers the host and is not close to expiry.
+#
+# It is SEPARATE from `ci.yml` on purpose: `ci.yml` runs on a change and must
+# judge only what that change did, while this probe depends on a host this
+# repository does not control. A red run here means the address is broken, not
+# that a commit is.
+#
+# Every action is first-party (`actions/*`) and pinned to a major version tag,
+# and the job holds `contents: read` only. GitHub disables a scheduled workflow
+# after 60 days without repository activity; re-enable it from the Actions tab
+# if that happens.
+
+name: Site liveness
+
+on:
+  schedule:
+    # 06:17 UTC daily — an off-the-hour minute, so the run does not queue behind
+    # the jobs scheduled at :00.
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+# Least privilege: this workflow only reads the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: site-liveness
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: the published site answers
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Probe the published site
+        # No install step: the probe uses Node built-ins only, so it cannot fail
+        # for a dependency reason.
+        run: node scripts/check-site-live.mjs

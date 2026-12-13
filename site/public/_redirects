@@ -1,0 +1,17 @@
+# Cloudflare Pages redirects for the UVO documentation site.
+#
+# Format: `<source> <destination> <status>`. Cloudflare reads this file from the
+# build output (`site/public/` is copied to `dist/` by Astro).
+#
+# Two real cases, and nothing invented:
+#
+#  - The specification registry (`spec/registry.json`) names its documents
+#    UVO-0000 .. UVO-00NN, so a reader who deep-links an id from the spec text or
+#    a chat lands on the specifications index instead of a 404.
+#  - `sitemap.xml` is the name people type; this site publishes the Astro
+#    sitemap INDEX, `sitemap-index.xml`.
+#
+# Trailing-slash normalisation is NOT handled here: the edge already answers the
+# slashless form with a 308 to the canonical path.
+/UVO-*  /specifications/  301
+/sitemap.xml  /sitemap-index.xml  301
