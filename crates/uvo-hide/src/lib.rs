@@ -229,6 +229,33 @@ impl Identity {
 }
 
 /// Sign a 32-byte transaction identifier with any signer.
+///
+/// The parameter is the abstraction, not the concrete software device. Note what
+/// that does *not* mean: `&Device` still coerces to `&dyn DeviceSigner`, so this
+/// signature cannot forbid a concrete device, and a `compile_fail` test asserting
+/// that it does would be false. What the seam is *for* is the other direction -
+/// a signer whose key lives where UVO cannot export it - and that direction is
+/// pinned here, executably, so a regression that narrows the parameter back to
+/// `&Device` stops this doctest from compiling.
+///
+/// ```no_run
+/// use uvo_hide::{hide_sign::VerifyingIdentity, sign_tx, uvo_crypto, DeviceSigner};
+///
+/// // A signer that is not a `Device`: the key is held elsewhere, and this crate
+/// // only ever sees its public half and a signing operation.
+/// struct HeldElsewhere;
+///
+/// impl DeviceSigner for HeldElsewhere {
+///     fn verifying(&self) -> VerifyingIdentity {
+///         unimplemented!("the key holder's public half")
+///     }
+///     fn sign(&self, _context: &[u8], _message: &[u8]) -> uvo_crypto::Signature {
+///         unimplemented!("the key holder signs")
+///     }
+/// }
+///
+/// let _ = sign_tx(&HeldElsewhere, uvo_crypto::sha256(b"a transaction"));
+/// ```
 pub fn sign_tx(signer: &dyn DeviceSigner, tx_id: Hash32) -> Signature {
     signer.sign(TX_CONTEXT, tx_id.as_bytes())
 }
@@ -239,6 +266,26 @@ pub fn verify_tx(public_key: &[u8], tx_id: Hash32, signature: &[u8]) -> Result<(
 }
 
 /// Sign a mandate identifier with any signer.
+///
+/// The same seam as [`sign_tx`], pinned the same way: a type that is not a
+/// `Device` implements [`DeviceSigner`] and signs a mandate identifier.
+///
+/// ```no_run
+/// use uvo_hide::{hide_sign::VerifyingIdentity, sign_mandate, uvo_crypto, DeviceSigner};
+///
+/// struct HeldElsewhere;
+///
+/// impl DeviceSigner for HeldElsewhere {
+///     fn verifying(&self) -> VerifyingIdentity {
+///         unimplemented!("the key holder's public half")
+///     }
+///     fn sign(&self, _context: &[u8], _message: &[u8]) -> uvo_crypto::Signature {
+///         unimplemented!("the key holder signs")
+///     }
+/// }
+///
+/// let _ = sign_mandate(&HeldElsewhere, uvo_crypto::sha256(b"a mandate"));
+/// ```
 pub fn sign_mandate(signer: &dyn DeviceSigner, mandate_id: Hash32) -> Signature {
     signer.sign(MANDATE_CONTEXT, mandate_id.as_bytes())
 }

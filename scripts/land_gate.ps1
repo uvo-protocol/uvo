@@ -59,5 +59,12 @@ if ($LASTEXITCODE -ne 0) {
   exit 1
 }
 
+Write-Host 'land_gate: node scripts/check-verify-coverage.mjs'
+& node scripts/check-verify-coverage.mjs
+if ($LASTEXITCODE -ne 0) {
+  [Console]::Error.WriteLine('land_gate: the verifier-coverage gate failed')
+  exit 1
+}
+
 Write-Host 'land_gate: OK'
 exit 0

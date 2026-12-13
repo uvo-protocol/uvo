@@ -26,7 +26,7 @@ Start here, then follow the path that matches what you need.
 - `trust-model.md` — what each deployment profile assumes about its peers.
 - `invariants-status.md` — the honest status of every property.
 - `mutation-testing.md` — what happens when the code is deliberately broken: the measured kill rate
-  over the 18 workspace files (1139 mutants, 998 caught, 141 unviable, 0 surviving) and the three
+  over the 18 workspace files (1142 mutants, 998 caught, 144 unviable, 0 surviving) and the three
   out-of-workspace surfaces (`benchmarks`, `sdk/wasm`, `fuzz`, 0 surviving each), how the scope was
   widened crate by crate, the history of the 30 engine mutants that once survived and the test now
   pinning each, and the blocking CI gates, so the tests are not taken on trust.
@@ -67,12 +67,18 @@ Start here, then follow the path that matches what you need.
   against. It also states the signing-oracle question (a device that signs any context it is
   handed) and what the criterion's negative test must assert per design. No vendor is named
   and no criterion is met.
-- `legal/cover-notes-2026-12-13.md` — the cover note for each engagement already written: the
-  trademark clearance request to counsel (OWN-1) and the request for proposal to an audit firm
-  (OWN-5 (b)), with what is attached, what is asked, what is deliberately not asserted, and how
-  the answer is recorded (a `governance/DECISIONS.md` row, a record under `decisions/`, and an
-  update to the limitations page and its site mirror). Drafts for the owner to send; no agent
-  sends them.
+- `legal/cover-notes-2026-12-13.md` — the cover note for each of the three engagements already
+  written: the trademark clearance request to counsel (OWN-1), the request for proposal to an
+  audit firm (OWN-5 (b)) and the ask to whoever would operate the key-transparency log
+  (OWN-6), each with what is attached, what is asked, what is deliberately not asserted, and
+  how the answer is recorded (a `governance/DECISIONS.md` row, a record under `decisions/`, and
+  an update to the limitations page and its site mirror). Drafts for the owner to send; no
+  agent sends them.
+- `status/2026-12-13-verification-tooling.md` — what runs where: the one-command
+  verifier, the guard that keeps it from missing a gate, the cheap mutant-scope guard, the
+  pre-push hook, the separate mutation workflow, and what the mutation record carries. Each
+  row states what the piece protects **and** what it does not do, because a hook nobody
+  enabled looks identical to a hook that never fires.
 
 ## For someone joining the project
 

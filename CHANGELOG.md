@@ -32,6 +32,19 @@ once the project reaches 1.0.0.
   named in `docs/audit-scope.md` must still exist). Both carry a `--self-test` with
   fixtures and a population floor, so a rule that had gone deaf fails instead of
   passing in silence.
+- **`scripts/verify.mjs`** — the Definition of Done in one command: the workspace
+  suite, the differential conformance harness and the document gates, one verdict
+  per step, non-zero if any step failed (`--with-site`, `--with-mutation` and
+  `--skip <step>` extend it). Node rather than a shell script, because the
+  repository is developed on Windows and built on Linux.
+- **`scripts/check-mutant-scope.mjs`** — a cheap guard that compares the scope
+  `cargo mutants --list` enumerates today (seconds, no build) against the recorded
+  run, so a change *inside* the mutation scope is detected without a full run. It
+  exists because the signer seam added three mutants and every document kept
+  quoting the old count while every existing gate stayed green.
+- **`.husky/pre-push`** — the two cheap document guards run before a push, where
+  `git config core.hooksPath .husky` enables them, with `UVO_SKIP_PUSH_CHECKS=1`
+  as the documented skip.
 - **`docs/status/2026-12-13-hybrid-split-designs.md`** — the three ways a hybrid
   signature can be split between a device and software, what each one holds and what
   it leaves unprotected, and the measured limit that shapes all three: through the
@@ -87,6 +100,11 @@ once the project reaches 1.0.0.
 
 ### Changed
 
+- **The mutation gate moved to `.github/workflows/mutation.yml`, deliberately
+  without a `concurrency` block.** In `ci.yml` the twenty-nine-to-forty-four-minute
+  job sat behind `cancel-in-progress`, and on 2026-12-13 three consecutive pushes
+  cancelled three mutation runs, so the gate delivered no verdict at all. The
+  cheap mutation checks (`mutation-surfaces`, `mutation-record`) stay in `ci.yml`.
 - **`sign_tx`, `sign_mandate` and `Envelope::sign` take `&dyn DeviceSigner` instead
   of `&Device`** — a breaking signature change for a caller that names the concrete
   type; the software path is unchanged behind it. `crates/uvo-hide` re-exports
@@ -114,7 +132,7 @@ once the project reaches 1.0.0.
 
 - `crates/uvo-sim`, `crates/uvo-accounting`, `crates/uvo-net` and
   `crates/uvo-escrow` joined the mutation scope
-  (`.cargo/mutants.toml`, 18 files): the full-scope gate reports 1139 mutants generated, 998 caught, 0 missed and 141 unviable.
+  (`.cargo/mutants.toml`, 18 files): the full-scope gate reports 1142 mutants generated, 998 caught, 0 missed and 144 unviable.
 - No third-party audit has been performed, no monetary policy is chosen, no
   trademark clearance is held, no cross-domain finality proof exists and no network
   is deployed. The conditions that would close each of those are recorded in

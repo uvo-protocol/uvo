@@ -21,6 +21,33 @@ cargo run -p uvo-cli -- genesis
 node conformance/harness/run.mjs --require-complete
 ```
 
+## Verifying a change, in one command
+
+```powershell
+node scripts/verify.mjs                 # the Rust suite, the differential harness, the document gates
+node scripts/verify.mjs --with-site     # also build the documentation site (needs pnpm)
+node scripts/verify.mjs --with-mutation # also run the mutation gate (about half an hour)
+node scripts/verify.mjs --skip cargo    # everything that does not need the Rust toolchain
+```
+
+It prints one verdict per step and exits non-zero if any step failed, so "green"
+is a command with visible output rather than a claim. The gates it runs are the
+ones `AGENTS.md` and `governance/LEVELS.md` name, and the same headless ones a
+land runs through `scripts/land_gate.ps1`.
+
+**Enable the pre-push guards** (once per clone — git runs them only when the
+hooks path points at them):
+
+```powershell
+git config core.hooksPath .husky
+```
+
+`.husky/pre-push` runs the two cheap document guards
+(`scripts/check-audit-scope-symbols.mjs`, `scripts/check-key-material-sites.mjs`)
+and builds nothing. Skip it for a documentation-only push the way the land gate
+is skipped, with `UVO_SKIP_PUSH_CHECKS=1`. On a clone made with a POSIX git,
+make it executable once: `chmod +x .husky/pre-push`.
+
 If you change an encoding, an id derivation or an engine rule, you **must**:
 
 1. regenerate or extend the frozen vectors under `conformance/`,

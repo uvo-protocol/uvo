@@ -213,6 +213,39 @@ pub struct Envelope {
 
 impl Envelope {
     /// Sign `body` with any signer, producing an envelope a peer can verify.
+    ///
+    /// The parameter is the abstraction, so a signer whose key lives where UVO
+    /// cannot export it can produce an ordering envelope. This is pinned here,
+    /// executably: a type that is not a [`uvo_hide::Device`] implements
+    /// [`DeviceSigner`] and signs the same body, and a regression that narrowed
+    /// the parameter back to `&uvo_hide::Device` would stop this compiling.
+    ///
+    /// ```no_run
+    /// use uvo_hide::{hide_sign::VerifyingIdentity, uvo_crypto, DeviceSigner};
+    /// use uvo_net::{Envelope, EnvelopeBody, NodeId, Payload};
+    /// use uvo_types::Hash32;
+    ///
+    /// struct HeldElsewhere;
+    ///
+    /// impl DeviceSigner for HeldElsewhere {
+    ///     fn verifying(&self) -> VerifyingIdentity {
+    ///         unimplemented!("the key holder's public half")
+    ///     }
+    ///     fn sign(&self, _context: &[u8], _message: &[u8]) -> uvo_crypto::Signature {
+    ///         unimplemented!("the key holder signs")
+    ///     }
+    /// }
+    ///
+    /// let body = EnvelopeBody {
+    ///     sender: NodeId::from_bytes([2u8; 32]),
+    ///     round: 1,
+    ///     view: 0,
+    ///     payload: Payload::Vote {
+    ///         commitment: Hash32::from_bytes([5u8; 32]),
+    ///     },
+    /// };
+    /// let _ = Envelope::sign(body, &HeldElsewhere);
+    /// ```
     pub fn sign(body: EnvelopeBody, signer: &dyn DeviceSigner) -> Envelope {
         let bytes = uvo_format::to_canonical(&body);
         let signature = signer.sign(ENVELOPE_CONTEXT, &bytes);

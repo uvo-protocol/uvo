@@ -213,3 +213,34 @@ exposes to its caller, not of the bytes UVO signs.
 platform, which half (or halves) the device holds, whether the element signs
 digests or messages, what the platform asserts about export, and which of the
 criterion's five clauses the evidence actually closes.
+
+## 8. Which clause of Condition (2) each design closes
+
+The criterion has five clauses (`docs/audit-scope.md` § *Condition (2)*), and it
+counts as met only when **all** of them hold. Read this table as
+"what the design would close **if the platform it needs existed and asserted what
+it must**", not as a status: nothing exists yet, so the honest current value of
+every cell is *not closed*. The cells that say **needs the mechanism** are the
+ones the platform choice and its implementation would settle; the cells that say
+**cannot** are structural, and no platform can rescue them.
+
+| Clause | 1. Both halves in one device | 2. Classical in device, ML-DSA in software | 3. Both halves non-exportable, platform-enforced |
+|---|---|---|---|
+| (i) A signing key is held by a **device** rather than a software seed read into memory | Closed for the whole signature — the one seed that is both halves stays in the element | **Half only, and structurally so**: the ML-DSA half stays a software seed, so the clause is false as written ("a signing key" for this scheme is the seed both halves derive from) | Closed — the criterion's own parenthetical counts a platform keystore as a device — provided the production signer exposes no accessor (`DeviceSigner` is already free of one) |
+| (ii) A **named mechanism** for at least one platform, precisely enough to build against | Needs the mechanism: the named element must produce **both** halves under one context | Needs two mechanisms and an assembly step HIDE does not offer (§4) | Needs the mechanism: the platform store must hold the seed and refuse to return it |
+| (iii) The private key is **never extractable** through the interface UVO uses | Needs the platform's export refusal; this repository cannot test someone else's store | **Cannot**: one of the two secrets is a software seed, which is exactly the object `Device::seed` exports | Needs the platform's export refusal, and the production path must not call `Device::seed` |
+| (iv) A **documented signing path** | Closed once (ii) holds: the seam is the path, and the element's own documentation describes how it signs | **Cannot** while (ii) is unreachable through the pinned interface | Closed once (ii) holds |
+| (v) A **test that fails** when the software-seed path is used | Needs the mechanism — there is nothing to prefer yet | Needs the mechanism, and it would have to assert **which half** is device-held, or it would pass while (iii) was false | Needs the mechanism; this is the design whose test is cheapest to write, because the assertion is "the production signer exposes no key material", which `DeviceSigner` already makes checkable |
+
+Two consequences worth stating plainly, because they decide how the platform
+question is asked:
+
+- **Design 2 cannot be repaired by choosing a better device.** Its failure is in
+  clause (iii): one of the two secrets is a software seed by construction, and the
+  hybrid is only as protected as its weaker half. It is reachable at all only if
+  HIDE exposes an assembly interface (§4).
+- **Designs 1 and 3 differ only in who holds the seed**, not in what UVO does: in
+  both, the production signer is a `DeviceSigner` with no accessor, and the
+  difference — an element that produces signatures versus a store that holds a
+  seed it will not return — is a platform property that the audit scope will have
+  to take as an assumption or test on the platform.

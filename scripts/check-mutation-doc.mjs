@@ -43,9 +43,12 @@
 //   1  they disagree (the difference is named)
 //   2  a file could not be read, or the report to record is missing
 
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+// The mutant list is defined once, here and in `check-mutant-scope.mjs`.
+import { listFromCargo, summarise } from "./lib/mutant-list.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -63,6 +66,11 @@ function die(message) {
 function readText(path) {
   if (!existsSync(path)) die(`cannot read ${path}`);
   return readFileSync(path, "utf8");
+}
+
+/** Run a command and capture it; used for the `git` questions this script asks. */
+function run(command, args) {
+  return spawnSync(command, args, { cwd: root, encoding: "utf8", shell: false });
 }
 
 function nonEmptyLines(path) {
@@ -146,9 +154,47 @@ if (process.argv.includes("--from-target")) {
   if (generated === 0) {
     die(`no report in ${outDir} - run \`node scripts/check-mutants.mjs\` first`);
   }
-  const runtime = flagValue("--runtime");
-  if (!runtime) die("--from-target needs --runtime (the wrapper prints it, e.g. --runtime 34m)");
+  // The runtime comes from the run itself when it can: `scripts/check-mutants.mjs`
+  // writes `duration.txt` beside the outcome files. `--runtime` overrides it for a
+  // run made some other way (for example `cargo mutants` invoked directly), so the
+  // number is still a measurement and not a guess.
+  const runtimeFile = join(outDir, "duration.txt");
+  const runtime =
+    flagValue("--runtime") ??
+    (existsSync(runtimeFile) ? readFileSync(runtimeFile, "utf8").trim() : null);
+  if (!runtime) {
+    die(
+      "no --runtime and no duration.txt in the report directory: pass --runtime <e.g. 34m> " +
+        "for a run that did not go through scripts/check-mutants.mjs",
+    );
+  }
   const measured = flagValue("--date") ?? new Date().toISOString().slice(0, 10);
+  // The tree the run measured, so a reader can tell whether these numbers describe
+  // the code in front of them. Defaults to HEAD, which is what a local recording
+  // means; pass `--sha` for a run made on another commit.
+  const sha =
+    flagValue("--sha") ??
+    run("git", ["rev-parse", "HEAD"]).stdout.trim();
+  // A digest of the mutant list, so a later change that keeps the same count
+  // (a rename, a replacement) is still detectable without a full run.
+  //
+  // It comes from the ONE definition both sides import
+  // (`scripts/lib/mutant-list.mjs`), which enumerates the scope with
+  // `cargo mutants --list` - the same source `scripts/check-mutant-scope.mjs`
+  // compares against. An earlier revision digested `mutants.json` rows instead
+  // and the two could never agree.
+  const mutantsPath = join(outDir, "mutants.json");
+  if (!existsSync(mutantsPath)) {
+    die(`no ${mutantsPath} - it is written by the same run as the outcome files`);
+  }
+  const listed = listFromCargo(root);
+  if (listed.error) {
+    die(
+      `cannot enumerate the scope for the digest: ${listed.error}. ` +
+        "Run the recording where cargo-mutants is available.",
+    );
+  }
+  const scopeDigest = summarise(listed.names).digest;
   // The out-of-workspace surfaces are a separate run (their own CI job), so a
   // `--from-target` of the workspace report carries their totals over unchanged.
   const previous = existsSync(recordPath)
@@ -158,10 +204,12 @@ if (process.argv.includes("--from-target")) {
     measured,
     command: "node scripts/check-mutants.mjs",
     source: flagValue("--source") ?? "local run",
+    sha,
     runtime,
     generated,
     ...counts,
     scopeFiles: scopeFiles().length,
+    scopeDigest,
   };
   for (const key of ["surfaces", "surfacesCommand", "surfacesSource"]) {
     if (previous[key] !== undefined) record[key] = previous[key];
@@ -180,6 +228,26 @@ const doc = numbersFromDoc(readText(docPath));
 const scope = scopeFiles();
 
 const failures = [];
+
+// The record must say WHICH tree it measured, or a reader cannot tell whether the
+// numbers describe the code in front of them - and it must be a commit on this
+// line of work, not an unrelated one. Added 2026-12-13: the seam changed the
+// scope while every document kept quoting the old run, and nothing said so.
+if (typeof record.sha !== "string" || !/^[0-9a-f]{40}$/.test(record.sha)) {
+  failures.push(
+    "the record carries no measured commit sha (a 40-character lowercase hex string): " +
+      "re-record with `--from-target`, which writes the sha it measured",
+  );
+} else {
+  const ancestor = run("git", ["merge-base", "--is-ancestor", record.sha, "HEAD"]);
+  if (ancestor.status !== 0) {
+    failures.push(
+      `the record was measured on ${record.sha.slice(0, 12)}, which is not an ancestor of HEAD: ` +
+        "the numbers describe a tree this one does not contain",
+    );
+  }
+}
+
 const same = (what, actual, expected) => {
   if (actual !== expected) {
     failures.push(`${what}: the document says ${actual}, the recorded run says ${expected}`);

@@ -25,7 +25,7 @@
 //   2  cargo-mutants could not run / produced no mutants.out (setup problem)
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
@@ -46,6 +46,7 @@ args.push(...userArgs);
 
 console.log(`check-mutants: cargo mutants ${args.join(" ")}\n`);
 
+const startedAt = Date.now();
 const run = spawnSync("cargo", ["mutants", ...args], {
   cwd: repoRoot,
   stdio: "inherit",
@@ -53,6 +54,12 @@ const run = spawnSync("cargo", ["mutants", ...args], {
   // spaces and must reach cargo-mutants as one argument, not be re-split.
   shell: false,
 });
+// Wall clock, measured here rather than transcribed by hand: the runtime is part
+// of what the record claims, and a number typed from memory is a number nobody
+// can check. `outcomes.json` cannot supply it (it carries per-phase durations,
+// which sum across every mutant), so the wrapper is the only component that sees
+// the run from start to finish.
+const wallMs = Date.now() - startedAt;
 
 // cargo-mutants writes mutants.out/ in the working directory, with one file per
 // outcome. Those text files are authoritative: one mutant per line, no header.
@@ -98,6 +105,13 @@ if (generated === 0) {
   console.error("\ncheck-mutants: FAIL - no mutants were generated (check the scope in .cargo/mutants.toml).");
   process.exit(2);
 }
+
+// The measured wall clock, as a whole number of minutes (the unit the documents
+// quote), written beside the outcome files so `check-mutation-doc.mjs
+// --from-target` can record it without a human retyping it.
+const runtimeMinutes = Math.max(1, Math.round(wallMs / 60_000));
+writeFileSync(join(outDir, "duration.txt"), `${runtimeMinutes}m\n`);
+console.log(`\ncheck-mutants: runtime ${runtimeMinutes}m (wall clock, written to duration.txt)`);
 
 console.log("\ncheck-mutants: PASS - every generated mutant was caught.");
 process.exit(0);

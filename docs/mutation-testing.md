@@ -35,8 +35,13 @@ forwards everything else to cargo-mutants, and exits `1` if any mutant survived,
 `0` if all were caught, `2` if the run produced no report. `--workspace` is not
 decoration: the scope spans several packages, and a single `-p` would mutate only
 one of them while the gate still reported success. It is a **blocking gate**: the
-`mutation` job in `.github/workflows/ci.yml` runs it on every push, so a pull
-request that leaves a mutant alive fails CI.
+`mutation` job runs it on every push, so a pull request that leaves a mutant alive
+fails CI. That job lives in its own workflow, `.github/workflows/mutation.yml`,
+**deliberately without a `concurrency` block**: measured 2026-12-13, three
+consecutive pushes to `main` cancelled three mutation runs through `ci.yml`'s
+`cancel-in-progress`, so the twenty-nine-to-forty-four-minute gate delivered no
+verdict at all. The two cheap mutation checks (`mutation-surfaces`,
+`mutation-record`) stay in `ci.yml`, where a cancellation costs seconds.
 
 Narrow a run while iterating (for example while writing the test that kills one
 survivor), or re-check a group with a regex alternation:
@@ -122,30 +127,60 @@ Note on cargo-mutants 27.1.0: the configuration file has **no `timeout` key** --
 per-mutant wall-clock bound is the `--timeout` CLI flag, which the wrapper and
 the documented commands pass explicitly.
 
-## Latest measured result -- 2026-12-11 (green)
+## How this record is kept true
+
+The numbers below are a **measurement, not a description**: they belong to one
+run, and the machine-readable record of that run is `docs/mutation-latest.json`.
+Three things keep the two from drifting apart, and each exists because the other
+two cannot see one class of change:
+
+1. **`node scripts/check-mutants.mjs`** runs the gate and measures the wall clock
+  itself, writing it to `target/mutants.out/duration.txt` beside the outcome
+  files, so the runtime in the record is read and not retyped.
+2. **`node scripts/check-mutation-doc.mjs --from-target`** records that finished
+  run: the counts from the outcome files, the runtime from the file above, the
+  **commit sha** it measured (`git rev-parse HEAD`, or `--sha`), and a **digest
+  of the mutant list** from `mutants.json`. The same command then checks that
+  this document, `docs/limitations.md`, its site mirror and `docs/README.md`
+  still quote those numbers, and that the sha is an ancestor of `HEAD`.
+3. **`node scripts/check-mutant-scope.mjs`** is the cheap half: `cargo mutants
+  --list` enumerates the scope in seconds, with no build, and the count (and the
+  digest, when the record carries one) must match. This is what catches a change
+  *inside* the scope — measured 2026-12-13, the signer seam added three functions
+  to `crates/uvo-hide/src/lib.rs`, the count moved 1139 → 1142, and every
+  document quoting 1139 became a description of a scope that no longer existed
+  while every gate stayed green.
+
+So the order after a change in the scope is: run the gate, record it with
+`--from-target`, transcribe the digits into this document and the three prose
+copies the recorder names, then let the guards agree. A numbers change that
+skips the transcription fails `check-mutation-doc.mjs`; a scope change that skips
+the run fails `check-mutant-scope.mjs`.
+
+## Latest measured result -- 2026-12-13 (green)
 
 Command -- the gate, exactly as the wrapper runs it:
 
   node scripts/check-mutants.mjs
 
 Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
-`target` directory. Runtime: **44m for the whole 18-file scope** (on a loaded
+`target` directory. Runtime: **48m for the whole 18-file scope** (on a loaded
 development machine, with other agents building beside it). Source: a local gate run
-on 2026-12-11 -- the same numbers the machine-readable record
+on 2026-12-13 -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
 this section against.
 
 Summary line (verbatim):
 
-  1139 mutants tested in 44m: 998 caught, 141 unviable
+  1142 mutants tested in 48m: 998 caught, 144 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 1139
+    generated : 1142
     caught    : 998
     missed    : 0
-    unviable  : 141
+    unviable  : 144
     timeout   : 0
 
   check-mutants: PASS - every generated mutant was caught.
@@ -153,16 +188,15 @@ The wrapper's own summary (verbatim), and its exit status:
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 1139  | mutants the tool created from the 18 files in the scope           |
+| generated | 1142  | mutants the tool created from the 18 files in the scope           |
 | caught    | 998   | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
-| unviable  | 141   | the mutated code did not compile (not a test-quality signal)      |
+| unviable  | 144   | the mutated code did not compile (not a test-quality signal)      |
 | timeout   | 0     | no mutant exceeded the 120 s bound                                |
 
-Mutation score (caught / viable mutants) = **924 / 924 = 100 %**. Counting the
 Mutation score (caught / viable mutants) = **998 / 998 = 100 %**. Counting the
-141 unviable mutants as generated code, 998 / 1139 = 87.6 % of all mutants were
-caught.
+144 unviable mutants as generated code, 998 / 1142 = 87.4 % of all mutants
+were caught.
 
 The unviable mutants are all the same mutator family -- "replace the body
 with a `Default::default()`-based value" -- applied to a function whose return
@@ -182,6 +216,16 @@ has none either). They also include the **11 the LEASE wave (GD-0007) added** on
 `crates/uvo-execution/tests/invariants.rs` and
 `crates/uvo-transaction/tests/mutation_coverage.rs`, with no survivor on the
 first run.
+
+The signer seam (2026-12-13) added **three more of this same family**, and none of
+them can compile: `DeviceSigner::id` returning `DeviceId`, and the `Device`
+implementation's `verifying()` returning `VerifyingIdentity` and `sign()` returning
+`Signature`. Each was checked rather than assumed: `DeviceId` comes from
+`id_newtype`, which derives `Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash`,
+and `Signature` (`crates/uvo-crypto`) and `VerifyingIdentity` (`hide-sign 0.10.0`)
+derive `Clone` and nothing else — none of the three has a `Default`. The seam
+therefore **adds no mutant a test has to kill**, which is why the caught count is
+the thing to watch when this paragraph changes.
 
 The PLEDGE wave (GD-0008) added 6 more generated mutants on 2026-12-10 -- the
 run went from 724 generated / 651 caught to 730 / 657, with the unviable count
@@ -276,7 +320,7 @@ totals, each from its own run:
 | 5 | + `uvo-hide`, the CLI | 109 | 88 | 21 | 0 |
 | 6 | + `uvo-sim`, `uvo-accounting` (the economic engine) | 237 | 210 | 27 | 0 |
 | 7 | + `uvo-net`, `uvo-escrow` (the programme crates) | 73 | 47 | 26 | 0 |
-| all | the 18 files, the gate itself | 1139 | 998 | 141 | 0 |
+| all | the 18 files, the gate itself | 1142 | 998 | 144 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever

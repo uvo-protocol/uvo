@@ -1,16 +1,14 @@
-# Cover notes — the two engagements, ready to send
+# Cover notes — the three engagements, ready to send
 
 - **Prepared:** 2026-12-13.
-- **What this is:** the short accompanying note for each of the two engagement packages
-  already written — the trademark brief for counsel (OWN-1) and the cryptographic
-  audit scope (OWN-5 (b)). Each is a draft for the **owner** to send; an agent
-  sends nothing, and no engagement exists until the owner signs it.
+- **What this is:** the short accompanying note for each of the three engagement
+  packages already written — the trademark brief for counsel (OWN-1), the
+  cryptographic audit scope (OWN-5 (b)) and the key-transparency log that needs an
+  operator (OWN-6). Each is a draft for the **owner** to send; an agent sends
+  nothing, and no engagement exists until the owner signs it.
 - **What this is not:** an engagement, a decision or a clearance. `governance/DECISIONS.md`
-  keeps **OWN-1** and **OWN-5** open, and `docs/audit-scope.md` states that no audit is
-  commissioned. Nothing here moves either one.
-- **The third package** — what an operator of the key-transparency log must satisfy
-  (OWN-6) — needs no cover note of its own: its five questions are already written for
-  the owner in `docs/status/2026-12-13-own-5-and-own-6-decision-input.md` § *OWN-6*.
+  keeps **OWN-1**, **OWN-5** and **OWN-6** open, and `docs/audit-scope.md` states that
+  no audit is commissioned and no log is operated. Nothing here moves any of them.
 
 ## Note 1 — to a trademark attorney (closes OWN-1)
 
@@ -82,13 +80,45 @@
 > `site/src/content/docs/limitations.mdx`. **No finding is edited out of the record**,
 > and no acceptance criterion is described as met beyond what the evidence closes.
 
-## What both notes promise, and what neither does
+## Note 3 — to whoever would operate the log (closes OWN-6)
 
-- **Recorded, not absorbed.** Either answer becomes a row in `governance/DECISIONS.md`;
+**Subject:** Running a key-transparency log with a co-signing witness
+
+> We are looking for an **operator** for a key-transparency log with a co-signing
+> witness — us, a third party, or a joint arrangement — and we would rather be explicit
+> about what that means before anyone commits to it.
+>
+> The acceptance criteria are in `docs/audit-scope.md` § *Condition (3)*: a running log
+> with append-only semantics; a **co-signing witness** that detects a split view;
+> published checkpoints; and a consumer that verifies them. Our repository already
+> contains the Merkle/checkpoint/witness-cosignature **verifiers** (they come from HIDE);
+> what does not exist is anyone running the service — and a log without a witness cannot
+> detect a split view, so it is a promise rather than a proof.
+>
+> Five questions decide this engagement, and they are the ones a reply should answer:
+> **who operates the log**; **who witnesses it** (a witness inside the operator's failure
+> domain is not a witness); **where checkpoints are published** and how a consumer pins
+> one; **what the consumer is** (the verifier we already have, used by whom); and **the
+> availability and cost claim** the operator takes on. They are written out for the owner
+> in `docs/status/2026-12-13-own-5-and-own-6-decision-input.md` § *OWN-6*.
+>
+> To be clear about what we are not offering and not claiming: we run no service today,
+> we are not asking anyone to run ours, and this note names no product and endorses none
+> — the transparency-log landscape has several families worth evaluating, and each has to
+> be checked for the property the criterion names rather than assumed to have it.
+>
+> What happens with your answer: it is recorded in our decision log — a row in
+> `governance/DECISIONS.md`, and a record under `docs/decisions/` if it is normative —
+> **OWN-6 is closed as taken**, and the limitations page and its site mirror are updated
+> to say what is operated, by whom, and under what availability claim.
+
+## What all three notes promise, and what none of them does
+
+- **Recorded, not absorbed.** Every answer becomes a row in `governance/DECISIONS.md`;
   a normative one also becomes a record under `docs/decisions/`, following
   `governance/README.md`.
 - **Limitations stay true.** Closing a condition updates `docs/limitations.md` **and** its
   hand-maintained site mirror, which is the rule `docs/audit-scope.md` § *How the
   conditions close* already states.
-- **No agent sends, signs or accepts.** Both packages wait for the owner; the repository
-  records the answer, it does not seek it.
+- **No agent sends, signs or accepts.** All three packages wait for the owner; the
+  repository records the answer, it does not seek it.

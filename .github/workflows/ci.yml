@@ -113,61 +113,6 @@ jobs:
           done
           echo "generated site pages are current"
 
-  mutation:
-    name: mutation testing (blocking)
-    runs-on: ubuntu-latest
-    # The gate rebuilds and re-runs the tests once per mutant, over the 18 files
-    # in .cargo/mutants.toml: 1139 mutants, measured at 44m on a developer
-    # machine with a warm target directory (record:
-    # docs/mutation-latest.json). The bound is several times that. It is still a
-    # bound: a wedged run fails the job instead of hanging for hours.
-    timeout-minutes: 120
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Install Rust (MSRV 1.88.0)
-        # Every file in the mutation scope is rebuilt once per mutant, so a warm
-        # toolchain matters; the profile is minimal because only the compiler is
-        # needed (no clippy, no rustfmt -- the gate runs no linters).
-        run: |
-          rustup toolchain install 1.88.0 --profile minimal
-          rustup default 1.88.0
-          rustc --version
-
-      - name: Cache the cargo registry, git and target directory
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cargo/bin
-            target
-          key: ${{ runner.os }}-cargo-mutants-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-mutants-
-            ${{ runner.os }}-cargo-
-
-      - name: Install cargo-mutants
-        # Pinned: a new major version may add mutants, and the gate must fail on
-        # a REAL survivor, not on a change of tool behaviour. The cache above also
-        # restores ~/.cargo/bin, so when it already carries the pinned version the
-        # install is skipped: a plain `cargo install` refuses to overwrite an
-        # existing binary and would fail the job.
-        run: |
-          if cargo mutants --version 2>/dev/null | grep -q '27\.1\.0'; then
-            echo "cargo-mutants 27.1.0 already installed (restored from the cache)"
-          else
-            cargo install cargo-mutants --version 27.1.0 --locked --force
-          fi
-
-      - name: Mutation gate (fails if any mutant survives)
-        # scripts/check-mutants.mjs exits 1 on a survivor, so a pull request that
-        # leaves one alive fails CI. See docs/mutation-testing.md.
-        run: node scripts/check-mutants.mjs
-
   mutation-surfaces:
     name: mutation testing, out-of-workspace surfaces (blocking)
     runs-on: ubuntu-latest
@@ -360,6 +305,12 @@ jobs:
           set -euo pipefail
           node scripts/check-key-material-sites.mjs
           node scripts/check-key-material-sites.mjs --self-test
+
+      - name: The one-command verifier misses no gate
+        run: |
+          set -euo pipefail
+          node scripts/check-verify-coverage.mjs
+          node scripts/check-verify-coverage.mjs --self-test
 
   formal:
     # The TLA+ model is a bounded MODEL, not a refinement proof (see
