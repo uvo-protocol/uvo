@@ -31,11 +31,15 @@ pnpm build                          # static output in dist/
 npx wrangler pages deploy dist --project-name uvo
 ```
 
-That command needs a Cloudflare credential carrying `pages:write`; the stored
-`wrangler` session on this machine is expired, so a publish is either run after
-`npx wrangler login` or carried out in the dashboard (Workers & Pages → `uvo` →
-Create deployment → upload a zip of `dist/`). The dashboard flow is what created
-the project on 2026-12-11 and needs no local credential.
+**You normally do not run that by hand.** `.github/workflows/site-deploy.yml`
+publishes on every push to `main` that touches `site/**`, with `wrangler` pinned
+to the version the deployment was verified with; it authenticates with the
+repository secret `CLOUDFLARE_API_TOKEN` (scoped to Cloudflare Pages: Edit on the
+owning account, one-year expiry) and the repository variable
+`CLOUDFLARE_ACCOUNT_ID`. Trigger it manually from the Actions tab, or use the
+`wrangler` command above from a machine with a `pages:write` credential — the
+dashboard flow (Workers & Pages → `uvo` → Create deployment → upload a zip of
+`dist/`) is what created the project on 2026-12-11 and needs no credential at all.
 
 `public/` holds the three files the edge reads from the build output, and they
 take effect **on a deployment**, not in this repository:
