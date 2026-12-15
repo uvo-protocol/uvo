@@ -18,16 +18,16 @@ check-formal: UvoTransition: config lists all 13 expected invariants.
 16519 states generated, 1620 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 4.
 check-formal: UvoTransition: PASS - TLC found no error; 1620 distinct states.
-check-formal: UvoOrdering: config lists all 3 expected invariants.
+check-formal: UvoOrdering: config lists all 4 expected invariants.
 ... Model checking completed. No error has been found.
-2081 states generated, 36 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 5.
-check-formal: UvoOrdering: PASS - TLC found no error; 36 distinct states.
+3885 states generated, 648 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 10.
+check-formal: UvoOrdering: PASS - TLC found no error; 648 distinct states.
 check-formal: PASS - 2 model(s) checked cleanly.
 ```
 
-- **Distinct states:** UvoTransition 1620, UvoOrdering 36 (**MEASURED**, one run
-  each; TLC also reports 16519 / 2081 generated).
+- **Distinct states:** UvoTransition 1620, UvoOrdering 648 (**MEASURED**, one run
+  each; TLC also reports 16519 / 3885 generated).
 - **Wall clock:** ~6 s for UvoTransition, <1 s for UvoOrdering (TLC alone), far
   under the gate's per-model 12-min bound.
 - **Exit code:** 0.
@@ -126,15 +126,39 @@ faked:
 
 ## The ordering model
 
-`formal/tla/UvoOrdering.tla` states `Agreement` (no two nodes that decided
-decided conflicting values) and `NoSplitView` (a round whose leader equivocated
-lets no node decide), over a fixed validator set of four nodes. Removing the
-`NoEquivocation` guard from `Conclude` makes TLC report
-`Error: Invariant Agreement is violated.` (and `NoSplitView`) -- verified. That is
-the non-vacuity of the equivocation guard. This models the check the loopback
-prototype `crates/uvo-net` performs (a round with two distinct commitments is
-refused); it does **not** model `2f+1`-of-`3f+1` quorum intersection, message
-loss, asynchrony, view change or the HIDE envelope signatures.
+`formal/tla/UvoOrdering.tla` models one agreement round over a fixed validator
+set of `n = 3f + 1 = 4` nodes (`f = 1`, quorum `2f + 1 = 3`) in **two layers**,
+and states three predicates.
+
+**Layer 1, the quorum (the fundamental safety).** A vote phase: each node votes
+once (`Vote`), and a value is **committed** when `Cardinality(VotersFor(v)) >=
+2f+1` (`Commit`). The predicate is `QuorumAgreement` -- **no two distinct values
+are both committed** -- justified by quorum intersection: two sets of size
+`>= 2f+1` in a universe of `3f+1` cannot be disjoint (`2(2f+1) = 4f+2 > 3f+1`),
+and a node votes at most once, so the shared node cannot have voted for both
+values. This is the `2f+1`-of-`3f+1` property a full BFT proof needs, and the one
+the previous revision of this model did **not** state.
+
+**Layer 2, the equivocation refusal (the prototype's extra check).**
+`Agreement` (no two nodes that decided decided conflicting values) and
+`NoSplitView` (a round whose leader equivocated lets no node decide), unchanged.
+
+All three hold (648 distinct states, depth 10). The layers are **separable** and
+each guard is load-bearing (VERIFIED; each mutation runs on a copy of the module,
+the module on disk byte-identical before and after):
+
+| Predicate | Guard mutated | TLC output observed |
+|---|---|---|
+| `QuorumAgreement` | `Cardinality(VotersFor(v)) >= Quorum` -> `>= 1` (Commit) | `Error: Invariant QuorumAgreement is violated.` |
+| `QuorumAgreement` | `Cardinality(VotersFor(v)) >= Quorum` -> `>= F + 1` (Commit) | `Error: Invariant QuorumAgreement is violated.` |
+| `Agreement` | `NoEquivocation` (Conclude) -> `TRUE` | `Error: Invariant Agreement is violated.` |
+
+The `QuorumAgreement` traces vote for two values and commit BOTH; the
+`Agreement` trace equivocates and decides two conflicting values. This models the
+checks the loopback prototype `crates/uvo-net` performs; it still does **not**
+model message loss, asynchrony, view change, membership change or the HIDE
+envelope signatures, and the intersection argument is over the bounded model's
+reachable states, not a parametric proof for every `f`.
 
 ## Mutation evidence for the gate itself
 

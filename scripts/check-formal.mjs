@@ -81,7 +81,7 @@ const MODELS = [
   },
   {
     module: "UvoOrdering",
-    invariants: ["TypeOK", "Agreement", "NoSplitView"],
+    invariants: ["TypeOK", "Agreement", "NoSplitView", "QuorumAgreement"],
   },
 ];
 

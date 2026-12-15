@@ -11,7 +11,8 @@ evidence** for the model.
 > `../tla/README.md` states what it does not cover. The other eight are covered by
 > Rust tests only (`crates/uvo-execution/tests/invariants.rs`,
 > `crates/uvo-format/tests/properties.rs`). `../tla/UvoOrdering.tla` additionally
-> checks two ordering predicates, `Agreement` and `NoSplitView` (~36 states).
+> checks three ordering predicates -- the quorum-intersection `QuorumAgreement`,
+> plus `Agreement` and `NoSplitView` (~648 states).
 
 ## The predicates
 
@@ -143,12 +144,32 @@ entity-level restatement of INV-01 and is not stated separately.
 
 ## The ordering predicates (not INV ids)
 
-`../tla/UvoOrdering.tla` states two predicates over one agreement round:
+`../tla/UvoOrdering.tla` states three predicates over one agreement round of
+`n = 3f + 1 = 4` nodes (`f = 1`, quorum `2f + 1 = 3`), in two layers:
 
-- `Agreement` -- no two nodes that decided decided conflicting values.
-- `NoSplitView` -- a round whose leader equivocated lets no node decide.
+- `QuorumAgreement` (Layer 1, the crux) -- no two DISTINCT values are both
+  **committed**. A value is committed when `>= 2f+1` nodes voted for it (`Commit`),
+  and a node votes at most once (`Vote`). Two quorums of `>= 2f+1` inside `3f+1`
+  nodes must intersect (`2(2f+1) = 4f+2 > 3f+1`), and the shared node cannot have
+  voted for both values, so a second value cannot reach a quorum. This is the
+  property a full BFT proof needs; the previous revision of the model did not
+  state it.
+- `Agreement` (Layer 2) -- no two nodes that decided decided conflicting values.
+- `NoSplitView` (Layer 2) -- a round whose leader equivocated lets no node decide.
 
-Both hold (36 distinct states, depth 5). Removing the `NoEquivocation` guard from
-`Conclude` makes TLC report `Agreement is violated.` (and `NoSplitView`) --
-verified. They are properties of the loopback prototype `crates/uvo-net`, not of
-the transition function, so they carry no INV id.
+All three hold (648 distinct states, depth 10). The layers are **separable**,
+which the mutation evidence shows -- each mutation runs on a *copy* of the module,
+so the module on disk is byte-identical before and after (sha256
+`9FC90937...4691B8`, VERIFIED):
+
+| Predicate | Guard mutated | TLC output observed |
+|---|---|---|
+| `QuorumAgreement` | `Cardinality(VotersFor(v)) >= Quorum` -> `>= 1` (Commit threshold) | `Error: Invariant QuorumAgreement is violated.` |
+| `QuorumAgreement` | `Cardinality(VotersFor(v)) >= Quorum` -> `>= F + 1` (Commit threshold) | `Error: Invariant QuorumAgreement is violated.` |
+| `Agreement` | `NoEquivocation` (Conclude) -> `TRUE` | `Error: Invariant Agreement is violated.` |
+
+The two `QuorumAgreement` traces vote for two values and then commit BOTH (a
+vote-count the real `2f+1` threshold makes unreachable); the `Agreement` trace
+equivocates and then decides two conflicting values. All three are properties of
+the loopback prototype `crates/uvo-net`, not of the transition function, so they
+carry no INV id.

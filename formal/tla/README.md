@@ -10,8 +10,10 @@ Two small, bounded **TLA+** models, checked by TLC:
   [`docs/invariants-status.md`](../../docs/invariants-status.md).
 - `UvoOrdering.tla` -- a model of **one agreement round**, the shape the loopback
   prototype in `crates/uvo-net` implements: a leader proposes a commitment, every
-  node decides it, and a round whose leader equivocated is refused. It states two
-  safety predicates, `Agreement` and `NoSplitView`.
+  node votes for it, a value is **committed** once a quorum of `2f+1` of `3f+1`
+  nodes voted for it, and a round whose leader equivocated is refused. It states
+  the **quorum-intersection** safety `QuorumAgreement` (no two distinct values are
+  both committed) plus `Agreement` and `NoSplitView`.
 
 > **These are MODELS, not proofs.** TLC checks the stated predicates over every
 > reachable state of the *abstractions* below. Neither model proves that the Rust
@@ -26,7 +28,7 @@ Two small, bounded **TLA+** models, checked by TLC:
 |---|---|
 | `UvoTransition.tla` | the economic module: state, `Init`, `Next`, `Spec`, invariant predicates |
 | `UvoTransition.cfg` | its TLC config: the specification and the invariant list |
-| `UvoOrdering.tla` | the ordering module: state, `Init`, `Next`, `Spec`, `Agreement`, `NoSplitView` |
+| `UvoOrdering.tla` | the ordering module: state, `Init`, `Next`, `Spec`, `QuorumAgreement`, `Agreement`, `NoSplitView` |
 | `UvoOrdering.cfg` | its TLC config |
 | `README.md` | this file |
 | `../invariants/invariants.md` | the invariants, cross-referenced to INV ids and Rust tests |
@@ -55,8 +57,8 @@ and a clean run of `UvoOrdering` with:
 
 ```
 Model checking completed. No error has been found.
-2081 states generated, 36 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 5.
+3885 states generated, 648 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 10.
 ```
 
 (The state counts drift by a few between runs.) A violation prints a concrete
@@ -172,28 +174,53 @@ class, so INV-01 keeps holding and TLC reports `Inv14AssetDistinct` -- verified.
 
 ## The ordering model (`UvoOrdering.tla`)
 
-A single bounded round over a fixed validator set, the shape `crates/uvo-net`
-implements:
+A single bounded round over a fixed validator set of `n = 3f + 1 = 4` nodes
+(`f = 1`, a quorum of `2f + 1 = 3`), the shape `crates/uvo-net` implements. The
+model carries the two checks the prototype performs as **two layers**.
+
+**Layer 1 -- the quorum (the fundamental safety).**
+
+- `Vote(n)` -- node `n` casts its ONE vote, for the commitment the leader sent it
+  (`voted[n] = None` is the vote-at-most-once guard; the leader may have sent
+  different nodes different commitments, so votes diverge under equivocation).
+- `Commit(v)` -- `v` reaches a quorum: `Cardinality(VotersFor(v)) >= 2f+1`. This
+  action carries **no** equivocation guard: the quorum and vote-once rules alone
+  must stop two distinct values committing.
+
+`QuorumAgreement` = no two distinct values are both committed. It follows from
+**quorum intersection**: two sets of size `>= 2f+1` inside a universe of `3f+1`
+cannot be disjoint (`2(2f+1) = 4f+2 > 3f+1`, so they share `>= f+1` node), and a
+node votes at most once, so the shared node cannot have voted for both values --
+hence the second value cannot also reach a quorum. This is the property a full
+BFT proof needs and the earlier revision of this model did not state.
+
+**Layer 2 -- the equivocation refusal (the prototype's extra check).**
 
 - `Propose(vA, vB, subset)` -- the leader chooses the commitment it sends each
   node. This is where **equivocation** lives: it may send `vA` to `subset` and a
   different `vB` to the rest.
-- `Conclude` -- every node decides the commitment it was sent. **The equivocation
-  guard**: it is enabled only while the leader sent every node the same commitment.
+- `Conclude` -- records the round's decision, enabled only while the leader sent
+  every node the same commitment. **The equivocation guard.**
 - `DetectEquivocation` -- a leader that sent conflicting commitments is refused,
   and no node decides.
 
 `Agreement` = no two nodes that decided decided conflicting values.
-`NoSplitView` = a round with an equivocating leader lets no node decide. Both hold
-(36 distinct states, depth 5). Removing the `NoEquivocation` guard from `Conclude`
-lets an equivocating round decide two conflicting values: TLC reports
-`Agreement is violated` (and `NoSplitView`) -- verified, the non-vacuity of the
-guard.
+`NoSplitView` = a round with an equivocating leader lets no node decide.
 
-The model's safety is the **equivocation check** the prototype performs (it
-refuses a round with two distinct commitments), not the `2f+1`-of-`3f+1` quorum
-intersection a full BFT proof would need. `crates/uvo-net/src/sim.rs` implements
-the check; that crate's docs state exactly what it does and does not guarantee.
+All three hold (**648 distinct states, depth 10**). The two layers are
+**separable**, which the mutation evidence shows (each run on a *copy* of the
+module, the module on disk left byte-identical):
+
+- Weaken the quorum threshold `>= 2f+1` on `Commit` to `>= 1` or to `>= f+1`: TLC
+  reports `Error: Invariant QuorumAgreement is violated.` (a trace that votes for
+  two values and commits BOTH) -- the non-vacuity of the quorum, and the property
+  the previous revision lacked.
+- Remove the `NoEquivocation` guard from `Conclude`: TLC reports
+  `Error: Invariant Agreement is violated.` (and `NoSplitView`) -- the
+  non-vacuity of the equivocation guard, unchanged from before.
+
+`crates/uvo-net/src/sim.rs` implements both checks; that crate's docs state
+exactly what it does and does not guarantee.
 
 ## Bounds
 
@@ -201,8 +228,9 @@ The constants are definitions inside each module, deliberately tiny: 2 assets
 (`a1`, `a2`) with distinct issuers, 2 identities, 1 device, `Amounts = {1}`,
 2 object slots, 3 transaction ids, `MaxOut = 2`, `MandateLimit = 0`, 2 domains
 and 2 roots. The reachable graph of `UvoTransition` is **1620 distinct states at
-depth 4**; that of `UvoOrdering` is 36 at depth 5 -- small on purpose: the models
-show that the *guards* imply the invariants, not that a large space was searched.
+depth 4**; that of `UvoOrdering` is 648 at depth 10 (4 nodes, 2 values, one vote
+phase) -- small on purpose: the models show that the *guards* imply the
+invariants, not that a large space was searched.
 
 - **`Amounts = {1}` and `MandateLimit = 0` are deliberate.** With a singleton
   amount set a single payment of 1 to a non-owner already exceeds a zero limit, so
@@ -235,8 +263,11 @@ show that the *guards* imply the invariants, not that a large space was searched
   `crates/uvo-format/tests/properties.rs`. The per-invariant reason is in
   `docs/status/2026-12-11-uvo-final-build/formal-coverage.md`.
 - **The ordering model is not a network or a safety proof.** It models the
-  equivocation check, not quorum intersection, message loss, asynchrony, view
-  change, membership change or the HIDE envelope signatures.
+  quorum-intersection safety over a *static* validator set with votes and no
+  message loss, plus the prototype's equivocation refusal. It does not model
+  message loss, re-ordering, asynchrony, view change, membership change or the
+  HIDE envelope signatures, and the intersection argument here is over the
+  reachable states of the bounded model, not a parametric proof for every `f`.
 
 ## A modelling lesson recorded here
 
