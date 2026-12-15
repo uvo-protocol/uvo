@@ -62,13 +62,25 @@ is a "TODO" — these are facts about the current state.**
   implementation is a single-writer local engine. A **loopback-only, in-process
   prototype of one ordering round** now exists (`crates/uvo-net`): a fixed leader, a
   quorum of `2f + 1` of `3f + 1` nodes signing the same `State::commitment`, a view
-  change on leader silence, and an equivocating leader detected as a split view.
-  **No consensus protocol is committed to**, and nothing is deployed (GD-0012).
-- **No network.** No P2P transport, no discovery, no synchronisation, no partition
-  protection. `apps/uvo-node` is a local, unauthenticated wrapper over the CLI — a
-  service that binds loopback HTTP, not a network node. The prototype binds **no
-  socket outside its own tests**; it is a model of the ordering shape, not a
-  conforming peer (UVO-0008).
+  change on leader silence, and an equivocating leader detected as a split view. The
+  protocol for the network layer is now **named** — **HotStuff** (chained BFT), with
+  the **direct 3-chain** commit rule and the threshold `f = floor((n - 1) / 3)`
+  (**GD-0019**) — and its commit rule is modelled (`crates/uvo-hotstuff`,
+  `formal/tla/UvoHotstuff.tla`); but **no consensus protocol runs**: nothing is
+  deployed, no validator set is operated, and `uvo-execution::apply` stays the only
+  transition function.
+- **No network.** No deployed P2P transport, no dynamic discovery, no
+  synchronisation protocol over a wire, no partition protection beyond a model. A
+  **conforming-peer foundation** now exists as `crates/uvo-transport` — peer
+  authentication (NR-1..NR-8), canonical framing (NR-9..NR-12), synchronisation
+  (NR-13..NR-16), a **static** peer list and the typed refusals R-1..R-11 — and the
+  commit rule is named (HotStuff; GD-0019) with a deterministic in-process model
+  (`crates/uvo-hotstuff`) and two bounded TLA+ models (`formal/tla/UvoHotstuff.tla`,
+  `formal/tla/UvoPartition.tla`). It is a foundation, not a conforming peer: it binds
+  no socket outside its tests, is never deployed, discovers no peer beyond a static
+  list and protects against no partition outside the model. `apps/uvo-node` is a
+  local, unauthenticated wrapper over the CLI — a service that binds loopback HTTP,
+  not a network node.
 - **No cross-domain finality proofs.** The interoperability specification describes
   per-domain finality and cross-domain duplication prevention, and the replay
   binding to `(domain, chain, entrypoint)` **is** implemented (the domain and chain
@@ -122,11 +134,15 @@ is a "TODO" — these are facts about the current state.**
 
 ## Verification
 
-- **No machine-checked proof.** `formal/tla/` models the transition function and the
-  conflict rule; it does not prove the Rust refines the model. The TLA+ model now
-  checks **twelve** of the twenty invariants over a **bounded abstraction** — a
-  regression guard on the model, not a refinement proof of the Rust. No invariant is
-  marked *proven*.
+- **No machine-checked proof.** `formal/tla/` holds **four** bounded models — the
+  transition function (`UvoTransition`), the conflict rule and one ordering round
+  (`UvoOrdering`), the HotStuff **3-chain commit rule** (`UvoHotstuff`) and partition
+  behaviour (`UvoPartition`, NR-17..NR-19) — and none of them proves the Rust refines
+  any model. The transition model checks **twelve** of the twenty invariants over a
+  **bounded abstraction**; the ordering model states **quorum-intersection safety**;
+  and the HotStuff model checks that the direct 3-chain rule does not commit two
+  conflicting blocks over a bounded validator set. All are **regression guards on the
+  models, not refinement proofs of the Rust**. No invariant is marked *proven*.
 - **Property and fuzz testing are shallow relative to a production system.** The
   property suite covers the codec (round-trip, single-byte mutation, agreement of
   the two decoders); the fuzz targets cover the parser and the scenario engine at a

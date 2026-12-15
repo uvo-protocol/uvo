@@ -175,6 +175,22 @@ once the project reaches 1.0.0.
   byte-exact; it is the `net-guard` step of `scripts/verify.mjs`. WP-7 (a named
   consensus protocol with its proof, plus transport, discovery, synchronisation and
   partition protection) stays open and owner-funded.
+- **The network layer's protocol is named -- HotStuff -- with a conforming-peer
+  foundation, a commit-rule model, and two new TLA+ models.** `docs/decisions/0019-hotstuff.md`
+  (**GD-0019**) names **HotStuff** (chained BFT: a leader proposes, a quorum certificate is
+  a `2f + 1` of `3f + 1` votes, and a block is committed by the **direct 3-chain** rule),
+  with the fault threshold `f = floor((n - 1) / 3)`; the protocol's proof is the paper's
+  (Yin et al., PODC 2019), and what is machine-checked here is a **bounded model** of the
+  commit rule, not that proof. New: `crates/uvo-transport` (a conforming-peer foundation --
+  peer authentication NR-1..NR-8, canonical framing NR-9..NR-12, synchronisation
+  NR-13..NR-16, a **static** peer list, and the typed refusals **R-1..R-11**, one test per
+  row); `crates/uvo-hotstuff` (a deterministic in-process model of the 3-chain commit rule);
+  `formal/tla/UvoHotstuff.tla` (`CommittedAgreement`) and `formal/tla/UvoPartition.tla`
+  (`NoTwoConflictingFinal`, NR-17..NR-19), both mutation-proven. Everything is loopback or
+  in-process: **no network is deployed**, discovery is a static list, partition protection
+  is a model, and `spec/registry.json` keeps UVO-0007/UVO-0008 at their existing tokens.
+  WP-7 stays open (a real transport, richer discovery, wire synchronisation and the full
+  HotStuff protocol remain).
 
 ### Changed
 
