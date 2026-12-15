@@ -130,12 +130,16 @@ below is a "TODO" — these are facts about the current state.
   `SETTLE` remains specified, not built.
 - **Split and merge are expressed as multi-input/multi-output transfers**, not as
   separate instructions.
-- **Mandate evaluation in the engine is single-hop; a full-chain verifier is
-  available separately.** `apply` checks a sub-mandate against its **direct**
-  parent for no-amplification. A caller that holds the whole chain can verify it
-  to the root principal with `uvo-authority::verify_delegation_chain` (no
-  amplification at any hop, expiry checked at every hop, a bounded depth); the
-  engine itself does not walk the chain in the Genesis phase.
+- **Mandate evaluation in the engine now walks the whole delegation chain.** `apply`
+  resolves the chain from each signer's mandate up to the root principal and refuses
+  at every hop: a missing ancestor, a validity-window fault, a no-amplification
+  violation, a wrong principal, a cycle, or a chain deeper than the bound
+  (`uvo-authority::verify_delegation_chain_unsigned`, the state-level twin of
+  `verify_delegation_chain`, plus the shared `authorise_input_by_mandate` helper in
+  `uvo-execution`). Each hop's `mandate_spent` is drawn down, so a cumulative limit
+  cannot be evaded behind a deeper grant. What the chain still does not reach is the
+  per-domain finality of a cross-domain settlement, which needs the network (WP-2
+  depends on WP-7); the engine walks the chain it is given, not a chain from a peer.
 - **No time source.** `timestamp` is a field of the transaction, supplied by the
   caller. The engine has no clock; choosing a trustworthy time is the caller's
   problem and is not solved here.
@@ -182,7 +186,10 @@ below is a "TODO" — these are facts about the current state.
   about the code they check.
 - **The independent implementations cover the deterministic core and the codec**,
   not cryptography. Three independent implementations (JavaScript, Go, Python)
-  plus three SDK harnesses reproduce every economic and encoding vector; signature
+  reproduce every frozen vector, while the three SDK harnesses reproduce the
+  `encoding` and `rejections` vectors only, not the economic scenarios
+  (`conformance/harness/implementations.json` registers them
+  `kinds: ["encoding", "rejections"]`); signature
   validity is modelled (a signer is "verified" unless marked otherwise), because
   re-implementing ML-DSA-65 is out of scope for a conformance reference.
 
@@ -230,8 +237,8 @@ For balance, the things that **are** demonstrated by a command:
 - the engine is deterministic and conserves quantity;
 - the Genesis scenario runs end to end with real hybrid signatures and prints
   `660 + 300 + 40 = 1000`;
-- three independent implementations (JavaScript, Go, Python) plus three SDK
-  harnesses agree on every frozen vector
+- three independent implementations (JavaScript, Go, Python) agree on every frozen
+  vector, and the three SDK harnesses on the `encoding` and `rejections` vectors
   (`node conformance/harness/run.mjs --require-complete`);
 - the economic simulator runs deterministically
   (`cargo run -p uvo-cli -- simulate --scenario genesis`, `crates/uvo-sim`), and
