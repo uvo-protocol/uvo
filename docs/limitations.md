@@ -185,7 +185,8 @@ below is a "TODO" — these are facts about the current state.
   surfaces, at 100 %.** A `cargo mutants` run over `.cargo/mutants.toml` reports
   **no survivors out of 1150 mutants generated across the 18 workspace files**
   (1002 caught, 148 unviable -- the tool's "replace the body with `Default`"
-  mutator applied where the return type has no `Default`), and the three surfaces
+  mutator applied where the return type has no `Default`), measured **2026-12-15**,
+  and the three surfaces
   that are their own cargo workspaces likewise report none:
   `benchmarks` (82), `sdk/wasm` (57) and `fuzz` (10)
   (`node scripts/check-mutants-surfaces.mjs`). The gates are blocking in CI

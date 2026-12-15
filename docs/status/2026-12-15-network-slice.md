@@ -82,3 +82,31 @@ See the round's commits. The decision is `docs/decisions/0019-hotstuff.md` +
 peer is `crates/uvo-transport/**`; the protocol model is `crates/uvo-hotstuff/**`;
 the honest statements are `docs/limitations.md` (and its site mirror),
 `spec/consensus/{network.md,finality.md}` and `WP-programmes.md`.
+
+## 6. Two CI-only gates this slice had to satisfy, and one of them was already red
+
+`scripts/verify.mjs` runs fourteen steps **without** `--with-site`, so neither of
+the two gates below can fail locally on the default command. Both fail on CI, and
+the second one was caused by this slice:
+
+1. **`check-site-numbers.mjs` - pre-existing red, not caused here.** The guard
+  requires the RENDERED limitations page to carry the measurement date in
+  `docs/mutation-latest.json`. The record was re-dated **2026-12-15** by
+  `ef4157a`, and neither `docs/limitations.md` nor its site mirror carried that
+  date, so `CI` was red on `19eac16` and `5f67abb` **before** this round. Fixed
+  by stating the date in the mutation bullet of both files; re-proved by running
+  `node scripts/verify.mjs --with-site`'s two steps (site build exit 0, then
+  `check-site-numbers: PASS - ... (measured 2026-12-15)`).
+2. **`Generated site pages are current` - caused by this slice, and correctly.**
+  `site/scripts/gen-status.mjs` regenerates `invariants-status.mdx` and
+  `conformance-results.mdx`, and CI diffs the regenerated pages against the
+  committed ones. Registering the conforming peer as an eighth implementation
+  changed that page for real (`| Implementations | 7 |` to `8`, plus a
+  `uvo-transport` row). Regenerated with
+  `UVO_CLI_BIN=target/debug/uvo.exe node site/scripts/gen-status.mjs`.
+
+The lesson is the shape of the miss, not the two fixes: a gate that CI runs and
+the default verifier does not is a gate nobody runs until a push. The fix is to
+run `node scripts/verify.mjs --with-site` (and `--with-mutation` when the scope
+moved) before pushing a slice that touches the site mirror or the conformance
+roster.
