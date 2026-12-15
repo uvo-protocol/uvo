@@ -29,6 +29,12 @@ once the project reaches 1.0.0.
   recoverable-privacy design with a voluntary disclosure path, an optional
   unlinkable credential, and all client surfaces in parallel. This repository
   still issues nothing. Tracker row `WP-11` carries the state.
+- **The programme is named where honesty claims are made.** `docs/limitations.md`
+  and its site mirror now state that a programme which would issue a coin exists
+  in a separate repository that consumes this specification, so a reader of the
+  limitations page can tell what this repository is and is not evidence for; both
+  name **GD-0018** and give the reason `spec/registry.json` is unchanged by it
+  (the decision adds no document to the standard).
 - **Three more guards, so the documents that carry decisions cannot drift.**
   `scripts/check-decision-records.mjs` requires every `GD-` row of
   `governance/DECISIONS.md` to name a record file that exists, and refuses a record

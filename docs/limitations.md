@@ -243,6 +243,13 @@ below is a "TODO" — these are facts about the current state.
   from the EU Publications Office Cellar (CELEX 32023R1114). The brief makes **no**
   classification and grants **no** permission to mint. The per-unit description a
   classification attaches to is `docs/legal/mica-unit-description.md`.
+- **A programme that would issue a coin exists, and it is not here.** The
+  deployment that would issue one was decided to live in a **separate repository
+  that consumes this specification** (**GD-0018**,
+  `docs/decisions/0018-private-cash-programme.md`): nothing in this repository is
+  evidence about its code, its cryptographic choices, its audit, its regulatory
+  position or its clients, and `spec/registry.json` is unchanged by that decision
+  because it adds no document to the standard.
 - **The documentation site address is live; no clearance is.** The address
   `uvo.apps.codwen.com` is set in the site build and, since 2026-12-11, the host
   both resolves and serves the site: the `codwen.com` zone (Cloudflare
