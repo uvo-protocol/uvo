@@ -1,0 +1,16 @@
+[package]
+name = "uvo-hotstuff"
+description = "WP-7 - a deterministic, in-process model of HotStuff's 3-chain commit rule over a fixed validator set of n = 3f+1: quorum certificates, a block tree and the commit predicate. Not a network, not deployed, and not the paper's full protocol."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+uvo-types.workspace = true
+uvo-crypto.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
