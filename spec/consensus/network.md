@@ -1,8 +1,8 @@
 # UVO-0008 — Network foundation
 
 - **Identifier:** UVO-0008
-- **Status:** specified, not built — this document is a complete normative specification of the network layer; **none of it is built**. There is no transport, no discovery, no synchronisation and no partition protection. The only application is `apps/uvo-cli`; `apps/uvo-node` exists but is a local, loopback-only wrapper over the CLI, **not a network node**. Every MUST / MUST NOT below is a requirement on a *future conforming peer* (RFC 2119), not a description of running code.
-- **Build state (2026-12-11):** a **loopback-only, non-deployed prototype of one ordering round** now exists in **`crates/uvo-net`** (a deterministic, single-threaded simulator: a fixed leader proposes a batch, every node applies it with `uvo_execution::apply`, a `2f + 1` of `3f + 1` quorum signs the same `State::commitment`, a silent leader triggers a view change, and an equivocating leader is refused as a split view). It builds **none of this document**: there is still no transport, no discovery, no peer authentication, no synchronisation and no partition protection, and the prototype binds no socket. It is a local model of the ordering *shape*, not a conforming peer, and it changes nothing here to "built". The ordering shape is now also **model-checked** (`formal/tla/UvoOrdering.tla`: quorum-intersection safety -- no two distinct commitments both reach a `2f + 1` of `3f + 1` quorum -- over a bounded validator set), which strengthens the evidence for the shape without building any of this document.
+- **Status:** specified, not built — this document is a complete normative specification of the network layer; no **conforming peer** implements it (a conforming-peer *foundation* now exists, see *Build state* below, but the peer this document requires does not). There is no deployed transport, no dynamic discovery, no synchronisation protocol over a wire and no partition protection beyond a model. The only application is `apps/uvo-cli`; `apps/uvo-node` exists but is a local, loopback-only wrapper over the CLI, **not a network node**. Every MUST / MUST NOT below is a requirement on a *future conforming peer* (RFC 2119), not a description of running code.
+- **Build state (2026-12-15):** a **conforming-peer foundation** now exists as **`crates/uvo-transport`**, a deterministic, in-process crate implementing the peer requirements of this document as code: peer authentication (**NR-1..NR-8**), canonical framing (**NR-9..NR-12**), synchronisation (**NR-13..NR-16**), a **static** peer list and the typed refusals **R-1..R-11**. The protocol for the network layer is now **named: HotStuff** (chained BFT; **GD-0019**), and its commit rule (the **direct 3-chain**) is modelled: a deterministic in-process model in **`crates/uvo-hotstuff`**, and two bounded TLA+ models, **`formal/tla/UvoHotstuff.tla`** (the 3-chain commit rule: no two conflicting blocks both committed) and **`formal/tla/UvoPartition.tla`** (**NR-17..NR-19**). A **loopback-only, non-deployed prototype of one ordering round** also exists in **`crates/uvo-net`** (a fixed leader proposes a batch, every node applies it with `uvo_execution::apply`, a `2f + 1` of `3f + 1` quorum signs the same `State::commitment`, a silent leader triggers a view change, and an equivocating leader is refused as a split view), and the ordering shape is model-checked by **`formal/tla/UvoOrdering.tla`**. **None of this builds a conforming peer**: the foundation binds **no socket outside its tests**, is never deployed, discovers no peer beyond a static list and protects against no partition outside the model. UVO-0008's own **section 2** remains the normative requirement on a *future* peer, the **not built** verdicts of **sections 8-12** below stand for a conforming peer, and this document is **still specified, not built**.
 - **Normative:** yes — normative for any peer that claims UVO network conformance. No such peer exists today.
 - **Scope:** the network layer the protocol will need — node identities, authenticated peer-to-peer transport, discovery, synchronisation, partition protection — written down now so the requirements are explicit, with each part marked built or not built.
 - **Invariants it must preserve once built:** INV-05 (determinism), INV-07 (history integrity), INV-10 (domain separation), INV-12 (no reuse of finalized transactions).
@@ -234,7 +234,7 @@ prove nothing about a peer, because there is no peer.
 foundation**: *"node identities, authenticated P2P, discovery, sync, partition
 protection. *(Bring in consensus only AFTER G1–G6 are solid.)*"*
 
-**None of G7 is built.** The current system is a single local process:
+**G7 as a conforming peer is not built.** A foundation of it now exists (the `crates/uvo-transport` peer foundation and the `crates/uvo-hotstuff` commit-rule model, see *Build state* above), but no conforming peer does. The current system is a single local process:
 
 - the engine (`uvo-execution::apply`) is a pure function that reads no network;
 - persistence is a directory (`uvo-storage::Store`), not a peer;
@@ -245,9 +245,12 @@ protection. *(Bring in consensus only AFTER G1–G6 are solid.)*"*
 
 `docs/limitations.md` states it directly:
 
-> *No network. No P2P transport, no discovery, no synchronisation, no partition
-> protection. `apps/uvo-node` is a local, unauthenticated wrapper over the CLI —
-> a service that binds loopback HTTP, not a network node.*
+> *No network. No deployed P2P transport, no dynamic discovery, no synchronisation
+> protocol over a wire, no partition protection beyond a model.*
+>
+> A foundation of that layer now exists (`crates/uvo-transport`) and the protocol
+> is named (HotStuff, GD-0019), but the peer this document requires is still
+> absent.
 
 Everything in §§8–12 below is therefore **specified, not built**. Nothing here is
 an unfinished-work item hidden in prose; each section names the building blocks

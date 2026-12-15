@@ -2,6 +2,7 @@
 
 - **Identifier:** UVO-0007
 - **Status:** specified, not built — **no consensus is implemented in Genesis**. The reference engine is a single-writer local engine. This document defines what *final* means per profile and names the protocols a networked profile would have to adopt.
+- **Build state (2026-12-15):** the protocol for the network layer is now **named: HotStuff** (chained BFT; **GD-0019**) - a leader proposes a block, a quorum certificate is a `2f + 1` of `3f + 1` votes for one block, and a block is committed by the **direct 3-chain** (three consecutive QCs); the fault threshold is `f = floor((n - 1) / 3)`. An in-process model of the commit rule (`crates/uvo-hotstuff`) and two bounded TLA+ models (`formal/tla/UvoHotstuff.tla`, `formal/tla/UvoPartition.tla`) exist, but **no consensus protocol runs**: nothing is deployed, no validator set is operated, and the reference engine remains the single-writer local engine of section 2 below. The protocol's proof is the paper's (PODC 2019); what is machine-checked here is the bounded model only.
 - **Scope:** the meaning of finality per deployment profile; what conflict resolution requires; the candidate BFT protocols as prior art; why none is built.
 - **Invariants touched:** INV-02 (no double-spend of finalized objects), INV-07 (history integrity), INV-12 (no reuse of finalized transactions).
 - **Code that exists:** `uvo-execution` (the pure transition), `uvo-state` (`State`, `State::commitment`, `State::applied`), `uvo-storage` (the durable write).
@@ -122,14 +123,27 @@ machine-checked (`formal/tla/UvoOrdering.tla`: quorum-intersection safety, the
 equivocation refusal and the view change over a bounded validator set), which is
 not a consensus protocol with its proof -- see `docs/limitations.md`.
 
+The **protocol** for the network layer is now **named** - **HotStuff** (GD-0019) -
+and its commit rule (the **direct 3-chain**) is modelled (`crates/uvo-hotstuff`,
+`formal/tla/UvoHotstuff.tla`). Naming a protocol is not implementing one: no
+consensus runs, nothing is deployed, and section 5 stands.
+
 ## 4. Candidate protocols (prior art)
 
 The protocols below are the credible options a networked UVO profile would choose
-between. All are **prior art**; **none is implemented in UVO**, and UVO commits to
-none. BFT consensus is **not standardised by ISO or the IETF** — it lives in
+between. All are **prior art**; **none is implemented in UVO**. UVO committed to
+none until 2026-12-15, when the **network layer** named its protocol - see the note
+below. BFT consensus is **not standardised by ISO or the IETF** — it lives in
 academic papers and open-source implementations, each carrying its own
 safety/liveness proof — so any future UVO consensus claim must name **one
 protocol and its proof**, never "BFT" generically.
+
+**Update 2026-12-15 (GD-0019).** The **network layer of WP-7 names HotStuff** as
+its protocol: the **direct 3-chain** commit rule and the threshold
+`f = floor((n - 1) / 3)`, with the paper's proof cited
+(doi:10.1145/3293611.3331591). An in-process model of the commit rule
+(`crates/uvo-hotstuff`) and two bounded TLA+ models exist; none of this runs as a
+consensus protocol, and no consensus is implemented in the engine.
 
 | Protocol | Family | How it orders | Used by | Note for UVO |
 |---|---|---|---|---|
@@ -163,6 +177,10 @@ the transition function pure and put all the nondeterminism in one place.
 chooses *which* transaction to apply is the caller, and in Genesis there is
 exactly one. This is deliberate, and `docs/00-master-plan.md` §5 says so:
 "Bring in consensus only AFTER G1–G6 are solid."
+
+**Naming HotStuff (GD-0019) does not change this.** It names the protocol for the
+*network* layer and models its commit rule; no consensus protocol runs, no
+validator set is operated and nothing is deployed.
 
 The reasons, stated plainly:
 

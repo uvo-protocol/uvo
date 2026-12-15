@@ -67,15 +67,26 @@ below is a "TODO" — these are facts about the current state.
   prototype of one ordering round** now exists (`crates/uvo-net`): a fixed leader
   proposes a batch, a quorum of `2f + 1` of `3f + 1` nodes sign the *same*
   `State::commitment`, a silent leader triggers a view change, and an equivocating
-  leader is detected as a split view (agreement is never reported for that round).
-  **No consensus protocol is committed to**, nothing is deployed, and
-  `uvo-execution::apply` stays the only transition function (GD-0012).
-- **No network.** No P2P transport, no discovery, no synchronisation, no
-  partition protection. `apps/uvo-node` is a local, unauthenticated wrapper over
-  the CLI — a service that binds loopback HTTP, **not** a network node (see
-  `apps/uvo-node/README.md`). The ordering prototype binds **no socket outside its
-  own tests**: it is a local model of the ordering *shape*, not a conforming peer
-  (UVO-0008).
+  leader is detected as a split view (agreement is never reported for that round)
+  (GD-0012). The protocol for the network layer is now **named** - **HotStuff**
+  (chained BFT), with the **direct 3-chain** commit rule and the threshold
+  `f = floor((n - 1) / 3)` (**GD-0019**) - and its commit rule is modelled
+  (`crates/uvo-hotstuff`, `formal/tla/UvoHotstuff.tla`); but **no consensus
+  protocol runs**: nothing is deployed, no validator set is operated, and
+  `uvo-execution::apply` stays the only transition function.
+- **No network.** No deployed P2P transport, no dynamic discovery, no
+  synchronisation protocol over a wire, no partition protection beyond a model. A
+  **conforming-peer foundation** now exists as `crates/uvo-transport` - peer
+  authentication (NR-1..NR-8), canonical framing (NR-9..NR-12), synchronisation
+  (NR-13..NR-16), a **static** peer list and the typed refusals R-1..R-11 - and the
+  commit rule is now **named** (HotStuff; GD-0019) with a deterministic in-process
+  model (`crates/uvo-hotstuff`) and two bounded TLA+ models
+  (`formal/tla/UvoHotstuff.tla`, `formal/tla/UvoPartition.tla`). It is a
+  foundation, not a conforming peer: it binds no socket outside its tests, is
+  never deployed, discovers no peer beyond a static list and protects against no
+  partition outside the model. `apps/uvo-node` is a local, unauthenticated
+  wrapper over the CLI — a service that binds loopback HTTP, **not** a network
+  node (see `apps/uvo-node/README.md`).
 - **No cross-domain finality proofs.** The interoperability specification
   describes per-domain finality and cross-domain duplication prevention, and the
   replay binding to `(domain, chain, entrypoint)` **is** implemented (the domain
@@ -150,17 +161,21 @@ below is a "TODO" — these are facts about the current state.
 
 ## Verification
 
-- **No machine-checked proof.** `formal/tla/` models the transition function, the
-  conflict rule and one ordering round; it does not prove the Rust refines any
-  model. The **transition model** checks **twelve** of the twenty invariants
-  (INV-01/02/03/04/08/09/10/12/13/14/18/20, `formal/invariants/invariants.md`)
-  over a **bounded abstraction**, and the **ordering model**
-  (`formal/tla/UvoOrdering.tla`) states **quorum-intersection safety** -- no two
-  distinct commitments both reach a quorum of `2f + 1` of `3f + 1` -- plus the
-  equivocation refusal, for one round over four nodes. Both are **regression
-  guards on the models, not refinement proofs of the Rust**, and neither models a
-  fork, a reorganisation or a confirmation depth. No invariant is marked
-  *proven*. The prototype's own equivocation guard is proved load-bearing by
+- **No machine-checked proof.** `formal/tla/` holds **four** bounded models - the
+  transition function (`UvoTransition`), the conflict rule and one ordering round
+  (`UvoOrdering`), the HotStuff **3-chain commit rule** (`UvoHotstuff`) and
+  partition behaviour (`UvoPartition`, NR-17..NR-19) - and none of them proves the
+  Rust refines any model. The **transition model** checks **twelve** of the twenty
+  invariants (INV-01/02/03/04/08/09/10/12/13/14/18/20,
+  `formal/invariants/invariants.md`) over a **bounded abstraction**; the **ordering
+  model** (`formal/tla/UvoOrdering.tla`) states **quorum-intersection safety** -- no
+  two distinct commitments both reach a quorum of `2f + 1` of `3f + 1` -- plus the
+  equivocation refusal, for one round over four nodes; and the **HotStuff model**
+  (`formal/tla/UvoHotstuff.tla`) checks that the direct 3-chain rule does not commit
+  two conflicting blocks over a bounded validator set. All are **regression guards
+  on the models, not refinement proofs of the Rust**, and none models a fork, a
+  reorganisation or a confirmation depth. No invariant is marked *proven*. The
+  prototype's own equivocation guard is proved load-bearing by
   `node scripts/check-net-guard.mjs` (its test fails when the guard is removed).
 - **Property and fuzz testing are shallow relative to a production system.** The
   property suite covers the codec (round-trip, single-byte mutation, agreement of
