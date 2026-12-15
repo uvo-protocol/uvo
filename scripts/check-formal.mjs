@@ -7,11 +7,13 @@
 // broken by the transition relation -- the model has regressed.
 //
 // It checks EVERY model in `formal/tla/` registered in MODELS below: today the
-// economic transition model `UvoTransition` and the single-round ordering model
-// `UvoOrdering`. It ALSO fails if a model's config INVARIANTS list is not exactly
-// the set the gate requires: TLC checks only what the config names, so deleting a
-// line would make the model check pass while checking LESS. That list is the
-// mutation guard -- remove an invariant from a config and the gate goes red.
+// economic transition model `UvoTransition`, the single-round ordering model
+// `UvoOrdering`, the HotStuff 3-chain commit model `UvoHotstuff` and the
+// partition-protection model `UvoPartition`. It ALSO fails if a model's config
+// INVARIANTS list is not exactly the set the gate requires: TLC checks only what
+// the config names, so deleting a line would make the model check pass while
+// checking LESS. That list is the mutation guard -- remove an invariant from a
+// config and the gate goes red.
 //
 // Each model is a bounded MODEL, not a refinement proof (see formal/tla/README.md):
 // passing this gate says the stated invariants hold over the reachable states of
@@ -82,6 +84,14 @@ const MODELS = [
   {
     module: "UvoOrdering",
     invariants: ["TypeOK", "Agreement", "NoSplitView", "QuorumAgreement"],
+  },
+  {
+    module: "UvoHotstuff",
+    invariants: ["TypeOK", "CommittedAgreement"],
+  },
+  {
+    module: "UvoPartition",
+    invariants: ["TypeOK", "NoTwoConflictingFinal"],
   },
 ];
 

@@ -2,7 +2,9 @@
 
 - **Date:** 2026-12-15 (updated from 2026-12-11)
 - **Files:** `formal/tla/UvoTransition.{tla,cfg}` (the economic transition model),
-  `formal/tla/UvoOrdering.{tla,cfg}` (the single-round ordering model)
+  `formal/tla/UvoOrdering.{tla,cfg}` (the single-round ordering model),
+  `formal/tla/UvoHotstuff.{tla,cfg}` (the HotStuff 3-chain commit model) and
+  `formal/tla/UvoPartition.{tla,cfg}` (the partition-protection model)
 - **Gate:** `node scripts/check-formal.mjs` (also the `formal` job in `.github/workflows/ci.yml`)
 
 This is what the bounded **models** check, and -- for each of the twenty
@@ -23,25 +25,38 @@ check-formal: UvoOrdering: config lists all 4 expected invariants.
 3885 states generated, 648 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 10.
 check-formal: UvoOrdering: PASS - TLC found no error; 648 distinct states.
-check-formal: PASS - 2 model(s) checked cleanly.
+check-formal: UvoHotstuff: config lists all 2 expected invariants.
+... Model checking completed. No error has been found.
+256472 states generated, 44560 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 22.
+check-formal: UvoHotstuff: PASS - TLC found no error; 44560 distinct states.
+check-formal: UvoPartition: config lists all 2 expected invariants.
+... Model checking completed. No error has been found.
+2484 states generated, 1236 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 6.
+check-formal: UvoPartition: PASS - TLC found no error; 1236 distinct states.
+check-formal: PASS - 4 model(s) checked cleanly.
 ```
 
-- **Distinct states:** UvoTransition 1620, UvoOrdering 648 (**MEASURED**, one run
-  each; TLC also reports 16519 / 3885 generated).
-- **Wall clock:** ~6 s for UvoTransition, <1 s for UvoOrdering (TLC alone), far
-  under the gate's per-model 12-min bound.
+- **Distinct states:** UvoTransition 1620, UvoOrdering 648, UvoHotstuff 44560,
+  UvoPartition 1236 (**MEASURED**, one run each; TLC also reports 16519 / 3885 /
+  256472 / 2484 generated).
+- **Wall clock:** ~6 s for UvoTransition, ~1 s each for the other three (TLC
+  alone), far under the gate's per-model 12-min bound.
 - **Exit code:** 0.
 
 The gate runs **every** model registered in its `MODELS` list (today
-`UvoTransition` and `UvoOrdering`), and fails if a config's `INVARIANTS` list is
-not exactly the set the script requires, so deleting an invariant from a config
-turns it red -- see the mutation evidence below.
+`UvoTransition`, `UvoOrdering`, `UvoHotstuff` and `UvoPartition`), and fails if a
+config's `INVARIANTS` list is not exactly the set the script requires, so deleting
+an invariant from a config turns it red -- see the mutation evidence below.
 
 To run TLC by hand (from `formal/tla/`):
 
 ```powershell
 java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoTransition.cfg UvoTransition.tla
 java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoOrdering.cfg UvoOrdering.tla
+java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoHotstuff.cfg UvoHotstuff.tla
+java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoPartition.cfg UvoPartition.tla
 ```
 
 ## Coverage of the twenty invariants
@@ -160,14 +175,122 @@ model message loss, asynchrony, view change, membership change or the HIDE
 envelope signatures, and the intersection argument is over the bounded model's
 reachable states, not a parametric proof for every `f`.
 
+## The HotStuff commit-rule model (`UvoHotstuff.tla`)
+
+`GD-0019` (2026-12-15) names the network layer's protocol: **HotStuff** (Yin,
+Malkhi, Reiter, Gueta and Abraham, PODC 2019), with the **direct 3-chain commit
+rule**, a QC of `2f + 1` of `3f + 1` votes, and the **state commitment** as the
+agreement value. `UvoHotstuff.tla` is the bounded TLA+ model of that commit RULE,
+over `n = 3f + 1 = 4` nodes (`f = 1`, quorum 3) and a depth-4 block tree.
+
+- A block carries a **QC** when at least `2f + 1 = 3` of the 4 nodes voted for it
+  (`QC(b) == qvotes[b] >= Quorum`). A node casts at most one vote at each height
+  (`Vote`; `TypeOK` carries the one-vote-per-height rule).
+- `Commit(b)` is the **direct 3-chain rule**: `b` is committed when `b`, a child
+  of `b`, and a grandchild of `b` EACH carry a QC.
+- The safety predicate is **`CommittedAgreement`**: no two blocks on conflicting
+  branches are both committed -- equivalently, any two committed blocks are
+  ancestor-related.
+
+**Why it holds (quorum intersection + one-vote-per-height).** Two quorums of
+`2f + 1` inside `3f + 1` must intersect (`2(2f+1) = 4f+2 > 3f+1`), and the shared
+node voted once at that height, so **at most one block per height can carry a
+QC**. A 3-chain occupies three consecutive heights; in this depth-4 tree every
+3-chain commit sits at height `<= 2`, so the height ranges of any two 3-chains
+overlap and the single-QC-per-height fact forces the two committed blocks to be
+ancestor-related.
+
+**Verdict and mutation evidence.** `CommittedAgreement` holds over the reachable
+states (**44560 distinct states, depth 22, VERIFIED**). Both the 3-chain depth and
+the quorum are load-bearing (each run edits a *copy*; the module on disk is
+byte-identical, `sha256 ab31d444...fab2`):
+
+| Mutation | Guard removed / weakened | TLC reports |
+|---|---|---|
+| 2-chain | drop the grandchild conjunct in `Commit` (`b` and its child only) | `Error: Invariant CommittedAgreement is violated.` |
+| quorum `f+1` | `Quorum == 2 * F + 1` -> `F + 1` | `Error: Invariant CommittedAgreement is violated.` |
+
+The 2-chain trace commits `{"bA", "dB"}` -- `bA` at height 1 (needing only its
+child `cA`'s QC) and `dB` at height 3 (needing only its child `eB`'s QC), two
+blocks on conflicting branches. The `f+1` trace commits `{"bA", "bB"}` -- two
+siblings at height 1, each gathering a 2-vote quorum from a disjoint half of the
+4 nodes.
+
+**Non-vacuity (VERIFIED).** A probe invariant `committed = {}` is reported
+violated, so a block IS reachable as committed; a probe
+`Cardinality(committed) <= 1` is reported violated, so a state with TWO committed
+blocks (both ancestor-related) is reachable. The predicate is not vacuous.
+
+**Honesty.** This is a bounded MODEL (`n = 4`), **not a proof for all `f`** and
+**not a refinement proof of the Rust**. It models the commit RULE, not the paper's
+full protocol: no message loss, re-ordering, asynchrony, view change, leader
+election, lock/unlock voting rule, pipelining, membership change, checkpointing,
+state-sync or liveness, and none of the HIDE signatures. `GD-0019` and
+`crates/uvo-hotstuff` say the same thing in their own words: the Rust crate is a
+deterministic model of the same rule, and neither is a running protocol.
+
+## The partition model (`UvoPartition.tla`)
+
+`spec/consensus/network.md` section 2.5 (**NR-17..NR-19**) requires that a domain
+with more than one writer MUST run an ordering layer whose safety holds under
+partition: no two conflicting successors of one parent MAY both be final.
+`UvoPartition.tla` is the bounded model of that finality RULE under a total
+partition, over `n = 3f + 1 = 4` nodes and one parent block with two different
+successors `s1` and `s2`.
+
+- The 4 nodes are split into two **partitions** (`partOf`); nodes in different
+  partitions cannot exchange votes, so each partition proposes one successor
+  (`prop`) and a node votes only for its own partition's proposal (`CastVote`).
+- A successor is **final** when at least `2f + 1 = 3` nodes voted for it
+  (`Finalize`).
+- The safety predicate is **`NoTwoConflictingFinal`**: at most one successor of
+  the parent is final.
+
+**Why it holds -- the partition hazard is closed by the quorum rule, not the
+transport.** A quorum for `s1` needs `2f + 1 = 3` nodes, likewise for `s2`; two
+quorums of 3 inside 4 must intersect (`2(2f+1) > 3f+1`), and a node votes once, so
+the shared node cannot have voted for both. Equivalently a partition cannot host
+two disjoint quorums (`3 + 3 = 6 > 4 = n`). The transport is not what makes this
+safe, and no transport can make a too-small quorum safe.
+
+**Verdict and mutation evidence.** `NoTwoConflictingFinal` holds over the reachable
+states (**1236 distinct states, depth 6, VERIFIED**). The quorum is load-bearing
+(the run edits a *copy*; the module on disk is byte-identical,
+`sha256 f48aaebd...eaa3`):
+
+| Mutation | Guard weakened | TLC reports |
+|---|---|---|
+| quorum `f+1` | `Quorum == 2 * F + 1` -> `F + 1` | `Error: Invariant NoTwoConflictingFinal is violated.` |
+
+The `f+1` trace reaches `final = {"s1", "s2"}`: partition 1 is `{n0, n1}`
+proposing `s1` and partition 2 is `{n2, n3}` proposing `s2`, and each gathers a
+2-vote quorum from its own half. **Non-vacuity (VERIFIED):** a probe invariant
+`final = {}` is reported violated, so a successor IS reachable as final.
+
+**Honesty.** This is a bounded MODEL (`n = 4`), **not a proof for all `f`**. It
+models the finality RULE under a total partition, **not a transport** and not a
+synchronisation protocol: no message loss within a partition, re-ordering,
+asynchrony, view change, leader election, partition healing/merging, membership
+change, time or the wall-clock prohibition (NR-19), the HIDE signatures or the
+commitment comparison of NR-14/NR-16. `GD-0019` records the same limitation.
+
 ## Mutation evidence for the gate itself
 
 The gate must go red when a listed invariant is removed from a config, not only
 when TLC finds a counterexample. `EXPECTED_INVARIANTS` (now the per-model
 `MODELS` list) enforces that: a config whose `INVARIANTS` list is not exactly the
 required set fails the gate ("missing:" / "unexpected:"). Removing a name from
-`UvoTransition.cfg` (or `UvoOrdering.cfg`) turns the run red before TLC even
-starts checking.
+`UvoTransition.cfg` (or `UvoOrdering.cfg`, `UvoHotstuff.cfg`, `UvoPartition.cfg`)
+turns the run red before TLC even starts checking.
+
+Every mutation above was driven by a **scratch harness that edits TEMP copies** of
+the modules; the repository `.tla` files are read but never written, and the
+harness records their `sha256` before and after and fails if they differ. The two
+new modules were unchanged across all six runs
+(`UvoHotstuff.tla` `sha256 ab31d444fb764cd615fa1b596cd9a57b48b233f03a8de1880ccfb8f1ccd1fab2`,
+`UvoPartition.tla` `sha256 f48aaebdc97b14300132ff995b5bee5a1705fc951aa84196ae1f8c840df0eaa3`,
+before and after, VERIFIED), and `node scripts/check-formal.mjs` re-ran green
+afterwards.
 
 ## A defect this round fixed: making INV-14 separable from INV-01
 

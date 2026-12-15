@@ -12,7 +12,11 @@ evidence** for the model.
 > Rust tests only (`crates/uvo-execution/tests/invariants.rs`,
 > `crates/uvo-format/tests/properties.rs`). `../tla/UvoOrdering.tla` additionally
 > checks three ordering predicates -- the quorum-intersection `QuorumAgreement`,
-> plus `Agreement` and `NoSplitView` (~648 states).
+> plus `Agreement` and `NoSplitView` (~648 states). `../tla/UvoHotstuff.tla`
+> checks the HotStuff direct-3-chain `CommittedAgreement` (~44560 states) and
+> `../tla/UvoPartition.tla` checks `NoTwoConflictingFinal` for partition
+> protection (NR-17..NR-19, ~1236 states). None of these carries an INV id; they
+> are the consensus-shape predicates, described at the end of this file.
 
 ## The predicates
 
@@ -173,3 +177,79 @@ vote-count the real `2f+1` threshold makes unreachable); the `Agreement` trace
 equivocates and then decides two conflicting values. All three are properties of
 the loopback prototype `crates/uvo-net`, not of the transition function, so they
 carry no INV id.
+
+## The HotStuff commit-rule predicate (`../tla/UvoHotstuff.tla`, not an INV id)
+
+`GD-0019` names the network layer's protocol HotStuff; this module models its
+**direct 3-chain commit rule**. Definitions (abridged):
+
+```
+QC(b)              == qvotes[b] >= Quorum          \* 2f+1 = 3 of 3f+1 = 4
+Commit(b)          == /\ QC(b)
+            /\ \E c \in Blocks : Parent[c] = b /\ QC(c)
+              /\ ( \E d \in Blocks : Parent[d] = c /\ QC(d) )
+CommittedAgreement == \A a, b \in committed : ~ Conflicting(a, b)
+```
+
+`Conflicting(a, b)` holds when `a` and `b` are distinct and neither is an ancestor
+of the other. `CommittedAgreement` = no two conflicting blocks are both committed
+= any two committed blocks are ancestor-related.
+
+**TLC verdict and mutation evidence** (each mutation runs on a *copy*; the module
+on disk is byte-identical, sha256 `ab31d444...fab2`):
+
+| Predicate | Guard mutated | TLC output observed |
+|---|---|---|
+| `CommittedAgreement` | `Commit`: drop the grandchild conjunct (a 2-chain) | `Error: Invariant CommittedAgreement is violated.` |
+| `CommittedAgreement` | `Quorum == 2 * F + 1` -> `F + 1` | `Error: Invariant CommittedAgreement is violated.` |
+
+The 2-chain trace commits `{"bA", "dB"}` (`bA` at height 1 with only its child's
+QC; `dB` at height 3 with only its child's QC) -- two conflicting branches. The
+`f+1` trace commits `{"bA", "bB"}`, two siblings each reaching a 2-vote quorum.
+**Non-vacuity (VERIFIED):** a probe `committed = {}` and a probe
+`Cardinality(committed) <= 1` are both reported violated, so committed blocks --
+including two at once -- are reachable.
+
+**Why it holds.** Quorum intersection + one-vote-per-height give "at most one
+block per height carries a QC"; a 3-chain spans three consecutive heights and, in
+the depth-4 tree, every 3-chain commit sits at height `<= 2`, so any two 3-chains
+overlap and the two committed blocks are ancestor-related.
+
+**Scope.** A bounded MODEL (`n = 4`, 44560 distinct states), **not a proof for all
+`f`** and **not a refinement proof** of `crates/uvo-hotstuff`; the commit RULE
+only, not the paper's full protocol (no message loss, asynchrony, view change,
+lock/unlock rule, pipelining or the HIDE signatures).
+
+## The partition predicate (`../tla/UvoPartition.tla`, not an INV id)
+
+UVO-0008 section 2.5 (**NR-17..NR-19**). Definitions (abridged):
+
+```
+VoteOf(n)             == prop[partOf[n]]                            \* a node votes its partition's proposal
+VotersFor(s)          == { n \in voted : VoteOf(n) = s }
+Finalize(s)           == Cardinality(VotersFor(s)) >= Quorum
+NoTwoConflictingFinal == \A a, b \in final : ~ Conflicting(a, b)
+```
+
+`s1` and `s2` are different successors of one parent, so they conflict.
+`NoTwoConflictingFinal` = at most one successor is final.
+
+**TLC verdict and mutation evidence** (mutation on a *copy*; the module is
+byte-identical, sha256 `f48aaebd...eaa3`):
+
+| Predicate | Guard mutated | TLC output observed |
+|---|---|---|
+| `NoTwoConflictingFinal` | `Quorum == 2 * F + 1` -> `F + 1` | `Error: Invariant NoTwoConflictingFinal is violated.` |
+
+The `f+1` trace reaches `final = {"s1", "s2"}` from partitions `{n0, n1}` and
+`{n2, n3}`, each a 2-vote quorum. **Non-vacuity (VERIFIED):** a probe
+`final = {}` is reported violated, so a successor is reachable as final.
+
+**Why it holds -- closed by the quorum rule, not the transport.** Two quorums of
+`2f+1 = 3` inside `3f+1 = 4` must intersect, and a node votes once, so a partition
+cannot host two disjoint quorums (`3 + 3 = 6 > 4 = n`).
+
+**Scope.** A bounded MODEL (`n = 4`, 1236 distinct states), **not a proof for all
+`f`**; the finality RULE under a total partition, **not a transport** (no message
+loss within a partition, asynchrony, partition healing, time or the commitment
+comparison of NR-14/NR-16).

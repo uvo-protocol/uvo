@@ -1,6 +1,6 @@
 # UVO formal model (`formal/tla/`)
 
-Two small, bounded **TLA+** models, checked by TLC:
+Four small, bounded **TLA+** models, checked by TLC:
 
 - `UvoTransition.tla` -- a model of the UVO economic transition function
   `F(S, T) = S'`, the part of the protocol implemented in
@@ -14,9 +14,18 @@ Two small, bounded **TLA+** models, checked by TLC:
   nodes voted for it, and a round whose leader equivocated is refused. It states
   the **quorum-intersection** safety `QuorumAgreement` (no two distinct values are
   both committed) plus `Agreement` and `NoSplitView`.
+- `UvoHotstuff.tla` -- a model of the **HotStuff direct 3-chain commit rule**
+  (`GD-0019`): a block (`QC`) needs a `2f+1`-of-`3f+1` quorum of votes, and a
+  block is **committed** when it, its child and its grandchild each carry a QC.
+  It states `CommittedAgreement` (no two blocks on conflicting branches are both
+  committed).
+- `UvoPartition.tla` -- a model of **partition protection** (UVO-0008
+  NR-17..NR-19): two partitions cannot communicate, each reaches a quorum for a
+  different successor of one parent, and `NoTwoConflictingFinal` states that at
+  most one successor is final -- closed by the **quorum rule**, not the transport.
 
 > **These are MODELS, not proofs.** TLC checks the stated predicates over every
-> reachable state of the *abstractions* below. Neither model proves that the Rust
+> reachable state of the *abstractions* below. None of them proves that the Rust
 > refines it, and `UvoTransition` does **not** model cryptography, money
 > precision, the HIDE identity log, lock/lease/loan expiry (there is no clock),
 > mandate expiry or scope, or multi-owner transfers. The precise scope is in
@@ -30,6 +39,10 @@ Two small, bounded **TLA+** models, checked by TLC:
 | `UvoTransition.cfg` | its TLC config: the specification and the invariant list |
 | `UvoOrdering.tla` | the ordering module: state, `Init`, `Next`, `Spec`, `QuorumAgreement`, `Agreement`, `NoSplitView` |
 | `UvoOrdering.cfg` | its TLC config |
+| `UvoHotstuff.tla` | the HotStuff commit module: the block tree, the QC quorum, the 3-chain commit rule, `CommittedAgreement` |
+| `UvoHotstuff.cfg` | its TLC config |
+| `UvoPartition.tla` | the partition module: partitions, per-partition proposals and votes, `NoTwoConflictingFinal` |
+| `UvoPartition.cfg` | its TLC config |
 | `README.md` | this file |
 | `../invariants/invariants.md` | the invariants, cross-referenced to INV ids and Rust tests |
 
@@ -43,6 +56,8 @@ curl.exe -L -o ..\..\.copilot-tmp\tla2tools.jar https://github.com/tlaplus/tlapl
 cd formal\tla
 java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoTransition.cfg UvoTransition.tla
 java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoOrdering.cfg UvoOrdering.tla
+java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoHotstuff.cfg UvoHotstuff.tla
+java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoPartition.cfg UvoPartition.tla
 ```
 
 A clean run of `UvoTransition` ends with:
@@ -61,17 +76,26 @@ Model checking completed. No error has been found.
 The depth of the complete state graph search is 10.
 ```
 
+and clean runs of the two newer models with:
+
+```
+Model checking completed. No error has been found.
+256472 states generated, 44560 distinct states found, 0 states left on queue.   (UvoHotstuff, depth 22)
+Model checking completed. No error has been found.
+2484 states generated, 1236 distinct states found, 0 states left on queue.      (UvoPartition, depth 6)
+```
+
 (The state counts drift by a few between runs.) A violation prints a concrete
 counterexample trace and stops. Java 11 or newer is required. The checks are
 finite because every set a model draws from is a definition inside the module.
 
-Both checks run as one blocking CI gate: the `formal` job in
+All four checks run as one blocking CI gate: the `formal` job in
 `.github/workflows/ci.yml` runs `node scripts/check-formal.mjs`. That script
 locates `tla2tools.jar` (an explicit `$UVO_TLA2TOOLS_JAR`, then
 `.copilot-tmp/tla2tools.jar`, then a per-machine cache it downloads into
 otherwise), copies each module and config into a temporary directory -- so TLC's
-`states/` metadata never dirties the tree -- and fails (exit 1) unless **both**
-models report `No error has been found.` and `0 states left on queue.` It ALSO
+`states/` metadata never dirties the tree -- and fails (exit 1) unless **every**
+model reports `No error has been found.` and `0 states left on queue.` It ALSO
 fails if a config's `INVARIANTS` list is not exactly the set of names the script
 requires, so deleting an invariant from a config cannot silently weaken the
 check.
@@ -222,6 +246,68 @@ module, the module on disk left byte-identical):
 `crates/uvo-net/src/sim.rs` implements both checks; that crate's docs state
 exactly what it does and does not guarantee.
 
+## The HotStuff commit-rule model (`UvoHotstuff.tla`)
+
+`GD-0019` (2026-12-15) names the network layer's protocol: **HotStuff** (Yin,
+Malkhi, Reiter, Gueta and Abraham, PODC 2019), with the **direct 3-chain commit
+rule**, a QC of `2f + 1` of `3f + 1` votes and the **state commitment** as the
+agreement value. This module models that commit RULE over `n = 3f + 1 = 4` nodes
+(`f = 1`, a quorum of `2f + 1 = 3`) and a depth-4 block tree.
+
+- `QC(b)` -- block `b` carries a **quorum certificate** when `qvotes[b] >= 2f+1`.
+  `Vote(b)` grows the count, bounded at the quorum, and honours
+  **one-vote-per-height** (`OneVotePerHeight`, maintained by `Vote` and checked by
+  `TypeOK`): the votes any height's blocks gather never exceed the `n = 4` nodes.
+- `Commit(b)` -- the **direct 3-chain rule**: `b` is committed when `b`, a child of
+  `b`, and a grandchild of `b` EACH carry a QC.
+
+`CommittedAgreement` = no two blocks on conflicting branches are both committed.
+It follows from **quorum intersection + one-vote-per-height**: two quorums of
+`2f+1` inside `3f+1` must intersect (`2(2f+1) = 4f+2 > 3f+1`), and the shared node
+voted once at that height, so **at most one block per height carries a QC**. A
+3-chain occupies three consecutive heights, and in this depth-4 tree every 3-chain
+commit sits at height `<= 2`, so any two 3-chains' height ranges overlap and the
+two committed blocks are forced to be ancestor-related.
+
+It holds (**44560 distinct states, depth 22**). The 3-chain depth and the quorum
+are each **load-bearing** (each mutation runs on a *copy* of the module, the
+module on disk left byte-identical):
+
+- Drop the grandchild conjunct from `Commit` (a 2-chain rule): TLC reports
+  `Error: Invariant CommittedAgreement is violated.` -- the trace commits `bA`
+  (height 1, only its child `cA`'s QC) and `dB` (height 3, only its child `eB`'s
+  QC), two blocks on conflicting branches.
+- Weaken the quorum (`Quorum == F + 1`): TLC reports
+  `Error: Invariant CommittedAgreement is violated.` -- the trace commits two
+  siblings `bA` and `bB` at height 1, each from a disjoint half of the 4 nodes.
+
+`crates/uvo-hotstuff` is the deterministic Rust model of the same rule; neither it
+nor this module is a running consensus protocol.
+
+## The partition model (`UvoPartition.tla`)
+
+UVO-0008 section 2.5 (**NR-17..NR-19**) requires an ordering layer whose safety
+holds under partition: no two conflicting successors of one parent MAY both be
+final. This module models that finality RULE over `n = 3f + 1 = 4` nodes and one
+parent block with two different successors `s1` and `s2`.
+
+- `partOf` splits the 4 nodes into two **partitions**; nodes in different
+  partitions cannot exchange votes, so each partition proposes one successor
+  (`prop`) and `CastVote` lets a node vote only for its own partition's proposal.
+- `Finalize(s)` marks a successor **final** once `Cardinality(VotersFor(s)) >= 2f+1`.
+
+`NoTwoConflictingFinal` = at most one successor of the parent is final. It holds
+**by the quorum rule, not the transport**: a quorum for `s1` and one for `s2` are
+each `2f+1 = 3` nodes, two quorums of 3 inside 4 must intersect, and a node votes
+once -- so a partition cannot host two disjoint quorums (`3 + 3 = 6 > 4 = n`).
+
+It holds (**1236 distinct states, depth 6**). Weaken the quorum
+(`Quorum == F + 1`) and TLC reports
+`Error: Invariant NoTwoConflictingFinal is violated.` -- the trace reaches
+`final = {"s1", "s2"}` from partitions `{n0, n1}` and `{n2, n3}`, each a 2-vote
+quorum. The mutation runs on a *copy* of the module, the module on disk left
+byte-identical.
+
 ## Bounds
 
 The constants are definitions inside each module, deliberately tiny: 2 assets
@@ -229,7 +315,10 @@ The constants are definitions inside each module, deliberately tiny: 2 assets
 2 object slots, 3 transaction ids, `MaxOut = 2`, `MandateLimit = 0`, 2 domains
 and 2 roots. The reachable graph of `UvoTransition` is **1620 distinct states at
 depth 4**; that of `UvoOrdering` is 648 at depth 10 (4 nodes, 2 values, one vote
-phase) -- small on purpose: the models show that the *guards* imply the
+phase); that of `UvoHotstuff` is 44560 at depth 22 (4 nodes, 8 blocks over 5
+heights, the vote count per block capped at the quorum); and that of
+`UvoPartition` is 1236 at depth 6 (4 nodes, 2 partitions, 2 successors, one vote
+per node) -- small on purpose: the models show that the *guards* imply the
 invariants, not that a large space was searched.
 
 - **`Amounts = {1}` and `MandateLimit = 0` are deliberate.** With a singleton
@@ -268,6 +357,20 @@ invariants, not that a large space was searched.
   message loss, re-ordering, asynchrony, view change, membership change or the
   HIDE envelope signatures, and the intersection argument here is over the
   reachable states of the bounded model, not a parametric proof for every `f`.
+- **The HotStuff model is the commit RULE, not the protocol.** `UvoHotstuff.tla`
+  models the direct 3-chain rule over a bounded block tree; it is **not the
+  paper's full safety/liveness proof**, and it does not model message loss,
+  re-ordering, asynchrony, view change, leader election, the lock/unlock voting
+  rule, pipelining, membership change, checkpointing/state-sync or the HIDE
+  signatures. The intersection argument is over the reachable states of the
+  `n = 4` model, **not a parametric proof for every `f`**, and it is not a
+  refinement proof of `crates/uvo-hotstuff`.
+- **The partition model is the finality RULE, not a transport.** `UvoPartition.tla`
+  shows the partition hazard is closed by the *quorum rule* over a total
+  partition; it does not model message loss within a partition, re-ordering,
+  asynchrony, partition healing/merging, membership change, time (NR-19's
+  wall-clock prohibition) or the commitment comparison of NR-14/NR-16, and it is
+  not a parametric proof for every `f`.
 
 ## A modelling lesson recorded here
 
