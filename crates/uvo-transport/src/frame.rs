@@ -257,7 +257,16 @@ fn scan_item(bytes: &[u8], start: usize, depth: usize) -> Result<usize, Refusal>
             Ok(cursor)
         }
         // Map: bounded by MAX_ITEMS; keys must be strictly ascending.
-        5 => scan_map(bytes, pos, value, depth),
+        5 => {
+            if value > MAX_FRAME_ITEMS {
+                return Err(Refusal::R6ResourceBound {
+                    bound: Bound::Items,
+                    limit: MAX_FRAME_ITEMS,
+                    found: value,
+                });
+            }
+            scan_map(bytes, pos, value, depth)
+        }
         // Tag: only tag 2 (a positive bignum) is allowed.
         6 => scan_tag(bytes, pos, value),
         // Boolean and null are the only simple values; floats are forbidden.

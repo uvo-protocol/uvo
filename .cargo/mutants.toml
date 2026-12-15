@@ -42,6 +42,24 @@
 # refusal). Both carry frozen-value tests -- `crates/uvo-net/tests/ordering.rs`
 # and `crates/uvo-escrow/tests/escrow.rs` -- including the seeded simulator
 # digest, so a changed bound or branch makes a test fail rather than pass.
+#
+# The 2026-12-15 WP-7 round added the two NETWORK crates, and this scope grew
+# with them -- the addition is the point, because for one round they were built,
+# tested and NOT covered here while nothing said so (`check-mutant-scope.mjs` now
+# refuses a silent omission, and `scripts/lib/mutant-list.mjs` says how).
+#
+#   * `crates/uvo-hotstuff`: the direct 3-chain commit rule. Its first sweep over
+#     75 mutants reported 20 survivors -- nine inside `ChainStore::deepest_chain_root`,
+#     the function that decides WHICH 3-chain commits -- and six tests
+#     (`tests/` in that crate) brought it to 2, both provably equivalent (below).
+#   * `crates/uvo-transport`: the conforming-peer foundation. 239 mutants over its
+#     seven LIBRARY modules; `tests/refusals.rs` (one test per UVO-0008 §3 row) and
+#     `tests/surface.rs` (every wire type's exact encoding, every accessor, every
+#     scanner bound measured AT the bound) pin them.
+#   * Its `src/bin/net-refusals.rs` is deliberately NOT named: it is the vector
+#     RUNNER, the thing that builds the fixtures the refusal tests assert against.
+#     Measured with it in the scope: 264 mutants, and all 24 of the extra ones
+#     survived -- killing them would have meant writing tests for the test runner.
 examine_globs = [
   "crates/uvo-execution/src/lib.rs",
   "crates/uvo-types/src/lib.rs",
@@ -58,6 +76,14 @@ examine_globs = [
   "crates/uvo-accounting/src/lib.rs",
   "crates/uvo-net/src/lib.rs",
   "crates/uvo-escrow/src/lib.rs",
+  "crates/uvo-hotstuff/src/lib.rs",
+  "crates/uvo-transport/src/lib.rs",
+  "crates/uvo-transport/src/refusal.rs",
+  "crates/uvo-transport/src/frame.rs",
+  "crates/uvo-transport/src/auth.rs",
+  "crates/uvo-transport/src/sync.rs",
+  "crates/uvo-transport/src/discovery.rs",
+  "crates/uvo-transport/src/peer.rs",
   "apps/uvo-cli/src/main.rs",
   "apps/uvo-cli/src/genesis.rs",
   "apps/uvo-cli/src/conformance.rs",
@@ -76,6 +102,51 @@ examine_globs = [
 #     constant `SUITE_HYBRID_ED25519_ML_DSA_65`, whose value IS 1, so returning
 #     the literal 1 is the same function. (`with 0` is a real change and is
 #     caught.)
+#   * The two `replace > with >=` mutants in `ChainStore::deepest_chain_root`
+#     (`crates/uvo-hotstuff/src/lib.rs`, the height and the digest comparison of
+#     the `better` clause). `better` is `c.height > best.height || (c.height ==
+#     best.height && c.digest > best.digest)`, so a candidate the `>=` accepts
+#     while `>` refuses is at the SAME height as the current best, where the
+#     `||` clause already decides by digest; the block map is a `BTreeMap` walked
+#     in ascending digest order, so the fold ends on the greatest digest among
+#     the greatest height either way. The `>` mutants that DO change the winner
+#     (`with ==`, `with <`) are caught by `the_commit_rule_prefers_the_greater_height`.
+#   * `replace | with ^ in read_be` (`crates/uvo-transport/src/frame.rs`): the
+#     accumulator is `(value << 8) | byte`, and a left shift by eight leaves the
+#     low eight bits zero while `byte` sets nothing above them, so OR and XOR
+#     agree for every input. The digits are pinned separately by
+#     `the_scanner_accepts_every_shortest_integer_form`, which reads values back
+#     across all four integer widths.
+#   * `replace Frame::is_empty -> bool with false` (`crates/uvo-transport/src/frame.rs`):
+#     a `Frame` has exactly one constructor, `frame::encode`, which writes one
+#     canonical value, and the field is private with no `Decode`, so no `Frame` a
+#     caller can hold is ever empty - the constant `false` agrees with
+#     `self.0.is_empty()` on every reachable value. The `with true` mutant IS a
+#     difference and is caught by `a_frame_reports_its_own_bytes`, which also pins
+#     `len`.
+#   * `delete match arm 1 in scan_item` (`crates/uvo-transport/src/frame.rs`): the
+#     arm serves major type 1 (a negative integer) and returns
+#     `Refusal::R4NotCanonical { offset: start }`; the match's own fallback arm
+#     returns THE SAME value for the same input, so deleting the arm cannot change
+#     any refusal a caller sees. The rule it states - a negative integer is refused
+#     as non-canonical, not as a codec defect - is pinned by
+#     `the_scanner_refuses_each_malformed_form_apart`, which asserts that exact
+#     variant for `0x20` (and the fallback arm is unreachable for every other
+#     major type, since `initial >> 5` is always 0..=7).
+#   * ONE arithmetic mutant in `bignum_head`'s arm 27: `head + 9`, the payload
+#     offset, weakened to `*` (`crates/uvo-transport/src/frame.rs`). That arm reads
+#     an 8-byte length, which the shortest-form rule forces above `u32::MAX`, so
+#     the declared length ALWAYS exceeds `MAX_FRAME_BYTES` and the byte bound
+#     refuses the bignum before the payload offset can be observed; the mutant and
+#     the original therefore produce the same refusal for every frame that can
+#     exist. The arm's OTHER arithmetic mutants are observable and are deliberately
+#     NOT excluded: `head + 9` weakened to `-` underflows for `head = 0` and
+#     panics, and both weakenings of the READ offset (`head + 1` to `-` and to `*`)
+#     are killed by `a_bignum_head_is_read_in_every_length_width`, which asserts
+#     `R4NotCanonical { offset: 2 }` for the truncated `c2 58` - the read offset
+#     becomes visible long before the byte bound is consulted. That same test kills
+#     the arm's shortness rule and its `delete match arm 27`, reporting
+#     `R6ResourceBound { found: u64::MAX }` for `0xc2 0x5b ff..ff`.
 #
 # Nothing in `write_head`'s or `bool`'s behaviour is left unpinned by excluding
 # these: the exhaustively tested header boundaries (see
@@ -100,6 +171,12 @@ exclude_re = [
   'replace \| with \^ in Encoder::write_head',
   'replace \| with \^ in Encoder::bool',
   'replace <impl SignatureVerifier for HybridVerifier>::algorithm -> u16 with 1',
+  '^crates/uvo-hotstuff/src/lib\.rs:470:38: replace > with >=',
+  '^crates/uvo-hotstuff/src/lib\.rs:471:74: replace > with >=',
+  'replace \| with \^ in read_be',
+  '^crates/uvo-transport/src/frame\.rs:67:9: replace Frame::is_empty -> bool with false',
+  '^crates/uvo-transport/src/frame\.rs:224:9: delete match arm 1 in scan_item',
+  '^crates/uvo-transport/src/frame\.rs:406:22: replace \+ with \*',
 ]
 
 # Write the generated report under /target/, which the repository already

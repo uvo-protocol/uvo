@@ -29,7 +29,7 @@
 //   0  the scope matches the record (count, and the digest when the record has one)
 //   1  the scope drifted from the record
 //   2  the record or the mutant list could not be read / produced
-import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,7 +37,7 @@ import { parseArgs } from "node:util";
 // The list is defined once, in scripts/lib/mutant-list.mjs, and imported here and
 // by `check-mutation-doc.mjs --from-target`: the two must agree on it exactly, and
 // a "kept in sync by hand" comment already failed once.
-import { listFromCargo, listFromFile, summarise } from "./lib/mutant-list.mjs";
+import { listFromCargo, listFromFile, scopeProblems, summarise } from "./lib/mutant-list.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -92,6 +92,23 @@ function compare(recordPath, listFile) {
   return { record, current, findings, digestChecked: typeof record.scopeDigest === "string" };
 }
 
+// The scope's OWN content, as opposed to the numbers derived from it: every crate
+// under `crates/` must be named or explicitly gapped, and no glob may point at a
+// runner binary or a test. `scopeProblems` is pure; this only feeds it the text
+// and the directory listing. Returns `[]` (with a finding) when the config cannot
+// be read, so a missing config is reported rather than silently skipped.
+function configFindings() {
+  const configPath = join(repoRoot, ".cargo", "mutants.toml");
+  if (!existsSync(configPath)) return [`cannot read the scope config at ${configPath}`];
+  const cratesDir = join(repoRoot, "crates");
+  const crateDirs = existsSync(cratesDir)
+    ? readdirSync(cratesDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && existsSync(join(cratesDir, entry.name, "Cargo.toml")))
+        .map((entry) => `crates/${entry.name}`)
+    : [];
+  return scopeProblems(readFileSync(configPath, "utf8"), crateDirs);
+}
+
 function selfTest() {
   const problems = [];
   const dir = mkdtempSync(join(tmpdir(), "uvo-mutant-scope-"));
@@ -131,9 +148,44 @@ function selfTest() {
     if (noDigestRun.findings?.length !== 0) problems.push("a count-only record with the right count fired");
     if (noDigestRun.digestChecked !== false) problems.push("a count-only record claimed to check a digest");
 
+    // --- the scope config itself: the crates it names, and what it must not ---
+    const scopeOf = (globs, gapLines = []) =>
+      ["examine_globs = [", ...globs.map((glob) => `  "${glob}",`), "]", ...gapLines].join("\n");
+    const twoCrates = ["crates/uvo-format", "crates/uvo-net"];
+
+    if (scopeProblems(scopeOf(["crates/uvo-format/src/lib.rs", "crates/uvo-net/src/lib.rs"]), twoCrates).length !== 0) {
+      problems.push("a scope naming every crate reported a finding");
+    }
+    if (
+      !scopeProblems(scopeOf(["crates/uvo-format/src/lib.rs"]), twoCrates).some((finding) =>
+        finding.includes("does not name crates/uvo-net"),
+      )
+    ) {
+      problems.push("a crate missing from the scope was not reported");
+    }
+    // An omission is allowed when it is STATED - that is the whole point.
+    if (
+      scopeProblems(scopeOf(["crates/uvo-format/src/lib.rs"], ["# scope-gap: crates/uvo-net - not built yet"]), twoCrates)
+        .length !== 0
+    ) {
+      problems.push("a documented scope-gap was reported as a problem");
+    }
+    if (
+      !scopeProblems(scopeOf(["crates/uvo-format/src/lib.rs", "crates/uvo-net/src/bin/runner.rs"]), twoCrates).some(
+        (finding) => finding.includes("runner binary or a test is the oracle"),
+      )
+    ) {
+      problems.push("a runner binary named by the scope was not reported");
+    }
+    if (!scopeProblems(scopeOf(["crates/uvo-format/src/lib.rs", "crates/uvo-net/tests/ordering.rs"]), twoCrates).some(
+      (finding) => finding.includes("runner binary or a test is the oracle"),
+    )) {
+      problems.push("a test named by the scope was not reported");
+    }
+
     if (problems.length === 0) {
       console.log(
-        "check-mutant-scope: PASS - self-test clean (4 fixtures: agreement, a count behind, a same-size rename, a count-only record)",
+        "check-mutant-scope: PASS - self-test clean (9 fixtures: agreement, a count behind, a same-size rename, a count-only record, and 5 for the scope config's own content)",
       );
       process.exit(0);
     }
@@ -156,6 +208,7 @@ if (outcome.error) {
   }
   process.exit(2);
 }
+if (!outcome.error) outcome.findings.push(...configFindings());
 
 if (values.json) {
   console.log(

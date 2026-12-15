@@ -72,4 +72,64 @@ export function summariseFromFile(path) {
   return summarise(listFromFile(path));
 }
 
+/**
+ * The findings in the scope CONFIG itself, given the crate directories the
+ * repository holds. Pure, so the self-test drives it with fixtures.
+ *
+ * The class this closes was measured on 2026-12-15: two crates had just been
+ * added to `crates/`, and `.cargo/mutants.toml` did not name either of them.
+ * Nothing said so - the count still matched the record, because both sides had
+ * agreed to leave them out - and the repository's own sentence "mutation testing
+ * covers the workspace at 100 %" was read by anyone as covering the new code.
+ * An omission is defensible; a SILENT omission is not, so the config must either
+ * name the crate or carry a `scope-gap: crates/<name> - <reason>` line for it.
+ *
+ * The second check is the other half of the same rule: no glob may point into
+ * `src/bin/` or `tests/`. A test is the oracle a mutant has to satisfy, and the
+ * runner binaries build the fixtures the tests read; mutating either produces
+ * survivors by construction. Measured on `crates/uvo-transport`: 264 mutants with
+ * its vector runner included, 240 without it - the 24 in the runner were all
+ * survivors, and killing them would have meant testing the test harness.
+ *
+ * @param {string} configText the text of `.cargo/mutants.toml`
+ * @param {string[]} crateDirs repository-relative crate directories, e.g. `crates/uvo-format`
+ * @returns {string[]} one finding per problem, in a stable order
+ */
+export function scopeProblems(configText, crateDirs) {
+  const findings = [];
+  const block = /examine_globs\s*=\s*\[([\s\S]*?)\]/.exec(configText);
+  if (block === null) {
+    return ["the scope config carries no `examine_globs` block"];
+  }
+  const globs = [...block[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  if (globs.length === 0) {
+    return ["the scope config's `examine_globs` is empty"];
+  }
+
+  for (const glob of globs) {
+    if (/(^|\/)(src\/bin|tests)\//.test(glob)) {
+      findings.push(
+        `the scope names ${glob}: a runner binary or a test is the oracle, not a rule, so its mutants cannot be killed`,
+      );
+    }
+  }
+
+  const declared = new Map(
+    [...configText.matchAll(/^\s*#\s*scope-gap:\s*(crates\/[\w-]+)\s*-\s*(\S.+)$/gm)].map(
+      (match) => [match[1], match[2].trim()],
+    ),
+  );
+  for (const crate of [...crateDirs].sort()) {
+    if (globs.some((glob) => glob.startsWith(`${crate}/`))) continue;
+    if (declared.has(crate)) continue;
+    findings.push(
+      `the scope does not name ${crate}, and no \`# scope-gap: ${crate} - <reason>\` line says why`,
+    );
+  }
+  for (const [crate, reason] of declared) {
+    if (reason.length === 0) findings.push(`the scope-gap line for ${crate} gives no reason`);
+  }
+  return findings;
+}
+
 export { existsSync };

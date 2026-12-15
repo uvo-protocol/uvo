@@ -77,6 +77,15 @@ now pinned by `the_unsigned_walk_enforces_the_validity_window` in
 `crates/uvo-authority/tests/mutation_coverage.rs`, so a `valid_from` boundary is
 observable where the previous test used `valid_from = 0`.
 
+**Scope widened the same day.** The run above is the 18-file scope this
+measurement was taken over. Later on 2026-12-15 the two network crates
+(`uvo-hotstuff`, `uvo-transport`) were added to `.cargo/mutants.toml` and the
+gate was re-run over 26 files; the record now carrying those totals is
+`docs/mutation-latest.json`, stated in `docs/limitations.md` and pinned by
+`scripts/check-mutant-scope.mjs`, which refuses a crate that is neither examined
+nor explicitly excused. The numbers in this section are the measurement of the
+scope as it stood when it was taken and are deliberately left as they were.
+
 ## What these numbers do NOT establish
 
 - **No security proof.** The benchmark measures the engine's in-memory cost; the
