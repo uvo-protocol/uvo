@@ -117,7 +117,7 @@ Each readiness input, as an exact path.
 - **Build and test commands** — `cargo test --workspace`; `cargo run -p uvo-cli -- genesis`;
   `cargo run -p uvo-cli -- conformance run`; `node conformance/harness/run.mjs --require-complete`.
 - **Our own mutation result** — `docs/mutation-testing.md`. It records a coverage metric over the **tests**,
-  not a correctness claim: 1142 mutants generated over 18 files, 0 survivors, with **two documented
+  not a correctness claim: 1150 mutants generated over 18 files, 0 survivors, with **two documented
   exclusion categories** (provably equivalent mutants, and mutants unreachable on the platform that runs the
   gate). The scope is pinned by `.cargo/mutants.toml`.
 - **Invariant status** — `docs/invariants-status.md` (every invariant is `tested`, **none** `proven`).

@@ -157,30 +157,31 @@ copies the recorder names, then let the guards agree. A numbers change that
 skips the transcription fails `check-mutation-doc.mjs`; a scope change that skips
 the run fails `check-mutant-scope.mjs`.
 
-## Latest measured result -- 2026-12-13 (green)
+## Latest measured result -- 2026-12-15 (green)
 
 Command -- the gate, exactly as the wrapper runs it:
 
   node scripts/check-mutants.mjs
 
 Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
-`target` directory. Runtime: **48m for the whole 18-file scope** (on a loaded
-development machine, with other agents building beside it). Source: a local gate run
-on 2026-12-13 -- the same numbers the machine-readable record
+`target` directory, `-j 8`. Runtime: **16m for the whole 18-file scope** (on a loaded
+development machine, with other agents building beside it; the serial run of the same
+scope takes about an hour). Source: a local gate run
+on 2026-12-15 -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
 this section against.
 
 Summary line (verbatim):
 
-  1142 mutants tested in 48m: 998 caught, 144 unviable
+  1150 mutants tested in 16m: 1002 caught, 148 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 1142
-    caught    : 998
+    generated : 1150
+    caught    : 1002
     missed    : 0
-    unviable  : 144
+    unviable  : 148
     timeout   : 0
 
   check-mutants: PASS - every generated mutant was caught.
@@ -188,14 +189,14 @@ The wrapper's own summary (verbatim), and its exit status:
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 1142  | mutants the tool created from the 18 files in the scope           |
-| caught    | 998   | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 1150  | mutants the tool created from the 18 files in the scope           |
+| caught    | 1002  | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
-| unviable  | 144   | the mutated code did not compile (not a test-quality signal)      |
+| unviable  | 148   | the mutated code did not compile (not a test-quality signal)      |
 | timeout   | 0     | no mutant exceeded the 120 s bound                                |
 
-Mutation score (caught / viable mutants) = **998 / 998 = 100 %**. Counting the
-144 unviable mutants as generated code, 998 / 1142 = 87.4 % of all mutants
+Mutation score (caught / viable mutants) = **1002 / 1002 = 100 %**. Counting the
+148 unviable mutants as generated code, 1002 / 1150 = 87.1 % of all mutants
 were caught.
 
 The unviable mutants are all the same mutator family -- "replace the body
@@ -320,7 +321,7 @@ totals, each from its own run:
 | 5 | + `uvo-hide`, the CLI | 109 | 88 | 21 | 0 |
 | 6 | + `uvo-sim`, `uvo-accounting` (the economic engine) | 237 | 210 | 27 | 0 |
 | 7 | + `uvo-net`, `uvo-escrow` (the programme crates) | 73 | 47 | 26 | 0 |
-| all | the 18 files, the gate itself | 1142 | 998 | 144 | 0 |
+| all | the 18 files, the gate itself | 1150 | 1002 | 148 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever

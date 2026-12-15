@@ -23,6 +23,11 @@
 //     that is smaller than the record came from a filtered run (`-F apps/uvo-cli`,
 //     the documented pre-push check) or from a run that was interrupted; it is
 //     named and skipped rather than reported as drift;
+//   * a file the record's scope covers (an `.cargo/mutants.toml` `examine_globs`
+//     entry) changed between the recorded commit and HEAD -- so the recorded
+//     numbers describe a tree the scope no longer matches. Added 2026-12-15:
+//     `crates/uvo-hide/src/lib.rs` changed in `258c0ab`, a commit AFTER the
+//     recorded `4666f34`, and the ancestry check alone stayed silent;
 //   * the same totals, stated in prose in `docs/limitations.md`,
 //     `docs/README.md` and the site's hand-maintained copy of the limitations
 //     page, disagree with the record (those three DID drift: they still said
@@ -31,6 +36,7 @@
 // Usage:
 //   node scripts/check-mutation-doc.mjs
 //   node scripts/check-mutation-doc.mjs --from-target --runtime 34m --source "local run"
+//   node scripts/check-mutation-doc.mjs --self-test
 //
 // `--from-target` records a finished local run: it reads the report the gate
 // wrapper left in `target/mutants.out/` and rewrites `docs/mutation-latest.json`.
@@ -94,6 +100,29 @@ function scopeFiles() {
   return entries;
 }
 
+/**
+ * One `examine_globs` line as a git pathspec. `scopeFiles()` returns each line as it
+ * appears in `.cargo/mutants.toml` -- quoted and comma-terminated, e.g.
+ * `"crates/uvo-hide/src/lib.rs",` -- and that string is NOT a pathspec git can match.
+ * Pure, so the self-test proves the unquoting rather than trusting it.
+ */
+function scopePath(entry) {
+  const match = /^"(.*)"\s*,?\s*$/.exec(entry.trim());
+  return match ? match[1] : entry.trim();
+}
+
+/**
+ * Which of the scope's entries changed between the recorded commit and HEAD, and how
+ * many entries were examined at all. `changed` answers "did this path move since the
+ * recorded commit?" so the self-test can drive this with fixtures and no repository.
+ * The examined count is the population floor: a run over zero entries proves nothing,
+ * and the caller reports it rather than passing vacuously.
+ */
+function scopeDrift(entries, changed) {
+  const drifted = entries.filter((entry) => changed(entry));
+  return { checked: entries.length, drifted };
+}
+
 /** Every statement of the numbers in the document, or null when it is gone. */
 function numbersFromDoc(text) {
   const summary = /^[ \t]*generated\s*:\s*(\d+)\s*$\n^[ \t]*caught\s*:\s*(\d+)\s*$\n^[ \t]*missed\s*:\s*(\d+)\s*$\n^[ \t]*unviable\s*:\s*(\d+)\s*$\n^[ \t]*timeout\s*:\s*(\d+)\s*$/m.exec(
@@ -141,6 +170,70 @@ function flagValue(name) {
   const index = process.argv.indexOf(name);
   return index === -1 ? null : process.argv[index + 1];
 }
+
+// ---------------------------------------------------------------------------
+// Self-test: the scope-drift check fires when it should, and is not vacuous
+// ---------------------------------------------------------------------------
+function selfTest() {
+  const problems = [];
+  // The population floor: an all-but-empty fixture proves nothing, so a real fixture
+  // must carry at least this many entries, and every one must be examined.
+  const SCOPE_FLOOR = 3;
+  // Raw `.cargo/mutants.toml` lines, exactly as `scopeFiles()` returns them: quoted
+  // and comma-terminated. The parser must turn them into paths a pathspec can match.
+  const rawEntries = [
+    '"crates/uvo-hide/src/lib.rs",',
+    '"crates/uvo-format/src/lib.rs",',
+    '"apps/uvo-cli/src/main.rs",',
+  ];
+  const entries = rawEntries.map(scopePath);
+
+  // Arm D: an `examine_globs` line becomes a bare path (a quoted pathspec matches
+  // nothing, which is how the drift check was silently deaf before 2026-12-15).
+  if (entries[0] !== "crates/uvo-hide/src/lib.rs" || entries.some((path) => path.includes('"'))) {
+    problems.push(`an examine_globs line was not unquoted (got ${JSON.stringify(entries)})`);
+  }
+
+  // Arm A: a scope file changed since the recorded commit -- must be reported BY NAME.
+  const oneChanged = scopeDrift(entries, (entry) => entry === "crates/uvo-hide/src/lib.rs");
+  if (oneChanged.drifted.length !== 1 || oneChanged.drifted[0] !== "crates/uvo-hide/src/lib.rs") {
+    problems.push(
+      `a changed scope file was not reported by name (drifted: ${JSON.stringify(oneChanged.drifted)})`,
+    );
+  }
+
+  // Arm B: no scope file changed -- must pass.
+  const noneChanged = scopeDrift(entries, () => false);
+  if (noneChanged.drifted.length !== 0) {
+    problems.push(`an unchanged scope reported drift: ${JSON.stringify(noneChanged.drifted)}`);
+  }
+
+  // Arm C: the population floor -- every entry examined in both arms, and the fixture
+  // itself large enough that the check has something to look at.
+  for (const [label, result] of [["changed", oneChanged], ["unchanged", noneChanged]]) {
+    if (result.checked !== entries.length) {
+      problems.push(`${label} fixture examined ${result.checked} of ${entries.length} scope entries`);
+    }
+  }
+  if (entries.length < SCOPE_FLOOR) {
+    problems.push(`the self-test scope has ${entries.length} entries (floor ${SCOPE_FLOOR})`);
+  }
+
+  if (problems.length === 0) {
+    console.log(
+      `check-mutation-doc: PASS - self-test clean (3 fixtures: an examine_globs line unquoted, ` +
+        `a changed scope file reported by name, an unchanged scope passing), each examining all ` +
+        `${entries.length} scope entries`,
+    );
+    process.exit(0);
+  }
+  for (const problem of problems) console.error(`FAIL  self-test: ${problem}`);
+  console.error(`check-mutation-doc: self-test failed (${problems.length} problem(s))`);
+  process.exit(1);
+}
+
+// --self-test runs the fixtures above and exits; it never records or checks a run.
+if (process.argv.includes("--self-test")) selfTest();
 
 // `--from-target`: record a run that has just finished, before checking anything.
 if (process.argv.includes("--from-target")) {
@@ -236,6 +329,10 @@ const notes = [];
 // numbers describe the code in front of them - and it must be a commit on this
 // line of work, not an unrelated one. Added 2026-12-13: the seam changed the
 // scope while every document kept quoting the old run, and nothing said so.
+// Whether the recorded commit resolved to a real, ancestor commit on this clone; the
+// scope-drift check below needs it, and asks only where the question is answerable.
+let shaResolvable = false;
+let cloneShallow = false;
 if (typeof record.sha !== "string" || !/^[0-9a-f]{40}$/.test(record.sha)) {
   failures.push(
     "the record carries no measured commit sha (a 40-character lowercase hex string): " +
@@ -248,8 +345,8 @@ if (typeof record.sha !== "string" || !/^[0-9a-f]{40}$/.test(record.sha)) {
   // graft cut the parent link, so `merge-base --is-ancestor` said "not an ancestor"
   // for a perfectly good record. Ask whether the clone is shallow, not whether the
   // object happens to be present.
-  const shallow = run("git", ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true";
-  if (shallow) {
+  cloneShallow = run("git", ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true";
+  if (cloneShallow) {
     notes.push(
       "this clone is shallow, so the record's commit ancestry was not checked; " +
         "fetch the full history (the CI job that runs this check uses fetch-depth 0) to have it checked",
@@ -264,7 +361,33 @@ if (typeof record.sha !== "string" || !/^[0-9a-f]{40}$/.test(record.sha)) {
       `the record was measured on ${record.sha.slice(0, 12)}, which is not an ancestor of HEAD: ` +
         "the numbers describe a tree this one does not contain",
     );
+  } else {
+    shaResolvable = true;
   }
+}
+
+// The record must describe the tree its SCOPE still names. Ancestry (above) only says
+// the recorded commit is on this line of work; a scope file can move in a LATER commit
+// while the record keeps its old numbers. Measured 2026-12-15: `crates/uvo-hide/src/lib.rs`
+// (an `examine_globs` entry) changed in `258c0ab`, a commit after the recorded `4666f34`,
+// so the recorded 1142 mutants described a tree the current scope no longer matches --
+// and the ancestry check alone said nothing. Runs without cargo: it asks git, not the tool.
+if (shaResolvable) {
+  const changedSince = (path) =>
+    run("git", ["diff", "--name-only", `${record.sha}..HEAD`, "--", path]).stdout.trim().length > 0;
+  const drift = scopeDrift(scope.map(scopePath), changedSince);
+  if (drift.drifted.length > 0) {
+    failures.push(
+      `${drift.drifted.length} scope file(s) changed between the recorded sha ` +
+        `${record.sha.slice(0, 12)} and HEAD: ${drift.drifted.join(", ")}. ` +
+        "The record's numbers describe a different tree than the scope they claim - " +
+        "re-record: node scripts/check-mutation-doc.mjs --from-target --runtime <m> --source '<where>'",
+    );
+  }
+} else if (!cloneShallow) {
+  notes.push(
+    "the record's scope drift was not checked because its measured commit did not resolve on this clone",
+  );
 }
 
 const same = (what, actual, expected) => {
@@ -433,10 +556,13 @@ if (failures.length > 0) {
 }
 
 for (const note of notes) console.log(`note: ${note}`);
+const driftLine = shaResolvable
+  ? `, and no scope file changed since ${record.sha.slice(0, 12)}`
+  : "";
 console.log(
   `check-mutation-doc: PASS - docs/mutation-testing.md quotes the recorded run ` +
     `(${record.generated} generated, ${record.caught} caught, ${record.missed} missed, ` +
-    `${record.unviable} unviable, ${record.runtime}, ${record.measured}) over ${scope.length} files, ` +
-    `and the ${PROSE_CHECKS.length} prose statements of those totals agree with it.`,
+    `${record.unviable} unviable, ${record.runtime}, ${record.measured}) over ${scope.length} files` +
+    `${driftLine}, and the ${PROSE_CHECKS.length} prose statements of those totals agree with it.`,
 );
 process.exit(0);
