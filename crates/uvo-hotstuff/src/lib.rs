@@ -689,4 +689,222 @@ mod tests {
         let root = Block::new(Hash32::ZERO, payload(7), 1);
         assert_eq!(a.block, root.digest());
     }
+
+    /// (e) A certificate reports its real size, and the quorum predicate is a
+    /// boundary, not an inequality: exactly `2f + 1` reaches the quorum and one
+    /// vote fewer does not. Written because a `signers_count` returning a
+    /// constant, a `reaches_quorum` returning a constant, or a `>=` weakened to
+    /// `>` all left the four rule tests green.
+    #[test]
+    fn a_certificate_reports_its_size_and_the_quorum_is_a_boundary() {
+        let set = ValidatorSet::new(4).expect("n = 4"); // f = 1, quorum = 3
+        assert_eq!(set.quorum(), 3);
+        let mut store = ChainStore::new(set);
+
+        let block = Block::new(Hash32::ZERO, payload(5), 1);
+        let digest = store.insert_block(block);
+        vote_range(&mut store, 0, 2, digest);
+
+        let qc = store.certify(digest).expect("three voters are a quorum");
+        assert_eq!(qc.signers_count(), 3, "a quorum certificate holds every signer");
+        assert_eq!(qc.signers, vec![voter_id(0), voter_id(1), voter_id(2)]);
+        assert!(
+            qc.reaches_quorum(&set),
+            "exactly 2f + 1 signers reach the quorum"
+        );
+
+        // One vote short of the quorum is not a quorum, and the predicate says so
+        // rather than returning a constant.
+        let short = QuorumCertificate {
+            block: digest,
+            height: 1,
+            signers: vec![voter_id(0), voter_id(1)],
+        };
+        assert_eq!(short.signers_count(), 2);
+        assert!(!short.reaches_quorum(&set));
+    }
+
+    /// (f) The validator set maps `0..n` to a voter digest and nothing past `n`
+    /// maps at all. Written because a `voter` returning `None` unconditionally,
+    /// or an index bound weakened from `>=` to `<`, was invisible.
+    #[test]
+    fn the_validator_set_maps_every_index_and_refuses_the_next_one() {
+        let set = ValidatorSet::new(4).expect("n = 4");
+
+        assert_eq!(set.voter(0), Some(voter_id(0)));
+        assert_eq!(set.voter(3), Some(voter_id(3)), "index n - 1 is a validator");
+        assert_eq!(set.voter(4), None, "index n is outside the set");
+        assert_eq!(set.voter(usize::MAX), None);
+
+        // The digests are distinct, so the mapping is injective over 0..n.
+        let distinct: std::collections::BTreeSet<Hash32> =
+            (0..set.n()).filter_map(|index| set.voter(index)).collect();
+        assert_eq!(distinct.len(), set.n());
+    }
+
+    /// (g) The store indexes a block under its parent and keeps its certificate:
+    /// the three accessors answer with what was inserted, not with a constant.
+    #[test]
+    fn the_store_answers_with_what_was_inserted() {
+        let set = ValidatorSet::new(4).expect("n = 4");
+        let mut store = ChainStore::new(set);
+
+        let root = Block::new(Hash32::ZERO, payload(1), 1);
+        let child = Block::new(root.digest(), payload(2), 2);
+        let orphan = Block::new(payload(9), payload(3), 7);
+        let root_digest = store.insert_block(root);
+        let child_digest = store.insert_block(child);
+        assert_eq!(child.parent, root_digest);
+
+        assert_eq!(store.block(root_digest), Some(&root));
+        assert_eq!(store.children(root_digest), vec![child_digest]);
+        assert_eq!(store.children(child_digest), Vec::<Hash32>::new());
+        assert_eq!(store.block(child_digest).map(|held| held.height), Some(2));
+        assert_eq!(store.block(payload(9)), None, "an unknown digest has no block");
+
+        // A certificate exists only where one was formed.
+        assert!(store.qc(root_digest).is_none());
+        vote_range(&mut store, 0, 2, root_digest);
+        assert!(store.certify(root_digest).is_some());
+        assert_eq!(store.qc(root_digest).map(|qc| qc.block), Some(root_digest));
+        assert_eq!(store.qc(root_digest).map(|qc| qc.height), Some(1));
+        assert!(store.qc(child_digest).is_none());
+
+        // A parent digest never seen as a block still answers with no children,
+        // and a block whose parent is not held is still indexed under it.
+        assert_eq!(store.children(orphan.parent), Vec::<Hash32>::new());
+        let orphan_digest = store.insert_block(orphan);
+        assert_eq!(store.children(orphan.parent), vec![orphan_digest]);
+        assert_eq!(store.set(), set);
+    }
+
+    /// (h) A block is committed only if the block ITSELF carries a certificate:
+    /// certified descendants do not commit an uncertified ancestor. Written
+    /// because weakening the walk's `len == 0 || !certified` guard to `&&` left
+    /// this uncertified root looking committed.
+    #[test]
+    fn an_uncertified_block_is_not_committed_by_certified_descendants() {
+        let set = ValidatorSet::new(4).expect("n = 4");
+        let mut store = ChainStore::new(set);
+
+        let root = Block::new(Hash32::ZERO, payload(1), 1);
+        let child = Block::new(root.digest(), payload(2), 2);
+        let grandchild = Block::new(child.digest(), payload(3), 3);
+        let root_digest = store.insert_block(root);
+        let child_digest = store.insert_block(child);
+        let grandchild_digest = store.insert_block(grandchild);
+
+        // The two descendants are certified; the root is deliberately not.
+        for digest in [child_digest, grandchild_digest] {
+            vote_range(&mut store, 0, 2, digest);
+            assert!(store.certify(digest).is_some());
+        }
+        assert!(store.qc(root_digest).is_none());
+
+        assert!(
+            !store.is_committed(root_digest),
+            "an uncertified block is not the root of a certified chain"
+        );
+        assert!(!store.is_committed(child_digest), "a 2-chain is not a 3-chain");
+        assert!(!store.is_committed(grandchild_digest));
+        assert!(store.commit_rule().is_none());
+    }
+
+    /// (i) Two 3-chains at the SAME heights both qualify, and the rule breaks the
+    /// tie by digest, deterministically. The Byzantine voters may sign both (they
+    /// may equivocate), so the two chains occupy the same heights and neither is
+    /// preferred by height. Written because every mutant of the tie-break clause
+    /// survived the existing tests, which never put two candidates side by side.
+    #[test]
+    fn the_commit_rule_breaks_a_tie_by_digest() {
+        let set = ValidatorSet::new(4).expect("n = 4"); // f = 1, quorum = 3
+        let mut store = ChainStore::new(set);
+        for validator in 0..3 {
+            store.mark_byzantine(validator).expect("a validator");
+        }
+
+        let chain = |store: &mut ChainStore, fill: u8| -> Vec<Hash32> {
+            let mut digests = Vec::new();
+            let mut parent = Hash32::ZERO;
+            for step in 0..3u64 {
+                let block = Block::new(parent, payload(fill + step as u8), step + 1);
+                parent = store.insert_block(block);
+                digests.push(parent);
+            }
+            for digest in &digests {
+                vote_range(store, 0, 2, *digest);
+                assert!(store.certify(*digest).is_some(), "every link is certified");
+            }
+            digests
+        };
+
+        let first = chain(&mut store, 10);
+        let second = chain(&mut store, 20);
+        assert_ne!(first[0], second[0], "the two roots are distinct blocks");
+        assert_eq!(store.block(first[0]).map(|b| b.height), Some(1));
+        assert_eq!(store.block(second[0]).map(|b| b.height), Some(1));
+
+        // Both roots head a 3-chain of their own, so the height cannot decide and
+        // the greater digest must.
+        assert!(store.is_committed(first[0]));
+        assert!(store.is_committed(second[0]));
+        let expected = if first[0] > second[0] { first[0] } else { second[0] };
+        let committed = store.commit_rule().expect("both chains commit something");
+        assert_eq!(committed.block, expected, "the greater digest wins the tie");
+        assert_eq!(committed.height, 1);
+        assert_eq!(committed.chain.len(), 3);
+    }
+
+    /// (j) Height beats digest: when two 3-chains sit at different heights, the
+    /// rule returns the taller one even when the shorter one has the greater
+    /// digest. Written because the existing tests only ever had ONE candidate, so
+    /// every mutant of the height comparison survived.
+    #[test]
+    fn the_commit_rule_prefers_the_greater_height() {
+        let set = ValidatorSet::new(4).expect("n = 4");
+        let mut store = ChainStore::new(set);
+
+        let chain = |store: &mut ChainStore, base: u64, fill: u8| -> Hash32 {
+            let mut parent = Hash32::ZERO;
+            let mut digests = Vec::new();
+            for step in 0..3u64 {
+                let block = Block::new(parent, payload(fill + step as u8), base + 1 + step);
+                parent = store.insert_block(block);
+                digests.push(parent);
+            }
+            for digest in &digests {
+                vote_range(store, 0, 2, *digest);
+                assert!(store.certify(*digest).is_some());
+            }
+            digests[0]
+        };
+
+        // Three 3-chains at heights 1, 4 and 7. Each occupies its own height
+        // range, so no honest voter equivocates, and the three roots are distinct
+        // blocks. The visit order (the block map is a BTreeMap, so ascending by
+        // digest) is asserted below; both assertions are what make the mutants
+        // observable: the tallest must be seen AFTER the shortest - otherwise the
+        // height comparison is never the thing that picks it - and the MIDDLE
+        // chain must be seen after the tallest with a GREATER digest, which is the
+        // case a tie-break weakened to `digest > best` alone would wrongly prefer.
+        let short = chain(&mut store, 0, 30);
+        let tall = chain(&mut store, 6, 40);
+        let mid = chain(&mut store, 3, 50);
+        assert_eq!(store.block(short).map(|b| b.height), Some(1));
+        assert_eq!(store.block(mid).map(|b| b.height), Some(4));
+        assert_eq!(store.block(tall).map(|b| b.height), Some(7));
+        assert!(store.is_committed(short));
+        assert!(store.is_committed(mid));
+        assert!(store.is_committed(tall));
+        assert!(tall > short, "fixture: the tallest root sorts after the shortest");
+        assert!(mid > tall, "fixture: the middle chain sorts after the tallest");
+
+        let committed = store.commit_rule().expect("a 3-chain commits");
+        assert_eq!(
+            committed.block, tall,
+            "height decides, not the greater digest of a shorter chain"
+        );
+        assert_eq!(committed.height, 7);
+        assert_eq!(committed.payload, payload(40));
+    }
 }
