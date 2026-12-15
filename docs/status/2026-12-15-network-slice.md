@@ -110,3 +110,32 @@ the default verifier does not is a gate nobody runs until a push. The fix is to
 run `node scripts/verify.mjs --with-site` (and `--with-mutation` when the scope
 moved) before pushing a slice that touches the site mirror or the conformance
 roster.
+
+## 7. The two new crates are NOT in the mutation scope, and what measuring that cost
+
+`.cargo/mutants.toml` is a **curated** list: "only crates whose survivors have been
+killed are listed here". Neither new crate is in it, so the repository-wide 100 %
+score does **not** cover them, and no gate said so. Measured directly with
+`cargo mutants --no-config --timeout 120 -j 4` inside each crate:
+
+| crate | mutants | in the gate's scope |
+|---|---|---|
+| `crates/uvo-hotstuff` | 75 | no |
+| `crates/uvo-transport` | 264 | no |
+
+The first sweep over `crates/uvo-hotstuff` (four tests then) reported **42 caught,
+20 survivors, 13 unviable**, and nine of the survivors sat inside
+`ChainStore::deepest_chain_root` - the function that decides which 3-chain
+commits. Six tests were added for exactly those behaviours (the certificate size
+and the quorum boundary, the index-to-voter mapping, the store's accessors, the
+rule that an uncertified block is not committed by certified descendants, the
+digest tie-break between two 3-chains at the same heights, and height beating
+digest across three 3-chains). Re-measured: **60 caught, 2 survivors, 13
+unviable**, and both survivors are `>` weakened to `>=`, which are provably
+equivalent here (the compared digests are always distinct, and equal heights are
+already decided by the `||` tie-break over a `BTreeMap` walked in ascending order).
+
+`crates/uvo-transport`'s 264 mutants are **not measured yet** - that is the
+remaining measurement, and it is the honest state of the coverage claim: the
+repository's mutation gate is green over its own scope and says nothing about
+these two crates until they are added to it.
