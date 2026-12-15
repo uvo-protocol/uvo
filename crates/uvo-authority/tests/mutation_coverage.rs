@@ -657,3 +657,52 @@ fn the_unsigned_walk_checks_every_hop() {
         Ok(3)
     );
 }
+
+/// Kills the `valid_from` and expiry boundary mutants of the unsigned walk: the
+/// window is enforced with the same inclusive `valid_from` and exclusive
+/// `expires_at` as the signed walk and `evaluate`, at the claimed mandate and at
+/// a deeper hop. The existing test uses `valid_from = 0`, so without this the
+/// strict `<` is unobservable.
+#[test]
+fn the_unsigned_walk_enforces_the_validity_window() {
+    // Before `valid_from` the mandate is refused (`now < valid_from`).
+    let not_yet = unsigned_chain(1, Some(0), |m| m.valid_from = 500);
+    let pool: Vec<&Mandate> = not_yet.iter().collect();
+    assert_eq!(
+        verify_delegation_chain_unsigned(&not_yet[0], &pool, 499),
+        Err(ChainDeny::NotYetValid)
+    );
+    // Exactly at `valid_from` it is VALID: the strict `<` must not become `<=`.
+    assert_eq!(
+        verify_delegation_chain_unsigned(&not_yet[0], &pool, 500).map(|c| c.len()),
+        Ok(1)
+    );
+    assert_eq!(
+        verify_delegation_chain_unsigned(&not_yet[0], &pool, 600).map(|c| c.len()),
+        Ok(1)
+    );
+
+    // A DEEPER hop not yet valid is refused, so the check reaches every hop.
+    let deeper = unsigned_chain(3, Some(0), |m| m.valid_from = 700);
+    let dpool: Vec<&Mandate> = deeper.iter().collect();
+    assert_eq!(
+        verify_delegation_chain_unsigned(&deeper[2], &dpool, 650),
+        Err(ChainDeny::NotYetValid)
+    );
+    assert_eq!(
+        verify_delegation_chain_unsigned(&deeper[2], &dpool, 700).map(|c| c.len()),
+        Ok(3)
+    );
+
+    // The expiry is exclusive: at exactly `expires_at` the mandate is refused.
+    let expires = unsigned_chain(1, Some(0), |m| m.expires_at = Some(800));
+    let epool: Vec<&Mandate> = expires.iter().collect();
+    assert_eq!(
+        verify_delegation_chain_unsigned(&expires[0], &epool, 800),
+        Err(ChainDeny::Expired)
+    );
+    assert_eq!(
+        verify_delegation_chain_unsigned(&expires[0], &epool, 799).map(|c| c.len()),
+        Ok(1)
+    );
+}
