@@ -1,133 +1,175 @@
-# TLA+ invariant coverage — `formal/tla/UvoTransition.tla`
+# TLA+ invariant coverage -- `formal/tla/`
 
-- **Date:** 2026-12-11
-- **File:** `formal/tla/UvoTransition.tla` (module), `formal/tla/UvoTransition.cfg` (TLC config)
+- **Date:** 2026-12-15 (updated from 2026-12-11)
+- **Files:** `formal/tla/UvoTransition.{tla,cfg}` (the economic transition model),
+  `formal/tla/UvoOrdering.{tla,cfg}` (the single-round ordering model)
 - **Gate:** `node scripts/check-formal.mjs` (also the `formal` job in `.github/workflows/ci.yml`)
 
-This is what the bounded **model** checks, and — for each of the twenty invariants
-— whether the state-transition abstraction can express it. It is not a refinement
-proof; see `formal/tla/README.md`.
+This is what the bounded **models** check, and -- for each of the twenty
+invariants -- whether the transition abstraction can express it. It is not a
+refinement proof; see `formal/tla/README.md`.
 
 ## The gate run
 
 ```
 $ node scripts/check-formal.mjs
-check-formal: config lists all 13 expected invariants.
+check-formal: UvoTransition: config lists all 13 expected invariants.
 ... Model checking completed. No error has been found.
-12409 states generated, 1592 distinct states found, 0 states left on queue.
+16519 states generated, 1620 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 4.
-Finished in 01s ...
-check-formal: PASS - TLC found no error; 1592 distinct states.
+check-formal: UvoTransition: PASS - TLC found no error; 1620 distinct states.
+check-formal: UvoOrdering: config lists all 3 expected invariants.
+... Model checking completed. No error has been found.
+2081 states generated, 36 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 5.
+check-formal: UvoOrdering: PASS - TLC found no error; 36 distinct states.
+check-formal: PASS - 2 model(s) checked cleanly.
 ```
 
-- **Distinct states:** 1592 (**MEASURED**, one run; TLC reports 12409 generated).
-- **Wall clock:** ~1 s for the whole gate (TLC alone). The gate's own timeout is 10 min;
-  the run is far under the ~3 min budget.
+- **Distinct states:** UvoTransition 1620, UvoOrdering 36 (**MEASURED**, one run
+  each; TLC also reports 16519 / 2081 generated).
+- **Wall clock:** ~6 s for UvoTransition, <1 s for UvoOrdering (TLC alone), far
+  under the gate's per-model 12-min bound.
 - **Exit code:** 0.
 
-The gate ALSO fails if the config's `INVARIANTS` list is not exactly the 13 names
-`scripts/check-formal.mjs` requires (`EXPECTED_INVARIANTS`), so removing an
-invariant from the config turns it red — see the mutation evidence below.
+The gate runs **every** model registered in its `MODELS` list (today
+`UvoTransition` and `UvoOrdering`), and fails if a config's `INVARIANTS` list is
+not exactly the set the script requires, so deleting an invariant from a config
+turns it red -- see the mutation evidence below.
 
 To run TLC by hand (from `formal/tla/`):
 
 ```powershell
 java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoTransition.cfg UvoTransition.tla
+java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoOrdering.cfg UvoOrdering.tla
 ```
 
 ## Coverage of the twenty invariants
 
-`TypeOK` (the state is well-typed) is checked too but is not an INV id.
+`TypeOK` (the state is well-typed) is checked too but is not an INV id. All
+sixteen `TxBody` instructions are modelled: Issue, Transfer, Delegate,
+RevokeMandate, BindIdentity, Lock, Unlock, Burn, Consume, Redeem, Exchange,
+Lease, Pledge, Lend, Attest, Prove.
 
 | INV | Property | Modelled? | Where it appears in the model |
 |---|---|---|---|
-| INV-01 | Quantity conservation per asset class | **yes** | `Inv01Conservation` — `UnspentOf(a) = issued[a]` |
-| INV-02 | No double-spend | **yes** | `Inv02NoDoubleSpend` — `consumed[i] <= 1` |
-| INV-03 | Every operation authorised | **yes** | `Inv03Authorised` — `unauthorized = {}` |
-| INV-04 | Issuance only by the issuer | **yes** | `Inv04IssuerOnly` — `\A p \in issuers : p[2] = IssuerOf[p[1]]` |
+| INV-01 | Quantity conservation per asset class | **yes** | `Inv01Conservation` -- `UnspentOf(a) + destroyed[a] = issued[a]` |
+| INV-02 | No double-spend | **yes** | `Inv02NoDoubleSpend` -- `doubleSpent = {}` |
+| INV-03 | Every operation authorised | **yes** | `Inv03Authorised` -- `unauthorized = {}` |
+| INV-04 | Issuance/burn/redeem only by the issuer | **yes** | `Inv04IssuerOnly` -- `\A p \in issuerActs : p[2] = IssuerOf[p[1]]` |
 | INV-05 | Deterministic `F(S,T)=S'` | no | a property of the Rust `apply`, not of the modelled relation |
 | INV-06 | Atomicity of local transactions | no | a property of the Rust `apply` (clone-then-commit) |
 | INV-07 | Hash-linked history | no | a property of the `TxId` codec (SHA-256 of canonical body) |
-| INV-08 | Revocations respected | **yes** | `Inv08TrustedDevice` — `badTrust = {}` |
-| INV-09 | Delegation limits respected | **yes** | `Inv09Delegation` — `mandateSpent[k] <= MandateLimit` ∧ `overLimit = {}` |
-| INV-10 | Economic domains separated | **yes** | `Inv10DomainSeparation` — `foreignTx = {}` |
+| INV-08 | Revocations respected | **yes** | `Inv08TrustedDevice` -- `badTrust = {}` |
+| INV-09 | Delegation limits respected | **yes** | `Inv09Delegation` -- `mandateSpent[k] <= MandateLimit` /\ `overLimit = {}` |
+| INV-10 | Economic domains separated | **yes** | `Inv10DomainSeparation` -- `foreignTx = {}` |
 | INV-11 | No negative balances | no | a property of the unsigned `Quantity` type |
-| INV-12 | No reuse of finalized transactions | **yes** | `Inv12NoReplay` — `appliedCount[t] <= 1` |
-| INV-13 | Locks/encumbrances respected | **yes** | `Inv13Locks` — `lockedSpent = {}` (a lock is active/absent; no expiry) |
-| INV-14 | Assets of different issuers are distinct | **yes** | `Inv14AssetDistinct` — `classMixed = {}` |
+| INV-12 | No reuse of finalized transactions | **yes** | `Inv12NoReplay` -- `appliedCount[t] <= 1` |
+| INV-13 | Locks/encumbrances respected | **yes** | `Inv13Locks` -- `lockedUsed = {}` (a lock or loan is active/absent; no expiry) |
+| INV-14 | Assets of different issuers are distinct | **yes** | `Inv14AssetDistinct` -- `classMixed = {}` |
 | INV-15 | Binary representation compatibility | no | a property of the canonical CBOR codec |
 | INV-16 | Expiry conditions respected | no | needs a clock the model does not carry |
 | INV-17 | No privilege amplification | no | needs nested mandates the model reduces away |
-| INV-18 | Identity continuity across recovery | **yes** | `Inv18IdentityContinuity` — `rootChanged = {}` ∧ root `= GenesisRoot` |
+| INV-18 | Identity continuity across recovery | **yes** | `Inv18IdentityContinuity` -- `rootChanged = {}` /\ root `= GenesisRoot` |
 | INV-19 | Accounting obligations conserved | no | the entity-level restatement of INV-01 |
-| INV-20 | Cross-domain migration consistency | **yes** | `Inv20CrossDomain` — `foreignObjectSpent = {}` |
+| INV-20 | Cross-domain migration consistency | **yes** | `Inv20CrossDomain` -- `foreignObject = {}` |
 
 **Twelve modelled** (INV-01/02/03/04/08/09/10/12/13/14/18/20). The eight not
-modelled are outside a pure state-transition abstraction (implementation,
-codec, type system, clock); stating them in this model would be faking it. They
-are covered by `crates/uvo-execution/tests/invariants.rs` and
+modelled are outside a pure state-transition abstraction (implementation, codec,
+type system, clock); stating them in this model would be faking it. They are
+covered by `crates/uvo-execution/tests/invariants.rs` and
 `crates/uvo-format/tests/properties.rs`.
 
 ## Liveness: each modelled invariant fails when its guard is removed
 
-A predicate that can never be false pins nothing. Every modelled invariant was
+A predicate that can never be false pins nothing. Each modelled invariant was
 mutation-checked: remove the single guard it mirrors, re-run TLC, see it report
-the invariant (VERIFIED — each message below was observed), then restore the
-guard byte-exact. The command for each is the hand-run TLC command above.
+the invariant (VERIFIED -- each line below was observed), on a **copy** of the
+module, so the file on disk is byte-identical before and after. The harness is
+`node`-driven; the command for each run is the hand-run TLC command above.
 
 | Invariant | Guard removed from `UvoTransition.tla` | TLC output observed |
 |---|---|---|
+| `Inv01Conservation` | `OutputTotalOf(c, k, outs) = InputTotalOf(c, ins)` (Transfer) | `Error: Invariant Inv01Conservation is violated.` |
+| `Inv01Conservation` | `outA.asset = objects[inA].asset /\ outA.amount = objects[inA].amount` (Exchange leg A) | `Error: Invariant Inv01Conservation is violated.` |
+| `Inv03Authorised` | `Authorised(CommonOwner(objectsIn), sid, sdev)` (Consume) | `Error: Invariant Inv03Authorised is violated.` |
+| `Inv03Authorised` | `Authorised(attester, sid, sdev)` (Attest) | `Error: Invariant Inv03Authorised is violated.` |
+| `Inv03Authorised` | `Authorised(attester, sid, sdev)` (Prove) | `Error: Invariant Inv03Authorised is violated.` |
+| `Inv03Authorised` | `sid = principal` (RevokeMandate) | `Error: Invariant Inv03Authorised is violated.` |
+| `Inv04IssuerOnly` | `IsIssuer(a, sid)` (Issue) | `Error: Invariant Inv04IssuerOnly is violated.` |
+| `Inv04IssuerOnly` | `IsIssuer(CommonAsset(objectsIn), sid)` (Burn) | `Error: Invariant Inv04IssuerOnly is violated.` |
+| `Inv04IssuerOnly` | `IsIssuer(CommonAsset(objectsIn), sid)` (Redeem) | `Error: Invariant Inv04IssuerOnly is violated.` |
+| `Inv09Delegation` | `WithinLimit(owner, sid, k, outs)` (Transfer) | `Error: Invariant Inv09Delegation is violated.` |
+| `Inv12NoReplay` | `t \notin applied` (Transfer) | `Error: Invariant Inv12NoReplay is violated.` |
 | `Inv13Locks` | `~ objects[i].locked` (Transfer input) | `Error: Invariant Inv13Locks is violated.` |
-| `Inv10DomainSeparation` | `txDomain = MyDomain` (Transfer) | `Error: Invariant Inv10DomainSeparation is violated.` |
-| `Inv09Delegation` | `WithinLimit(owner, sid, outs)` (Transfer) | `Error: Invariant Inv09Delegation is violated.` |
+| `Inv13Locks` | `~ objects[slot].locked` (Lease) | `Error: Invariant Inv13Locks is violated.` |
+| `Inv13Locks` | `~ objects[slot].locked` (Pledge) | `Error: Invariant Inv13Locks is violated.` |
+| `Inv13Locks` | `slot \notin onLoan` (Lend) | `Error: Invariant Inv13Locks is violated.` |
+| `Inv14AssetDistinct` | `\A i, j \in ins : objects[i].asset = objects[j].asset` (Transfer) | `Error: Invariant Inv14AssetDistinct is violated.` |
 | `Inv18IdentityContinuity` | `newRoot = identities[identity].root` (BindIdentity) | `Error: Invariant Inv18IdentityContinuity is violated.` |
-| `Inv20CrossDomain` | `objDomain = MyDomain` (Issue) **and** `objects[i].domain = MyDomain` (Transfer) | `Error: Invariant Inv20CrossDomain is violated.` |
-| `Inv14AssetDistinct` | `objects[i].asset = a` (Transfer) | trips `Inv01Conservation` first — the two are coupled (a class-mixed transfer also breaks conservation in this encoding), so INV-14's independent falsification is not isolated |
+| `Inv20CrossDomain` | `objDomain = MyDomain` (Issue) | `Error: Invariant Inv20CrossDomain is violated.` |
 
-The original six (INV-01/02/03/04/08/12) are ghost-checked the same way; their
-guards were already present, so they are unchanged here.
+Every new instruction's guard is exercised above: Burn and Redeem trip
+INV-04, Consume / Attest / Prove / RevokeMandate trip INV-03, Exchange trips
+INV-01, Lease / Pledge / Lend trip INV-13. Two gaps are stated as facts, not
+faked:
+
+- **INV-02.** Removing Transfer's `~ objects[i].spent` guard admits re-consuming
+  a spent object, but the outputs then add unspent supply against no issue, so
+  TLC reports `Inv01Conservation` first. INV-02 and INV-01 are coupled in this
+  encoding; INV-02's own falsification is not isolated.
+- **INV-20, the Transfer guard.** Removing Transfer's
+  `objects[i].domain = MyDomain` guard alone produces **no** counterexample: no
+  foreign-domain object can exist while the `Issue` guard is in place, and
+  removing *that* guard trips INV-20 by itself. The Transfer guard is
+  defence-in-depth.
+
+## The ordering model
+
+`formal/tla/UvoOrdering.tla` states `Agreement` (no two nodes that decided
+decided conflicting values) and `NoSplitView` (a round whose leader equivocated
+lets no node decide), over a fixed validator set of four nodes. Removing the
+`NoEquivocation` guard from `Conclude` makes TLC report
+`Error: Invariant Agreement is violated.` (and `NoSplitView`) -- verified. That is
+the non-vacuity of the equivocation guard. This models the check the loopback
+prototype `crates/uvo-net` performs (a round with two distinct commitments is
+refused); it does **not** model `2f+1`-of-`3f+1` quorum intersection, message
+loss, asynchrony, view change or the HIDE envelope signatures.
 
 ## Mutation evidence for the gate itself
 
-The gate must go red when a listed invariant is removed from the config, not only
-when TLC finds a counterexample. That is what `EXPECTED_INVARIANTS` enforces.
+The gate must go red when a listed invariant is removed from a config, not only
+when TLC finds a counterexample. `EXPECTED_INVARIANTS` (now the per-model
+`MODELS` list) enforces that: a config whose `INVARIANTS` list is not exactly the
+required set fails the gate ("missing:" / "unexpected:"). Removing a name from
+`UvoTransition.cfg` (or `UvoOrdering.cfg`) turns the run red before TLC even
+starts checking.
 
-```
-$ node scripts/check-formal.mjs            # with Inv13Locks deleted from the cfg
-check-formal: FAIL - the config's INVARIANTS list does not match the 13 invariants this gate requires.
-  missing: Inv13Locks
-MUT-EXIT=1
-```
+## A defect this round fixed: making INV-14 separable from INV-01
 
-The config was restored byte-exact (SHA-256 before and after the removal
-identical: `464B298382BAA01C372C9B884D095B66ECCDAF724A26C94252406B7D57C77636`),
-and the gate re-run green (`PASS - ... 1592 distinct states.`, exit 0).
+In the previous revision every transfer output was minted as one declared asset
+class and conservation was checked as a single total. A **class-mixed** transfer
+(a case the INV-14 guard forbids) then also broke conservation, so removing the
+class guard tripped `Inv01Conservation` first -- INV-14's independent
+falsification was not isolated.
 
-## A defect this round fixed: `Transfer` was dead
-
-In the previous revision the existential was
-
-```
-outs \in UNION { [ 1 .. j -> OutputRec ] : j \in 1 .. MaxOut },
-outSlots \in [ 1 .. MaxOut -> ObjectIds ]
-```
-
-with `ObjectIds = {1,2}` and `MaxOut = 2`. `outSlots` is a total function on
-`1..2`, and the guard `DOMAIN outSlots = DOMAIN outs` then forces **two outputs**,
-so a transfer needs three distinct slots (one input + two free outputs) — more
-than the two that exist. **`Transfer` could never fire**, making INV-01/INV-02
-vacuously true there. Fixed by making the output count a bound (`j \in 1..MaxOut`)
-and using `MaxOut = 1` with the existing two slots, so 1-in/1-out moves are
-reachable (VERIFIED: removing `~ objects[i].locked` now produces a counterexample
-through a real transfer, which it did not before).
+Fixed by giving each output its **own** asset and checking conservation **per
+class** (INV-01) while "the inputs share one class" is its own guard (INV-14), and
+by allowing an output to be re-minted into a consumed input's slot. Removing the
+class guard now admits a class-mixed transfer whose outputs reconstruct each
+class: INV-01 keeps holding and TLC reports `Inv14AssetDistinct is violated`
+(VERIFIED).
 
 ## Scope notes
 
 - **Model, not proof.** TLC checks the predicates over the reachable states of
-  the abstraction; nothing here proves the Rust refines the module.
+  each abstraction; nothing here proves the Rust refines the module.
 - **Bounds chosen to stay small and live:** 2 assets, 2 identities, 1 device,
-  `Amounts = {1,2}`, 2 object slots, 3 transaction ids, `MaxOut = 1`, 2 domains,
-  2 roots. `MaxOut = 1` is the bound that keeps `Transfer` reachable (above).
-- **Not touched this round:** `docs/invariants-status.md` (outside this task's
-  file set) still says the model checks *six*; it should be updated to *twelve*
-  by whoever owns it.
+  `Amounts = {1}`, 2 object slots, 3 transaction ids, `MaxOut = 2`,
+  `MandateLimit = 0`, 2 domains, 2 roots. `MaxOut = 2` is what keeps a class-mixed
+  transfer reachable; `Amounts = {1}` with `MandateLimit = 0` is what keeps the
+  state space small enough for TLC to finish in seconds while leaving an
+  over-limit spend (INV-09) representable.
+- **`docs/invariants-status.md`:** it states that the model checks twelve
+  invariants, which matches the model -- the earlier note here that it "still says
+  six" is obsolete and has been removed.

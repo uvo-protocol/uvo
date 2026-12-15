@@ -1,166 +1,242 @@
 # UVO formal model (`formal/tla/`)
 
-`UvoTransition.tla` is a small, bounded **TLA+** model of the UVO economic
-transition function `F(S, T) = S'` — the part of the protocol implemented in
-`crates/uvo-execution/src/lib.rs`. Its job is to state, as machine-checkable
-safety predicates, twelve of the twenty invariants listed in
-[`docs/invariants-status.md`](../../docs/invariants-status.md).
+Two small, bounded **TLA+** models, checked by TLC:
 
-> **This is a MODEL, not a proof.** TLC checks the invariants over every
-> reachable state of the *abstraction* below. It does **not** prove that the Rust
-> code refines this module, and it does **not** model cryptography, money
-> precision, the HIDE identity log, locks, expiry, mandate limits, multiple
-> signers or multi-owner transfers. The precise scope is in
-> [What the model does NOT establish](#what-the-model-does-not-establish).
+- `UvoTransition.tla` -- a model of the UVO economic transition function
+  `F(S, T) = S'`, the part of the protocol implemented in
+  `crates/uvo-execution/src/lib.rs`. It covers **every instruction** (all sixteen
+  `TxBody` variants) and states, as machine-checkable safety predicates, twelve of
+  the twenty invariants listed in
+  [`docs/invariants-status.md`](../../docs/invariants-status.md).
+- `UvoOrdering.tla` -- a model of **one agreement round**, the shape the loopback
+  prototype in `crates/uvo-net` implements: a leader proposes a commitment, every
+  node decides it, and a round whose leader equivocated is refused. It states two
+  safety predicates, `Agreement` and `NoSplitView`.
+
+> **These are MODELS, not proofs.** TLC checks the stated predicates over every
+> reachable state of the *abstractions* below. Neither model proves that the Rust
+> refines it, and `UvoTransition` does **not** model cryptography, money
+> precision, the HIDE identity log, lock/lease/loan expiry (there is no clock),
+> mandate expiry or scope, or multi-owner transfers. The precise scope is in
+> [What the models do NOT establish](#what-the-models-do-not-establish).
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `UvoTransition.tla` | the module: state, `Init`, `Next`, `Spec`, invariant predicates |
-| `UvoTransition.cfg` | the TLC config: the specification and the invariant list (no constants) |
+| `UvoTransition.tla` | the economic module: state, `Init`, `Next`, `Spec`, invariant predicates |
+| `UvoTransition.cfg` | its TLC config: the specification and the invariant list |
+| `UvoOrdering.tla` | the ordering module: state, `Init`, `Next`, `Spec`, `Agreement`, `NoSplitView` |
+| `UvoOrdering.cfg` | its TLC config |
 | `README.md` | this file |
 | `../invariants/invariants.md` | the invariants, cross-referenced to INV ids and Rust tests |
 
 ## How to run TLC
 
-You need `tla2tools.jar` (the TLA+ tools, which include TLC):
+You need `tla2tools.jar` (the TLA+ tools, which include TLC). TLC resolves a
+module **by name from the current directory**, so run it from this directory:
 
 ```powershell
-curl.exe -L -o .copilot-tmp\tla2tools.jar https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar
-```
-
-TLC resolves the module **by name from the current directory**, so run it from
-this directory:
-
-```powershell
+curl.exe -L -o ..\..\.copilot-tmp\tla2tools.jar https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar
 cd formal\tla
 java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoTransition.cfg UvoTransition.tla
+java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoOrdering.cfg UvoOrdering.tla
 ```
 
-A clean run ends with:
+A clean run of `UvoTransition` ends with:
 
 ```
 Model checking completed. No error has been found.
-12409 states generated, 1592 distinct states found, 0 states left on queue.
+16519 states generated, 1620 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 4.
 ```
 
-(The state count drifts by a few between runs; `1592 distinct` is what the gate
-last reported on this machine, in about 1 s.) A violation prints a concrete
-counterexample trace and stops.
+and a clean run of `UvoOrdering` with:
 
-Java 11 or newer is required. The check is finite because every set the model
-draws from is a definition inside the module.
+```
+Model checking completed. No error has been found.
+2081 states generated, 36 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 5.
+```
 
-The same check runs as a blocking CI gate: the `formal` job in
+(The state counts drift by a few between runs.) A violation prints a concrete
+counterexample trace and stops. Java 11 or newer is required. The checks are
+finite because every set a model draws from is a definition inside the module.
+
+Both checks run as one blocking CI gate: the `formal` job in
 `.github/workflows/ci.yml` runs `node scripts/check-formal.mjs`. That script
 locates `tla2tools.jar` (an explicit `$UVO_TLA2TOOLS_JAR`, then
 `.copilot-tmp/tla2tools.jar`, then a per-machine cache it downloads into
-otherwise), copies the module and config into a temporary directory — so TLC's
-`states/` metadata never dirties the tree — and fails (exit 1) unless TLC
-reports `No error has been found.` and `0 states left on queue.` It ALSO fails
-if the config's `INVARIANTS` list is not exactly the set of names the script
-requires, so deleting an invariant from the config cannot silently weaken the
+otherwise), copies each module and config into a temporary directory -- so TLC's
+`states/` metadata never dirties the tree -- and fails (exit 1) unless **both**
+models report `No error has been found.` and `0 states left on queue.` It ALSO
+fails if a config's `INVARIANTS` list is not exactly the set of names the script
+requires, so deleting an invariant from a config cannot silently weaken the
 check.
 
-## What the model does
+## The economic model (`UvoTransition.tla`)
 
-- **State** — the real fields plus ghost records that turn the transitional
-  rules into checkable state predicates:
-  - `objects` — a finite pool of slots, each free or a value object with
-    `asset`, `amount`, `owner`, `spent`, `locked`, `domain` (mirrors
-    `uvo-state::State.objects`). A spent object stays in its slot: the
-    double-spend tombstone; `locked` is an active encumbrance (INV-13); `domain`
-    is fixed at creation (INV-20).
-  - `identities` — an identity's trusted device set and its (immutable) HIDE log
-    root (mirrors `uvo-state::IdentitySnapshot`: `devices`, `root`).
-  - `mandates` — reduced to the `(principal, delegate)` transfer grants used by
-    `apply_transfer`.
-  - `applied` — the set of finalized transaction ids (`State.applied`).
-  - `issued` — GHOST: total issued per asset, so INV-01 is a state invariant.
-  - `consumed` — GHOST: how often each object slot was consumed (INV-02).
-  - `appliedCount` — GHOST: how often each tx id was applied (INV-12).
-  - `issuers` — GHOST: the `(asset, identity)` pairs that issued (INV-04).
-  - `badTrust` — GHOST: actions whose signer was not trusted (INV-08).
-  - `unauthorized` — GHOST: actions whose signer was not authorised (INV-03).
-  - `mandateSpent`, `overLimit` — GHOST: cumulative delegated spend per mandate
-    and the actions that would exceed its limit (INV-09).
-  - `foreignTx` — GHOST: actions carrying another economic domain (INV-10).
-  - `foreignObjectSpent` — GHOST: transfers consuming a foreign-domain object (INV-20).
-  - `lockedSpent` — GHOST: transfers consuming a locked object (INV-13).
-  - `classMixed` — GHOST: transfers whose inputs do not match the declared class (INV-14).
-  - `rootChanged` — GHOST: binds that changed an identity root (INV-18).
+### State
 
-- **Operations** (`Next`):
-  - `Issue` — mirrors `apply_issue`: only the asset's issuer, a positive amount,
-    a trusted signer device, a fresh tx id, a free slot, a transaction domain and
-    an object domain (both the state's domain).
-  - `Transfer` — mirrors `apply_transfer`: non-empty unspent inputs of one asset
-    class owned by one identity, not encumbered, in the state's domain, outputs
-    summing exactly to the inputs, an owner or a mandated delegate with a trusted
-    device whose cumulative spend stays within the mandate's limit.
-  - `Delegate` — mirrors the base case of `apply_delegate`: only the principal
-    may grant.
-  - `BindIdentity` — mirrors `apply_bind_identity`: a founding bind is
-    self-authored by a declared device; an ordinary update needs a
-    currently-trusted device; a recovery bind self-attests a declared device.
-    INV-08 is deliberately exempt for this operation, as in the Rust; the root is
-    fixed (INV-18).
-  - `Lock` / `Unlock` — mirrors `apply_lock` / `apply_unlock`: the owner (or a
-    delegate) raises or clears an encumbrance on an owned, unspent object.
+The real fields plus ghost records that turn the transitional rules into
+checkable state predicates:
 
-- **Invariants** — `TypeOK` plus twelve of the twenty invariants, listed under
-  `INVARIANTS` in the config: `Inv01Conservation`, `Inv02NoDoubleSpend`,
-  `Inv03Authorised`, `Inv04IssuerOnly`, `Inv08TrustedDevice`, `Inv09Delegation`,
-  `Inv10DomainSeparation`, `Inv12NoReplay`, `Inv13Locks`, `Inv14AssetDistinct`,
-  `Inv18IdentityContinuity`, `Inv20CrossDomain`. Each is a state predicate over a
-  ghost record (never a naked guard): the guard in the operation prevents the
-  violation, and the ghost exists so that removing the guard makes TLC produce a
-  counterexample that names the invariant. This was mutation-checked per
-  invariant — removing the lock / domain / limit / root / object-domain guard
-  each makes TLC report the matching `InvNN… is violated` (see
-  `docs/status/2026-12-11-uvo-final-build/formal-coverage.md`).
+- `objects` -- a finite pool of slots, each free or a value object with `asset`,
+  `amount`, `owner`, `spent`, `locked`, `domain` (mirrors `uvo-state::State.objects`).
+  A spent object stays in its slot: the double-spend tombstone; `locked` is an
+  active encumbrance (INV-13); `domain` is fixed at creation (INV-20).
+- `identities` -- an identity's trusted device set and its (immutable) HIDE log
+  root (mirrors `uvo-state::IdentitySnapshot`).
+- `mandates` -- reduced to the `(principal, delegate)` transfer grants.
+- `applied` -- the set of finalized transaction ids (`State.applied`).
+- `attests` -- the attestations registry, reduced to `(attester, subject)` pairs
+  (the digest is opaque and erased here).
+- `onLoan` -- the set of object slots under an outstanding loan.
+- `issued` -- GHOST: total issued per asset (INV-01).
+- `destroyed` -- GHOST: total destroyed per asset (burn / consume / redeem), so
+  INV-01 reads `UnspentOf(a) + destroyed[a] = issued[a]`.
+- `doubleSpent` -- GHOST: operations whose inputs included an already-**spent**
+  object (INV-02).
+- `appliedCount` -- GHOST: how often each tx id was applied (INV-12).
+- `issuerActs` -- GHOST: the `(asset, identity)` pairs that performed an
+  issuer-only act -- issue, burn and redeem (INV-04).
+- `badTrust` -- GHOST: actions whose signer was not trusted (INV-08).
+- `unauthorized` -- GHOST: actions whose signer was not authorised (INV-03).
+- `mandateSpent`, `overLimit` -- GHOST: cumulative delegated spend and the
+  actions that would exceed its limit (INV-09).
+- `foreignTx` -- GHOST: actions carrying another economic domain (INV-10).
+- `foreignObject` -- GHOST: actions that created or consumed a foreign-domain
+  object (INV-20).
+- `lockedUsed` -- GHOST: actions on a locked or on-loan object (INV-13).
+- `classMixed` -- GHOST: transfers whose inputs span asset classes (INV-14).
+- `rootChanged` -- GHOST: binds that changed an identity root (INV-18).
+
+### Operations (`Next`)
+
+Every instruction of `crates/uvo-execution`, with its real guards and ghost
+updates:
+
+- `Issue` -- mirrors `apply_issue`: only the asset's issuer, a positive amount, a
+  trusted signer device, a fresh tx id, a free slot, transaction and object
+  domains both the state's domain.
+- `Transfer` -- mirrors `apply_transfer`: non-empty unspent inputs of one asset
+  class owned by one identity, not encumbered, in the state's domain; **per-class
+  conservation** of the outputs; an owner or a mandated delegate whose cumulative
+  spend stays within the limit. An output may be re-minted into a consumed input's
+  slot, which is why INV-02 tracks consuming a *spent* object, not a slot.
+- `Delegate` / `RevokeMandate` -- mirror `apply_delegate` / `apply_revoke_mandate`:
+  only the principal may grant or revoke.
+- `BindIdentity` -- mirrors `apply_bind_identity`: a founding bind is self-authored
+  by a declared device, an ordinary update needs a currently-trusted device, a
+  recovery bind self-attests a declared device; the root is fixed (INV-18).
+- `Lock` / `Unlock` -- mirror `apply_lock` / `apply_unlock`.
+- `Burn` -- mirrors `apply_burn`: the class's issuer destroys objects of one class,
+  lowering the supply (`destroyed`).
+- `Consume` -- mirrors `apply_consume`: the common owner extinguishes its objects.
+- `Redeem` -- mirrors `apply_redeem`: authorised by **both** the common owner and
+  the class's issuer.
+- `Exchange` -- mirrors `apply_exchange`: a two-leg atomic swap; each leg is
+  modelled as 1-in/1-out of one class (per-leg conservation), every input of both
+  legs authorised.
+- `Lease` / `Pledge` -- mirror `apply_lease` / `apply_pledge`: the owner encumbers
+  an object in favour of a counterparty (a term's clock is abstracted away; an
+  already-encumbered object may not be encumbered again).
+- `Lend` -- mirrors `apply_lend`: the borrower takes possession and may spend it;
+  an object already on loan cannot be lent again.
+- `Attest` -- mirrors `apply_attest`: the attester must be a signer and the
+  statement must be new.
+- `Prove` -- mirrors `apply_prove`: the record must exist and a signer must be its
+  attester.
+
+### Invariants
+
+`TypeOK` plus twelve of the twenty invariants, listed under `INVARIANTS` in the
+config: `Inv01Conservation`, `Inv02NoDoubleSpend`, `Inv03Authorised`,
+`Inv04IssuerOnly`, `Inv08TrustedDevice`, `Inv09Delegation`,
+`Inv10DomainSeparation`, `Inv12NoReplay`, `Inv13Locks`, `Inv14AssetDistinct`,
+`Inv18IdentityContinuity`, `Inv20CrossDomain`. Each is a state predicate over a
+ghost record: the guard in the operation prevents the violation, and the ghost
+exists so that removing the guard makes TLC produce a counterexample that names
+the invariant. This was mutation-checked per guard -- see
+`docs/status/2026-12-11-uvo-final-build/formal-coverage.md` for the run log.
+
+### The class-mixed transfer: making INV-01 and INV-14 separable
+
+An earlier revision minted every transfer output as one declared class and
+checked total conservation. A class-mixed transfer then also broke conservation,
+so removing the INV-14 guard tripped `Inv01Conservation` first. The model now
+gives every output its **own** asset and checks conservation **per class**
+(INV-01) while "the inputs share one class" is a separate guard (INV-14). Removing
+the class guard now admits a class-mixed transfer whose outputs reconstruct each
+class, so INV-01 keeps holding and TLC reports `Inv14AssetDistinct` -- verified.
+
+## The ordering model (`UvoOrdering.tla`)
+
+A single bounded round over a fixed validator set, the shape `crates/uvo-net`
+implements:
+
+- `Propose(vA, vB, subset)` -- the leader chooses the commitment it sends each
+  node. This is where **equivocation** lives: it may send `vA` to `subset` and a
+  different `vB` to the rest.
+- `Conclude` -- every node decides the commitment it was sent. **The equivocation
+  guard**: it is enabled only while the leader sent every node the same commitment.
+- `DetectEquivocation` -- a leader that sent conflicting commitments is refused,
+  and no node decides.
+
+`Agreement` = no two nodes that decided decided conflicting values.
+`NoSplitView` = a round with an equivocating leader lets no node decide. Both hold
+(36 distinct states, depth 5). Removing the `NoEquivocation` guard from `Conclude`
+lets an equivocating round decide two conflicting values: TLC reports
+`Agreement is violated` (and `NoSplitView`) -- verified, the non-vacuity of the
+guard.
+
+The model's safety is the **equivocation check** the prototype performs (it
+refuses a round with two distinct commitments), not the `2f+1`-of-`3f+1` quorum
+intersection a full BFT proof would need. `crates/uvo-net/src/sim.rs` implements
+the check; that crate's docs state exactly what it does and does not guarantee.
 
 ## Bounds
 
-The constants are definitions inside the module, deliberately tiny: 2 assets
-(`a1`, `a2`) with distinct issuers, 2 identities, 1 device, `Amounts = {1,2}`,
-2 object slots, 3 transaction ids, `MaxOut = 1`, 2 domains and 2 roots. They are
-a two-identity genesis trust set with a fixed genesis root. The complete
-reachable state graph is ~1592 distinct states at depth 4 — small on purpose: the
-model shows that the *guards* imply the invariants, not that a large space was
-searched.
+The constants are definitions inside each module, deliberately tiny: 2 assets
+(`a1`, `a2`) with distinct issuers, 2 identities, 1 device, `Amounts = {1}`,
+2 object slots, 3 transaction ids, `MaxOut = 2`, `MandateLimit = 0`, 2 domains
+and 2 roots. The reachable graph of `UvoTransition` is **1620 distinct states at
+depth 4**; that of `UvoOrdering` is 36 at depth 5 -- small on purpose: the models
+show that the *guards* imply the invariants, not that a large space was searched.
 
-**`MaxOut = 1` is deliberate.** With only two object slots, a two-output transfer
-would need three distinct slots (one input + two free outputs) and so could never
-fire. Making `MaxOut = 1` (1-in, 1-out moves) is what keeps `Transfer` *reachable*
-— a defect in the earlier revision, where the two-output encoding left `Transfer`
-dead and INV-01/INV-02 vacuously true. The output count is now a bound variable
-(`j \in 1..MaxOut`), so raising `MaxOut` and the slot count together re-enables
-splits.
+- **`Amounts = {1}` and `MandateLimit = 0` are deliberate.** With a singleton
+  amount set a single payment of 1 to a non-owner already exceeds a zero limit, so
+  an over-limit spend (INV-09) stays representable while the state space stays
+  small enough that TLC finishes in seconds. Both are BOUNDS, not protocol values.
+- **`MaxOut = 2` and slot re-minting.** Two outputs let a transfer span two asset
+  classes (the class-mixed illustration above). An output may be minted into a
+  consumed input's slot; a spent object that is *not* re-minted stays as a
+  tombstone.
 
-## What the model does NOT establish
+## What the models do NOT establish
 
-- **No refinement.** Nothing here proves the Rust code implements this module.
-  The correspondence is by inspection, crate by crate.
+- **No refinement.** Nothing here proves the Rust implements these modules. The
+  correspondence is by inspection, crate by crate.
 - **No cryptography.** Signatures, the HIDE identity log and key management are
-  abstracted away; "trusted device" is a set membership, not a verified key.
+  abstracted away; "trusted device" is a set membership.
 - **No monetary precision.** Amounts are a tiny finite set, not `u128`.
-- **No lock or mandate *expiry*, and no mandate scope beyond the cumulative
-  limit.** A lock is active or absent (no `expires_at`); a mandate's asset /
-  recipient scope and `valid_from` are not modelled, only its spend limit
-  (INV-09). Expiry (INV-16) and scope are in the Rust tests.
+- **No lock, lease, loan or mandate *expiry*, and no mandate scope beyond the
+  cumulative limit.** A lock or loan is active or absent (no `expires_at`); a
+  mandate's asset / recipient scope and `valid_from` are not modelled, only its
+  spend limit (INV-09). Expiry (INV-16) and scope are in the Rust tests.
 - **No multi-signer or multi-owner transfers.**
-- **Not all twenty invariants.** INV-05 (Rust determinism), INV-06 (atomicity),
-  INV-07 (hash-linked history), INV-11 (unsigned quantities), INV-15 (binary
-  encoding), INV-16 (expiry), INV-17 (sub-mandate amplification) and INV-19
-  (accounting) are **not** modelled: they are properties of the binary codec,
-  the type system, the clock/expiry, or the accounting layer, none of which this
-  state-transition abstraction contains. They are covered by
+- **Not all twenty invariants of the transition model.** INV-05 (Rust
+  determinism), INV-06 (atomicity), INV-07 (hash-linked history), INV-11
+  (unsigned quantities), INV-15 (binary encoding), INV-16 (expiry), INV-17
+  (sub-mandate amplification) and INV-19 (accounting) are **not** modelled: they
+  are properties of the binary codec, the type system, the clock/expiry, or the
+  accounting layer. They are covered by
   `crates/uvo-execution/tests/invariants.rs` and
   `crates/uvo-format/tests/properties.rs`. The per-invariant reason is in
   `docs/status/2026-12-11-uvo-final-build/formal-coverage.md`.
+- **The ordering model is not a network or a safety proof.** It models the
+  equivocation check, not quorum intersection, message loss, asynchrony, view
+  change, membership change or the HIDE envelope signatures.
 
 ## A modelling lesson recorded here
 

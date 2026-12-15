@@ -6,15 +6,16 @@
 // left on the queue. A counterexample means an invariant the model states is
 // broken by the transition relation -- the model has regressed.
 //
-// It ALSO fails if the config's INVARIANTS list is not exactly the set the gate
-// requires (EXPECTED_INVARIANTS below): TLC checks only what the config names, so
-// deleting a line would make the model check pass while checking LESS. That list
-// is the mutation guard -- remove an invariant from UvoTransition.cfg and the gate
-// goes red.
+// It checks EVERY model in `formal/tla/` registered in MODELS below: today the
+// economic transition model `UvoTransition` and the single-round ordering model
+// `UvoOrdering`. It ALSO fails if a model's config INVARIANTS list is not exactly
+// the set the gate requires: TLC checks only what the config names, so deleting a
+// line would make the model check pass while checking LESS. That list is the
+// mutation guard -- remove an invariant from a config and the gate goes red.
 //
-// The model is a bounded MODEL, not a refinement proof (see formal/tla/README.md):
-// passing this gate says the twelve stated invariants hold over the reachable
-// states of the abstraction, nothing about the Rust. It exists so the model cannot
+// Each model is a bounded MODEL, not a refinement proof (see formal/tla/README.md):
+// passing this gate says the stated invariants hold over the reachable states of
+// each abstraction, nothing about the Rust. It exists so the models cannot
 // silently rot, matching the repo's rule that "a level is met only if a command
 // shows it".
 //
@@ -55,24 +56,33 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..");
 const tlaDir = join(repoRoot, "formal", "tla");
 
-// The invariants the model must state, in the config's INVARIANTS list. This is the
-// regression guard: TLC checks only the names the config lists, so a deleted line
-// would let the model check pass while checking less. Removing any name here (or
-// from UvoTransition.cfg) fails the gate.
-const EXPECTED_INVARIANTS = [
-  "TypeOK",
-  "Inv01Conservation",
-  "Inv02NoDoubleSpend",
-  "Inv03Authorised",
-  "Inv04IssuerOnly",
-  "Inv08TrustedDevice",
-  "Inv09Delegation",
-  "Inv10DomainSeparation",
-  "Inv12NoReplay",
-  "Inv13Locks",
-  "Inv14AssetDistinct",
-  "Inv18IdentityContinuity",
-  "Inv20CrossDomain",
+// The models the gate checks, each with the invariants its config MUST list. This
+// is the regression guard: TLC checks only the names a config lists, so a deleted
+// line would let a model check pass while checking less. Removing any name here (or
+// from the model's .cfg) fails the gate.
+const MODELS = [
+  {
+    module: "UvoTransition",
+    invariants: [
+      "TypeOK",
+      "Inv01Conservation",
+      "Inv02NoDoubleSpend",
+      "Inv03Authorised",
+      "Inv04IssuerOnly",
+      "Inv08TrustedDevice",
+      "Inv09Delegation",
+      "Inv10DomainSeparation",
+      "Inv12NoReplay",
+      "Inv13Locks",
+      "Inv14AssetDistinct",
+      "Inv18IdentityContinuity",
+      "Inv20CrossDomain",
+    ],
+  },
+  {
+    module: "UvoOrdering",
+    invariants: ["TypeOK", "Agreement", "NoSplitView"],
+  },
 ];
 
 // Parse the identifiers under INVARIANTS in a TLC config: every token on the lines
@@ -147,89 +157,99 @@ if (javaVersion.error || javaVersion.status !== 0) {
   process.exit(2);
 }
 
-// --- 2b. Assert every expected invariant is still listed in the config -------
-
-const cfgText = readFileSync(join(tlaDir, "UvoTransition.cfg"), "utf8");
-const listedInvariants = parseCfgInvariants(cfgText);
-const missing = EXPECTED_INVARIANTS.filter((n) => !listedInvariants.includes(n));
-const extra = listedInvariants.filter((n) => !EXPECTED_INVARIANTS.includes(n));
-
-if (missing.length > 0 || extra.length > 0) {
-  console.error(
-    `\ncheck-formal: FAIL - the config's INVARIANTS list does not match the ` +
-      `${EXPECTED_INVARIANTS.length} invariants this gate requires.\n` +
-      (missing.length ? `  missing: ${missing.join(", ")}\n` : "") +
-      (extra.length ? `  unexpected: ${extra.join(", ")}\n` : "") +
-      `  (TLC checks only what the config names; a deleted line would silently weaken the model.)`,
-  );
-  process.exit(1);
-}
-
-console.log(
-  `check-formal: config lists all ${EXPECTED_INVARIANTS.length} expected invariants.`,
-);
-
-// --- 3. Copy the module + config into a throwaway working directory ---------
-
-const workDir = mkdtempSync(join(tmpdir(), "uvo-tlc-"));
-for (const file of ["UvoTransition.tla", "UvoTransition.cfg"]) {
-  copyFileSync(join(tlaDir, file), join(workDir, file));
-}
-
-// --- 4. Run TLC --------------------------------------------------------------
-
-const args = [
-  "-XX:+UseParallelGC",
-  "-cp",
-  jarPath,
-  "tlc2.TLC",
-  "-deadlock",
-  "-workers",
-  "4",
-  "-config",
-  "UvoTransition.cfg",
-  "UvoTransition.tla",
-];
-
-console.log(`check-formal: java ${args.join(" ")}\n`);
-
-const run = spawnSync("java", args, {
-  cwd: workDir,
-  encoding: "utf8",
-  // TLC can take a minute on a cold JVM; bound it so a wedged run fails the gate
-  // instead of hanging the job.
-  timeout: 10 * 60 * 1000,
-  maxBuffer: 16 * 1024 * 1024,
-});
-
-const output = `${run.stdout ?? ""}${run.stderr ?? ""}`;
-process.stdout.write(output);
-
-// --- 5. Decide ---------------------------------------------------------------
+// --- 2b. Check each model's config and run TLC on it -------------------------
 
 function lastMatch(re, text) {
   const m = [...text.matchAll(re)];
   return m.length ? m[m.length - 1] : null;
 }
 
-const distinct = lastMatch(/(\d+) distinct states? found/g, output);
-const applied = lastMatch(/state: (\S+)/g, output); // present only on a trace
+let failed = false;
 
-const ok =
-  output.includes("No error has been found.") &&
-  output.includes("0 states left on queue.") &&
-  run.status === 0;
+for (const model of MODELS) {
+  const { module, invariants: expected } = model;
 
-if (!ok) {
-  console.error(
-    `\ncheck-formal: FAIL - TLC did not report a clean model check ` +
-      `(exit ${run.status}${applied ? `, reached state ${applied[1]}` : ""}).`,
+  const cfgText = readFileSync(join(tlaDir, `${module}.cfg`), "utf8");
+  const listed = parseCfgInvariants(cfgText);
+  const missing = expected.filter((n) => !listed.includes(n));
+  const extra = listed.filter((n) => !expected.includes(n));
+
+  if (missing.length > 0 || extra.length > 0) {
+    console.error(
+      `\ncheck-formal: FAIL - ${module}.cfg's INVARIANTS list does not match the ` +
+        `${expected.length} invariants this gate requires.\n` +
+        (missing.length ? `  missing: ${missing.join(", ")}\n` : "") +
+        (extra.length ? `  unexpected: ${extra.join(", ")}\n` : "") +
+        `  (TLC checks only what the config names; a deleted line would silently weaken the model.)`,
+    );
+    failed = true;
+    continue;
+  }
+
+  console.log(
+    `check-formal: ${module}: config lists all ${expected.length} expected invariants.`,
   );
+
+  // Copy the module + config into a throwaway working directory, so TLC's
+  // `states/` metadata never dirties the tree.
+  const workDir = mkdtempSync(join(tmpdir(), "uvo-tlc-"));
+  for (const file of [`${module}.tla`, `${module}.cfg`]) {
+    copyFileSync(join(tlaDir, file), join(workDir, file));
+  }
+
+  const args = [
+    "-XX:+UseParallelGC",
+    "-cp",
+    jarPath,
+    "tlc2.TLC",
+    "-deadlock",
+    "-workers",
+    "4",
+    "-config",
+    `${module}.cfg`,
+    `${module}.tla`,
+  ];
+
+  console.log(`check-formal: ${module}: java ${args.join(" ")}\n`);
+
+  const run = spawnSync("java", args, {
+    cwd: workDir,
+    encoding: "utf8",
+    // TLC can take a minute on a cold JVM; bound it so a wedged run fails the gate
+    // instead of hanging the job.
+    timeout: 12 * 60 * 1000,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+
+  const output = `${run.stdout ?? ""}${run.stderr ?? ""}`;
+  process.stdout.write(output);
+
+  const distinct = lastMatch(/(\d+) distinct states? found/g, output);
+  const applied = lastMatch(/state: (\S+)/g, output); // present only on a trace
+
+  const ok =
+    output.includes("No error has been found.") &&
+    output.includes("0 states left on queue.") &&
+    run.status === 0;
+
+  if (!ok) {
+    console.error(
+      `\ncheck-formal: FAIL - ${module}: TLC did not report a clean model check ` +
+        `(exit ${run.status}${applied ? `, reached state ${applied[1]}` : ""}).`,
+    );
+    failed = true;
+    continue;
+  }
+
+  console.log(
+    `check-formal: ${module}: PASS - TLC found no error` +
+      (distinct ? `; ${distinct[1]} distinct states.` : `.`),
+  );
+}
+
+if (failed) {
   process.exit(1);
 }
 
-console.log(
-  `\ncheck-formal: PASS - TLC found no error` +
-    (distinct ? `; ${distinct[1]} distinct states.` : `.`),
-);
+console.log(`\ncheck-formal: PASS - ${MODELS.length} model(s) checked cleanly.`);
 process.exit(0);
