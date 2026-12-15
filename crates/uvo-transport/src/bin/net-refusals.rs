@@ -193,6 +193,9 @@ fn expect_refusal<T>(result: Result<T, Refusal>) -> Result<Refusal, String> {
 }
 
 fn device(seed: u8) -> Device {
+    // A reproducible prototype device from a fixed seed, a fixture for the
+    // refusal runner; no key is held, exported or deployed.
+    // key-material-ok: a deterministic refusal-runner fixture, not a held key
     Device::from_seed(&[seed; 32]).expect("a deterministic device seed")
 }
 
