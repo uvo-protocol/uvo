@@ -1,8 +1,9 @@
 //! The transport crate's own **surface**: what each public type encodes to, what
 //! it renders as, what its accessors answer, and where each scanner bound falls.
 //!
-//! Written because a mutation sweep over the library (2026-12-15, 240 mutants)
-//! found a large class of survivors that the refusal tests cannot see: they drive
+//! Written because a mutation sweep over the library (2026-12-15, before the two
+//! network crates joined the gate's scope) found a large class of survivors that
+//! the refusal tests cannot see: they drive
 //! the crate through its refusal paths, so a type whose `Encode` wrote NOTHING, an
 //! accessor that returned a constant, or a scanner bound shifted by one still
 //! produced every refusal the tests assert. Nothing here binds a socket and no

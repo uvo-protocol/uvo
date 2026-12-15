@@ -183,8 +183,8 @@ below is a "TODO" — these are facts about the current state.
   a bounded run count. Neither replaces an audit.
 - **Mutation testing covers the workspace and the three out-of-workspace
   surfaces, at 100 %.** A `cargo mutants` run over `.cargo/mutants.toml` reports
-  **no survivors out of 1150 mutants generated across the 18 workspace files**
-  (1002 caught, 148 unviable -- the tool's "replace the body with `Default`"
+  **no survivors out of 1462 mutants generated across the 26 workspace files**
+  (1265 caught, 197 unviable -- the tool's "replace the body with `Default`"
   mutator applied where the return type has no `Default`), measured **2026-12-15**,
   and the three surfaces
   that are their own cargo workspaces likewise report none:
@@ -192,8 +192,14 @@ below is a "TODO" — these are facts about the current state.
   (`node scripts/check-mutants-surfaces.mjs`). The gates are blocking in CI
   (`docs/mutation-testing.md`). Excluded mutants are of two kinds, each carrying
   its reason in the owning config. The first is **provably equivalent**: OR/XOR
-  over disjoint bit fields (six mutants across two encoders) and a function
-  returning the constant `1`. The second kind is weaker and is stated as such: a
+  over disjoint bit fields (the two encoders and `read_be`), a function returning
+  the constant `1`, a `Frame::is_empty` whose constant agrees because a frame is
+  never empty, a match arm the fallback arm of its own match duplicates, and
+  three comparisons whose only difference is a case the surrounding clause
+  already decides (the two `>=` in the commit rule's `better`, whose `||`
+  tie-break and ascending map order settle equality, and the payload arithmetic
+  of a bignum length that can never be present). The
+  second kind is weaker and is stated as such: a
   mutant **unreachable on the host that runs the gate** -- the three platform
   variants of the liveness probe and the two of the directory flush. The gate runs
   on Windows on a developer machine and on Linux in CI, so for each of those

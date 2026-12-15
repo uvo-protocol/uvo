@@ -111,17 +111,24 @@ run `node scripts/verify.mjs --with-site` (and `--with-mutation` when the scope
 moved) before pushing a slice that touches the site mirror or the conformance
 roster.
 
-## 7. The two new crates are NOT in the mutation scope, and what measuring that cost
+## 7. The two new crates WERE not in the mutation scope: what measuring them cost, and the guard
 
 `.cargo/mutants.toml` is a **curated** list: "only crates whose survivors have been
-killed are listed here". Neither new crate is in it, so the repository-wide 100 %
-score does **not** cover them, and no gate said so. Measured directly with
-`cargo mutants --no-config --timeout 120 -j 4` inside each crate:
+killed are listed here". Neither new crate was in it, so the repository-wide 100 %
+score did **not** cover them, and no gate said so - a curated scope silently omits
+new code. They are IN the scope now, and the full-scope record moved from
+**1150 mutants over 18 files** to **1462 over 26** (1150 + 73 `uvo-hotstuff` + 239
+`uvo-transport`, with the two crates' exclusions applied). `check-mutant-scope.mjs`
+refuses a crate that is neither examined nor explicitly excused, and its negative
+arm was proved on the real config: 0 findings on the scope as it now stands, and
+exactly one naming `uvo-hotstuff` when that crate's line is removed from the text.
+Measured before the widening with `cargo mutants --no-config --timeout 120 -j 4`
+inside each crate:
 
-| crate | mutants | in the gate's scope |
-|---|---|---|
-| `crates/uvo-hotstuff` | 75 | no |
-| `crates/uvo-transport` | 264 | no |
+| crate | mutants measured | in the gate's scope then | now |
+|---|---|---|---|
+| `crates/uvo-hotstuff` | 75 | no | yes (73) |
+| `crates/uvo-transport` | 264 (all modules) | no | yes (239, library only) |
 
 The first sweep over `crates/uvo-hotstuff` (four tests then) reported **42 caught,
 20 survivors, 13 unviable**, and nine of the survivors sat inside
@@ -130,12 +137,44 @@ commits. Six tests were added for exactly those behaviours (the certificate size
 and the quorum boundary, the index-to-voter mapping, the store's accessors, the
 rule that an uncertified block is not committed by certified descendants, the
 digest tie-break between two 3-chains at the same heights, and height beating
-digest across three 3-chains). Re-measured: **60 caught, 2 survivors, 13
-unviable**, and both survivors are `>` weakened to `>=`, which are provably
-equivalent here (the compared digests are always distinct, and equal heights are
-already decided by the `||` tie-break over a `BTreeMap` walked in ascending order).
+digest across three 3-chains). Re-measured inside the gate: **60 caught, 13
+unviable over the 73 mutants the scope generates**, and the other two are
+excluded with an argument written in the config: `>` weakened to `>=` in
+`ChainStore::deepest_chain_root` is provably equivalent, because a candidate the
+`>=` accepts at the SAME height is already decided by the `||` tie-break, and the
+map is a `BTreeMap` walked in ascending digest order, so the fold ends on the
+greatest digest among the greatest height either way. The `>` mutants that DO
+change the winner (`==`, `<`) are caught by
+`the_commit_rule_prefers_the_greater_height`.
 
-`crates/uvo-transport`'s 264 mutants are **not measured yet** - that is the
-remaining measurement, and it is the honest state of the coverage claim: the
-repository's mutation gate is green over its own scope and says nothing about
-these two crates until they are added to it.
+`crates/uvo-transport` measured **243 mutants** over its seven library modules
+(with its `src/bin/net-refusals.rs` out of the scope on purpose, as above). The
+first sweep reported **73 caught, 131 survivors, 36 unviable** - most of them in
+the canonical-frame scanner and in the wire types' encoders, which the refusal
+tests never read back. `crates/uvo-transport/tests/surface.rs` (23 tests) closes
+them: every wire type's round trip through the canonical codec, the hex/Display/
+Debug forms, every directory and peer accessor, `Refusal::row` and its message
+for all eleven rows, `Bound::name`, the peer surface before and after a handshake,
+`agrees_on`, and - the part that found the defect below - every scanner bound
+measured AT the bound. The crate now reports **203 caught, 0 survivors, 36
+unviable over the 239 mutants the scope generates** from its seven library
+modules, with four of the config's `exclude_re` entries applying to them; each
+exclusion carries its equivalence argument in `.cargo/mutants.toml`, and the two
+that had been written for the bignum READ offset were REMOVED once the new test
+was shown to observe that offset: the argument had been "the byte bound refuses
+the bignum before any payload offset could be observed", which is true of the
+PAYLOAD offset and false of the READ offset, and `a_bignum_head_is_read_in_every_
+length_width` asserts `R4NotCanonical { offset: 2 }` for the truncated `c2 58`.
+A hand-applied mutation of both forms made exactly that test fail.
+
+### The measurement found a real defect, not only missing tests
+
+Writing the boundary tests found a defect in the frame scanner: `scan_item`
+bounded an ARRAY's item count by `MAX_FRAME_ITEMS` but a **MAP's pair count was
+not bounded at all**, although the comment beside it said "bounded by MAX_ITEMS".
+A frame declaring more pairs than the bound was therefore refused as **R-4**
+once the codec rejected it, not as the **R-6** (resource bound) that NR-11
+requires. The bound is now enforced where the comment always claimed it was, and
+`crates/uvo-transport/tests/surface.rs` measures the bound AT the bound: a map
+declaring exactly `MAX_ITEMS` pairs is merely truncated, one more is R-6 naming
+`Bound::Items`.
