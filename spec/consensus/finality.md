@@ -117,7 +117,10 @@ writers must answer, explicitly:
 Genesis supplies two ordering facts and no more: `State.seq`, a monotone counter
 bumped on every applied transaction, and `State.applied`, the set of every
 applied `TxId` (the mechanism behind INV-12). Neither is a consensus device; both
-assume a single writer.
+assume a single writer. The *shape* of the answers above is modelled and
+machine-checked (`formal/tla/UvoOrdering.tla`: quorum-intersection safety, the
+equivocation refusal and the view change over a bounded validator set), which is
+not a consensus protocol with its proof -- see `docs/limitations.md`.
 
 ## 4. Candidate protocols (prior art)
 

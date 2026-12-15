@@ -164,6 +164,17 @@ once the project reaches 1.0.0.
   (`node scripts/check-mutants.mjs -j 8`).
 - **`docs/status/2026-12-15-performance-and-verification.md`** -- the round's
   verification result and the benchmark ratchet, as a dated status document.
+- **Quorum-intersection safety in the ordering model, and a gate that proves the
+  prototype's equivocation guard is load-bearing.** `formal/tla/UvoOrdering.tla` gained
+  a vote/quorum layer and the `QuorumAgreement` predicate (no two distinct commitments
+  both reach a `2f + 1` of `3f + 1` quorum), beside the equivocation refusal; TLC checks
+  four predicates over 648 distinct states, and removing any guard trips the matching
+  invariant. `scripts/check-net-guard.mjs` (its own `--self-test`, eight fixtures)
+  mutates the split-view guard in `crates/uvo-net/src/sim.rs`, requires
+  `an_equivocating_leader_is_detected_as_a_split_view` to FAIL, and restores the file
+  byte-exact; it is the `net-guard` step of `scripts/verify.mjs`. WP-7 (a named
+  consensus protocol with its proof, plus transport, discovery, synchronisation and
+  partition protection) stays open and owner-funded.
 
 ### Changed
 

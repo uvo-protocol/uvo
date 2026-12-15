@@ -150,12 +150,18 @@ below is a "TODO" — these are facts about the current state.
 
 ## Verification
 
-- **No machine-checked proof.** `formal/tla/` models the transition function and
-  the conflict rule; it does not prove the Rust refines the model. The TLA+ model
-  now checks **twelve** of the twenty invariants (INV-01/02/03/04/08/09/10/12/13/
-  14/18/20, `formal/invariants/invariants.md`) over a **bounded abstraction** — a
-  regression guard on the model, not a refinement proof of the Rust. No invariant
-  is marked *proven*.
+- **No machine-checked proof.** `formal/tla/` models the transition function, the
+  conflict rule and one ordering round; it does not prove the Rust refines any
+  model. The **transition model** checks **twelve** of the twenty invariants
+  (INV-01/02/03/04/08/09/10/12/13/14/18/20, `formal/invariants/invariants.md`)
+  over a **bounded abstraction**, and the **ordering model**
+  (`formal/tla/UvoOrdering.tla`) states **quorum-intersection safety** -- no two
+  distinct commitments both reach a quorum of `2f + 1` of `3f + 1` -- plus the
+  equivocation refusal, for one round over four nodes. Both are **regression
+  guards on the models, not refinement proofs of the Rust**, and neither models a
+  fork, a reorganisation or a confirmation depth. No invariant is marked
+  *proven*. The prototype's own equivocation guard is proved load-bearing by
+  `node scripts/check-net-guard.mjs` (its test fails when the guard is removed).
 - **Property and fuzz testing are shallow relative to a production system.** The
   property suite covers the codec (round-trip, single-byte mutation, agreement of
   the two decoders); the fuzz targets cover the parser and the scenario engine at

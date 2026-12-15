@@ -66,6 +66,11 @@ const steps = [
     why: "TLC finds no error in the bounded TLA+ model",
   },
   {
+    name: "net-guard",
+    command: ["node", "scripts/check-net-guard.mjs"],
+    why: "the ordering prototype's equivocation guard is load-bearing: its test fails when the guard is removed (mutate, run, restore byte-exact)",
+  },
+  {
     name: "mutation-doc",
     command: ["node", "scripts/check-mutation-doc.mjs"],
     why: "the recorded mutation numbers and the documents that quote them agree",
