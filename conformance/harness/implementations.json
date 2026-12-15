@@ -52,6 +52,7 @@
       "command": ["cargo", "run", "--quiet", "-p", "uvo-transport", "--bin", "net-refusals"],
       "binEnv": "UVO_TRANSPORT_BIN",
       "binArgs": ["--bin", "net-refusals"],
+      "vectors": ["crates/uvo-transport/vectors/net-refusals.json"],
       "kinds": ["net-refusals"]
     }
   ]

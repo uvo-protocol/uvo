@@ -32,10 +32,13 @@ it vectors of those kinds. Three kinds of entry are registered:
   fed only the encoding and rejection vectors, re-checking the canonical codec
   through the published binding (`sdk/*/harness*`).
 - **The transport refusal runner** (`kinds: ["net-refusals"]`): `uvo-transport`,
-  which runs `cargo run -p uvo-transport --bin net-refusals` against the
-  `net-refusals` vectors (see *net-refusals* under *Vector kinds*). A `*` entry
-  would be fed this kind too, so the core implementations declare the three
-  standard kinds explicitly rather than `["*"]`.
+  which runs `cargo run -p uvo-transport --bin net-refusals` against its OWN
+  vectors (`"vectors": ["crates/uvo-transport/vectors/net-refusals.json"]`, see
+  *net-refusals* under *Vector kinds*). The transport refusal vectors live with
+  the transport implementation, **not** in the shared `conformance/` corpus, so
+  the reference engine's "every vector file" walk over `conformance/` does not
+  meet a kind it does not implement; the core implementations also declare the
+  three standard kinds explicitly rather than `["*"]`.
 
 `--require-complete` counts registered implementations and the vector *kinds
 present among the vectors*; it does not require every implementation to cover
@@ -53,6 +56,7 @@ harness/implementations.json the implementations it drives (with `kinds`)
 implementations/independent-js/  an independent implementation (no uvo-* crate)
 implementations/independent-go/  an independent implementation (no uvo-* crate)
 implementations/independent-python/  an independent implementation in Python
+../crates/uvo-transport/vectors/net-refusals.json  the transport refusals (that implementation's own vectors)
 ```
 
 ## Vector kinds
@@ -79,7 +83,8 @@ implements the conforming-peer foundation of UVO-0008). Each case is
 
 The runner prints one JSON line (`{"ok":…,"passed":…,"checks":N,"results":[…],
 "failures":[…]}`) and fails on an empty case list. The vector file is
-`vectors/net-refusals.json`.
+`crates/uvo-transport/vectors/net-refusals.json` (this implementation's own
+vectors, declared in `harness/implementations.json`).
 
 ## The derivations an implementation must reproduce
 

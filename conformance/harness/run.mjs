@@ -45,6 +45,28 @@ function collectVectors(dir, out) {
   }
 }
 
+/**
+ * The vectors an implementation declares for ITSELF, as file paths relative to
+ * the repository root. Each must parse to an object carrying a string `kind`.
+ * These are fed to that implementation alone and are never joined to the shared
+ * corpus, so a kind only one implementation implements (the transport refusals)
+ * does not reach the economic implementations and does not join the reference
+ * engine's "every vector file" walk over `conformance/`.
+ */
+function ownVectors(paths) {
+  const out = [];
+  for (const rel of paths) {
+    const path = join(repoRoot, rel);
+    try {
+      const doc = JSON.parse(readFileSync(path, 'utf8'));
+      if (doc.kind) out.push({ path, kind: doc.kind });
+    } catch {
+      // Not a vector file; ignore.
+    }
+  }
+  return out;
+}
+
 function runImplementation(impl, vectorPath) {
   const file = relative(repoRoot, vectorPath).replaceAll('\\', '/');
   let command;
@@ -82,10 +104,15 @@ function main() {
     // ["*"]). The harness then only feeds it vectors of those kinds, so a
     // codec-only binding can be registered without being handed a scenario
     // file it cannot run.
-    const kinds = impl.kinds ?? ['*'];
-    const applicable = kinds.includes('*')
-      ? vectors
-      : vectors.filter((v) => kinds.includes(v.kind));
+    //
+    // An implementation may instead declare its OWN `vectors` (paths relative
+    // to the repo root); those are fed to IT ALONE and are never added to the
+    // shared corpus.
+    const applicable = Array.isArray(impl.vectors)
+      ? ownVectors(impl.vectors)
+      : (impl.kinds ?? ["*"]).includes("*")
+        ? vectors
+        : vectors.filter((v) => (impl.kinds ?? ["*"]).includes(v.kind));
     let passedFiles = 0;
     for (const vector of applicable) {
       const outcome = runImplementation(impl, vector.path);
