@@ -1,6 +1,6 @@
 {
   "apiVersion": "uvo.conformance/v1",
-  "note": "Implementations the differential harness runs against every frozen vector. At least two must be listed for the standard to claim independent agreement. An entry may declare `kinds` (default [\"*\"]); the harness only feeds it vectors of those kinds, so a codec-only binding can be registered for `encoding`/`rejections` while a full implementation covers every kind.",
+  "note": "Implementations the differential harness runs against every frozen vector. At least two must be listed for the standard to claim independent agreement. An entry may declare `kinds` (default [\"*\"]); the harness only feeds it vectors of those kinds, so a codec-only binding can be registered for `encoding`/`rejections` while a full implementation covers every kind. The core implementations declare the three standard kinds explicitly; the `net-refusals` kind belongs only to `uvo-transport`, which is fed only that kind, so the core implementations are not handed a vector kind they do not implement.",
   "implementations": [
     {
       "id": "rust-reference",
@@ -8,25 +8,25 @@
       "command": ["cargo", "run", "--quiet", "-p", "uvo-cli", "--", "conformance", "run", "--file"],
       "binEnv": "UVO_CLI_BIN",
       "binArgs": ["conformance", "run", "--file"],
-      "kinds": ["*"]
+      "kinds": ["encoding", "rejections", "scenario"]
     },
     {
       "id": "independent-js",
       "language": "javascript",
       "command": ["node", "conformance/implementations/independent-js/run.mjs"],
-      "kinds": ["*"]
+      "kinds": ["encoding", "rejections", "scenario"]
     },
     {
       "id": "independent-go",
       "language": "go",
       "command": ["node", "conformance/implementations/independent-go/run.mjs"],
-      "kinds": ["*"]
+      "kinds": ["encoding", "rejections", "scenario"]
     },
     {
       "id": "independent-python",
       "language": "python",
       "command": ["python", "conformance/implementations/independent-python/run.py"],
-      "kinds": ["*"]
+      "kinds": ["encoding", "rejections", "scenario"]
     },
     {
       "id": "sdk-node",
@@ -45,6 +45,14 @@
       "language": "go",
       "command": ["node", "sdk/go/run.mjs"],
       "kinds": ["encoding", "rejections"]
+    },
+    {
+      "id": "uvo-transport",
+      "language": "rust",
+      "command": ["cargo", "run", "--quiet", "-p", "uvo-transport", "--bin", "net-refusals"],
+      "binEnv": "UVO_TRANSPORT_BIN",
+      "binArgs": ["--bin", "net-refusals"],
+      "kinds": ["net-refusals"]
     }
   ]
 }

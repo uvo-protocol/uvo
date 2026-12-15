@@ -1,0 +1,33 @@
+[package]
+name = "uvo-transport"
+description = "UVO-0008 conforming-peer foundation: the typed refusals R-1..R-11, canonical framing, mutual HIDE-hybrid peer authentication, log replay and snapshot synchronisation, and static peer discovery. A foundation, not a network — nothing here binds a socket."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+uvo-types.workspace = true
+uvo-format.workspace = true
+uvo-crypto.workspace = true
+uvo-hide.workspace = true
+uvo-transaction.workspace = true
+uvo-execution.workspace = true
+uvo-state.workspace = true
+uvo-value.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+uvo-types.workspace = true
+uvo-format.workspace = true
+uvo-crypto.workspace = true
+uvo-hide.workspace = true
+uvo-transaction.workspace = true
+uvo-execution.workspace = true
+uvo-state.workspace = true
+hex.workspace = true
+
+[lints]
+workspace = true

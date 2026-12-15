@@ -22,7 +22,8 @@ a vector kind is missing. Set `UVO_CLI_BIN` to a prebuilt `uvo` binary to skip
 entry may declare a `kinds` array (default `["*"]`); the harness then only feeds
 it vectors of those kinds. Three kinds of entry are registered:
 
-- **Full independent implementations** (`kinds: ["*"]`, run every vector):
+- **Full independent implementations**
+  (`kinds: ["encoding", "rejections", "scenario"]`, run every standard vector):
   `rust-reference` (the reference), `independent-js`, `independent-go` and
   `independent-python` — four implementations in four languages, none sharing a
   lineage with another, agreeing on the frozen vectors.
@@ -30,6 +31,11 @@ it vectors of those kinds. Three kinds of entry are registered:
   `sdk-python` and `sdk-go`. Each is a *codec* binding, not an engine, so it is
   fed only the encoding and rejection vectors, re-checking the canonical codec
   through the published binding (`sdk/*/harness*`).
+- **The transport refusal runner** (`kinds: ["net-refusals"]`): `uvo-transport`,
+  which runs `cargo run -p uvo-transport --bin net-refusals` against the
+  `net-refusals` vectors (see *net-refusals* under *Vector kinds*). A `*` entry
+  would be fed this kind too, so the core implementations declare the three
+  standard kinds explicitly rather than `["*"]`.
 
 `--require-complete` counts registered implementations and the vector *kinds
 present among the vectors*; it does not require every implementation to cover
@@ -58,6 +64,22 @@ implementations/independent-python/  an independent implementation in Python
   refuse the bytes.
 - **scenario** — a list of operations over symbolic identities, each with an
   expected `{ok}` or `{ok:false, code}`, plus optional final-balance assertions.
+
+### net-refusals
+
+A network-layer kind, run only by `uvo-transport` (the crate `crates/uvo-transport`
+implements the conforming-peer foundation of UVO-0008). Each case is
+`{id, row, trigger}`, where `row` names a row of the UVO-0008 §3 refusal table
+(`R-1`..`R-11`) and `trigger` is either:
+
+- `{kind: "frame-hex", value: "<hex>"}` — a raw frame the runner decodes as a
+  transaction frame, expecting a framing refusal (`R-4`..`R-7`); or
+- `{kind: "scenario", value: "<name>"}` — a named scenario the runner
+  reconstructs with the crate's public API (authentication, replay, snapshot).
+
+The runner prints one JSON line (`{"ok":…,"passed":…,"checks":N,"results":[…],
+"failures":[…]}`) and fails on an empty case list. The vector file is
+`vectors/net-refusals.json`.
 
 ## The derivations an implementation must reproduce
 

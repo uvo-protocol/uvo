@@ -1,0 +1,90 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "net-refusals",
+  "note": "Each case names a row of the UVO-0008 §3 refusal table (R-1..R-11) and the input that MUST trigger it. A conforming peer returns exactly that refusal. `trigger.kind` is either `frame-hex` (a raw frame in hex, decoded as a transaction frame and expected to yield a framing refusal R-4..R-7) or `scenario` (a named scenario the runner reconstructs with the crate's public API). The runner checks the refusal's row against `row`, and fails on an empty case list.",
+  "cases": [
+    {
+      "id": "r1-application-without-a-handshake",
+      "row": "R-1",
+      "trigger": { "kind": "scenario", "value": "unauthenticated-application" }
+    },
+    {
+      "id": "r2-proof-with-only-the-ed25519-half",
+      "row": "R-2",
+      "trigger": { "kind": "scenario", "value": "half-suite" }
+    },
+    {
+      "id": "r3-replayed-challenge",
+      "row": "R-3",
+      "trigger": { "kind": "scenario", "value": "replayed-challenge" }
+    },
+    {
+      "id": "r4-mutated-worked-example-frame",
+      "row": "R-4",
+      "trigger": {
+        "kind": "frame-hex",
+        "value": "a7015820010101010101010101010101010101010101010101010101010101010101010102582001010101010101010101010101010101010101010101010101010101010101010300040005a2010602582001010101010101010101010101010101010101010101010101010101010101010680"
+      }
+    },
+    {
+      "id": "r5-non-shortest-integer",
+      "row": "R-5",
+      "trigger": { "kind": "frame-hex", "value": "1800" }
+    },
+    {
+      "id": "r5-indefinite-length-array",
+      "row": "R-5",
+      "trigger": { "kind": "frame-hex", "value": "9fff" }
+    },
+    {
+      "id": "r5-float",
+      "row": "R-5",
+      "trigger": { "kind": "frame-hex", "value": "f93c00" }
+    },
+    {
+      "id": "r5-forbidden-tag",
+      "row": "R-5",
+      "trigger": { "kind": "frame-hex", "value": "c340" }
+    },
+    {
+      "id": "r5-descending-map-keys",
+      "row": "R-5",
+      "trigger": { "kind": "frame-hex", "value": "a202000100" }
+    },
+    {
+      "id": "r6-declared-length-over-max-bytes",
+      "row": "R-6",
+      "trigger": { "kind": "frame-hex", "value": "5a00200000" }
+    },
+    {
+      "id": "r6-item-count-over-max-items",
+      "row": "R-6",
+      "trigger": { "kind": "frame-hex", "value": "9a00020000" }
+    },
+    {
+      "id": "r7-two-top-level-values",
+      "row": "R-7",
+      "trigger": { "kind": "frame-hex", "value": "a0a0" }
+    },
+    {
+      "id": "r8-replayed-transaction",
+      "row": "R-8",
+      "trigger": { "kind": "scenario", "value": "replayed-transaction" }
+    },
+    {
+      "id": "r9-snapshot-commitment-mismatch",
+      "row": "R-9",
+      "trigger": { "kind": "scenario", "value": "snapshot-mismatch" }
+    },
+    {
+      "id": "r10-foreign-domain",
+      "row": "R-10",
+      "trigger": { "kind": "scenario", "value": "foreign-domain" }
+    },
+    {
+      "id": "r11-identity-root-mismatch",
+      "row": "R-11",
+      "trigger": { "kind": "scenario", "value": "identity-root-mismatch" }
+    }
+  ]
+}

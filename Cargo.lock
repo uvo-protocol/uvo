@@ -1194,6 +1194,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "uvo-transport"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde_json",
+ "uvo-crypto",
+ "uvo-execution",
+ "uvo-format",
+ "uvo-hide",
+ "uvo-state",
+ "uvo-transaction",
+ "uvo-types",
+ "uvo-value",
+]
+
+[[package]]
 name = "uvo-types"
 version = "0.1.0"
 dependencies = [
