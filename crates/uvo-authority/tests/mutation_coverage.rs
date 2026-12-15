@@ -8,8 +8,9 @@
 
 use uvo_authority::{
     check_no_amplification, evaluate, verify_delegation_chain, verify_delegation_chain_bounded,
-    AuthorityRequest, ChainDeny, Decision, DenyReason, Mandate, Permission, Recipient,
-    SignedMandate, MAX_MANDATE_CHAIN_DEPTH,
+    verify_delegation_chain_unsigned, verify_delegation_chain_unsigned_bounded, AuthorityRequest,
+    ChainDeny, Decision, DenyReason, Mandate, Permission, Recipient, SignedMandate,
+    MAX_MANDATE_CHAIN_DEPTH,
 };
 use uvo_crypto::Signature;
 use uvo_format::{from_canonical, to_canonical};
@@ -595,4 +596,64 @@ fn a_cycle_is_refused() {
     b.delegate = a.principal;
     let pool = vec![signed(a.clone()), signed(b)];
     assert_eq!(verify_delegation_chain(&signed(a), &pool, 10), Err(ChainDeny::Cycle));
+}
+
+// ---------------------------------------------------------------------------
+// The unsigned walk the engine uses (`verify_delegation_chain_unsigned`). State
+// holds mandate *bodies*, not signed links, so the engine reverifies the chain
+// from the bodies alone -- and must check every hop exactly as the signed walk
+// does, not merely the direct parent.
+// ---------------------------------------------------------------------------
+
+/// The *bodies* of `build_chain`, without signatures.
+fn unsigned_chain(
+    n: usize,
+    tweak_index: Option<usize>,
+    tweak: impl Fn(&mut Mandate),
+) -> Vec<Mandate> {
+    build_chain(n, tweak_index, tweak)
+        .into_iter()
+        .map(|signed| signed.mandate)
+        .collect()
+}
+
+/// Kills the loop-boundary, lookup, amplification and depth mutants of the
+/// unsigned walk: a valid chain of any length passes, an amplification at a
+/// DEEPER hop (which a "direct parent only" check would miss) is refused, an
+/// absent ancestor is refused rather than treated as a root, and the depth cap
+/// is enforced.
+#[test]
+fn the_unsigned_walk_checks_every_hop() {
+    let good = unsigned_chain(3, None, |_| {});
+    let good_pool: Vec<&Mandate> = good.iter().collect();
+    let ids =
+        verify_delegation_chain_unsigned(&good[2], &good_pool, 10).expect("a valid chain passes");
+    assert_eq!(ids.len(), 3);
+    assert_eq!(ids[0], good[2].id);
+    assert_eq!(ids[2], good[0].id);
+
+    // The middle mandate out-limits the root: the direct link passes and only
+    // the deeper hop catches it.
+    let bad = unsigned_chain(3, Some(1), |m| m.limit = Some(Quantity::new(999_999)));
+    let bad_pool: Vec<&Mandate> = bad.iter().collect();
+    assert_eq!(
+        verify_delegation_chain_unsigned(&bad[2], &bad_pool, 10),
+        Err(ChainDeny::Amplification(DenyReason::LimitExceeded))
+    );
+
+    // An absent ancestor is refused, not silently treated as a root.
+    assert_eq!(
+        verify_delegation_chain_unsigned(&good[2], &[], 10),
+        Err(ChainDeny::MissingAncestor)
+    );
+
+    // The depth cap is enforced at the boundary.
+    assert_eq!(
+        verify_delegation_chain_unsigned_bounded(&good[2], &good_pool, 10, 2),
+        Err(ChainDeny::DepthExceeded)
+    );
+    assert_eq!(
+        verify_delegation_chain_unsigned_bounded(&good[2], &good_pool, 10, 3).map(|c| c.len()),
+        Ok(3)
+    );
 }

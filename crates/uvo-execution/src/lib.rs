@@ -20,7 +20,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use uvo_authority::{
-    evaluate, check_no_amplification, AuthorityRequest, DenyReason, Mandate, Permission,
+    check_no_amplification, evaluate, verify_delegation_chain_unsigned, AuthorityRequest,
+    ChainDeny, DenyReason, Mandate, Permission,
 };
 use uvo_ownership::{Loan, Lock};
 use uvo_state::{Attestation, IdentitySnapshot, State};
@@ -446,60 +447,9 @@ fn apply_transfer(
         if identity_authorised(state, owner, &tx.signers) {
             continue;
         }
-        // Mandate path: a delegate pays third parties on the owner's behalf.
-        let delegates = signer_identities(&tx.signers);
-        let mandate = state.mandates.values().find(|m| {
-            m.principal == owner
-                && delegates.contains(&m.delegate)
-                && !state.revoked_mandates.contains(&m.id)
-                && m.permissions.contains(&Permission::Transfer)
-        });
-        let mandate = mandate.ok_or_else(|| {
-            Rejection::new(
-                RejectionCode::NoAuthority,
-                format!("no signer is the owner {owner} or an authorised delegate"),
-            )
-        })?;
-        if !identity_authorised(state, mandate.delegate, &tx.signers) {
-            return Err(Rejection::new(
-                RejectionCode::UntrustedDevice,
-                "the delegate's device is not trusted",
-            ));
-        }
-        // Only payments that leave the owner count against the limit; change
-        // back to the owner does not.
-        let mut spent = new_spent.get(&mandate.id).copied().unwrap_or(Quantity::ZERO);
-        for output in outputs.iter().filter(|output| output.to != owner) {
-            let request = AuthorityRequest {
-                permission: Permission::Transfer,
-                principal: owner,
-                delegate: mandate.delegate,
-                asset: Some(asset),
-                amount: output.amount,
-                recipient: output.to,
-                domain: tx.domain,
-                now: tx.timestamp,
-            };
-            match evaluate(mandate, &request, spent) {
-                uvo_authority::Decision::Allow => {}
-                uvo_authority::Decision::Deny(DenyReason::LimitExceeded) => {
-                    return Err(Rejection::new(
-                        RejectionCode::MandateDenied,
-                        "the mandate's spending limit would be exceeded",
-                    ))
-                }
-                uvo_authority::Decision::Deny(_) => {
-                    return Err(Rejection::new(
-                        RejectionCode::MandateDenied,
-                        "the mandate does not authorise this payment",
-                    ))
-                }
-            }
-            spent = spent
-                .checked_add(output.amount)
-                .map_err(|_| Rejection::new(RejectionCode::MandateDenied, "limit overflow"))?;
-        }
-        new_spent.insert(mandate.id, spent);
+        // Mandate path: a delegate pays third parties on the owner's behalf,
+        // possibly through a sub-mandate chain (INV-17).
+        authorise_input_by_mandate(state, tx, owner, object.asset, outputs, &mut new_spent)?;
     }
 
     // Apply: spend inputs, create outputs.
@@ -529,6 +479,176 @@ fn apply_transfer(
     next.mandate_spent = new_spent;
     discharge_repaid_loans(state, next, inputs, outputs);
     Ok(())
+}
+
+/// The mandate path shared by TRANSFER and each EXCHANGE leg.
+///
+/// A signer that is not the object's owner may still move it when it holds a
+/// `Transfer` mandate whose **whole delegation chain** is valid and roots at the
+/// owner. The chain is walked from the exercised mandate up to the root
+/// principal ([`resolve_delegation_chain`]), so a broken link — a foreign
+/// principal, a revoked ancestor, a missing ancestor, or an amplification at any
+/// hop ([`check_no_amplification`], INV-17) — is refused, not merely one against
+/// the direct parent. Every hop of the chain is then evaluated for each output
+/// that leaves the owner, so a spend draws down the exercised mandate **and**
+/// every ancestor: no hop's limit can be exceeded by hiding the spend behind a
+/// deeper grant.
+fn authorise_input_by_mandate(
+    state: &State,
+    tx: &Transaction,
+    owner: EntityId,
+    asset: AssetClassId,
+    outputs: &[Output],
+    new_spent: &mut BTreeMap<MandateId, Quantity>,
+) -> Result<(), Rejection> {
+    let delegates = signer_identities(&tx.signers);
+    let chain = resolve_delegation_chain(state, owner, &delegates, tx.timestamp)?;
+    // The delegate that holds the exercised mandate must sign with a trusted
+    // device, exactly as a direct owner must.
+    let leaf = chain[0];
+    if !identity_authorised(state, leaf.delegate, &tx.signers) {
+        return Err(Rejection::new(
+            RejectionCode::UntrustedDevice,
+            "the delegate's device is not trusted",
+        ));
+    }
+    let mut spent: Vec<Quantity> = chain
+        .iter()
+        .map(|mandate| new_spent.get(&mandate.id).copied().unwrap_or(Quantity::ZERO))
+        .collect();
+    // Only payments that leave the owner count against the limit; change back to
+    // the owner does not.
+    for output in outputs.iter().filter(|output| output.to != owner) {
+        for (hop, mandate) in chain.iter().enumerate() {
+            let request = AuthorityRequest {
+                permission: Permission::Transfer,
+                principal: mandate.principal,
+                delegate: mandate.delegate,
+                asset: Some(asset),
+                amount: output.amount,
+                recipient: output.to,
+                domain: tx.domain,
+                now: tx.timestamp,
+            };
+            match evaluate(mandate, &request, spent[hop]) {
+                uvo_authority::Decision::Allow => {}
+                uvo_authority::Decision::Deny(DenyReason::LimitExceeded) => {
+                    return Err(Rejection::new(
+                        RejectionCode::MandateDenied,
+                        "the mandate's spending limit would be exceeded",
+                    ))
+                }
+                uvo_authority::Decision::Deny(_) => {
+                    return Err(Rejection::new(
+                        RejectionCode::MandateDenied,
+                        "the mandate does not authorise this payment",
+                    ))
+                }
+            }
+            spent[hop] = spent[hop]
+                .checked_add(output.amount)
+                .map_err(|_| Rejection::new(RejectionCode::MandateDenied, "limit overflow"))?;
+        }
+    }
+    for (hop, mandate) in chain.iter().enumerate() {
+        new_spent.insert(mandate.id, spent[hop]);
+    }
+    Ok(())
+}
+
+/// Resolve the mandate chain that authorises `owner`'s movement: a `Transfer`
+/// mandate held by a signer whose **whole delegation chain** is valid and whose
+/// root principal is `owner`.
+///
+/// Candidates are the mandates whose `delegate` is a signer and which grant
+/// `Permission::Transfer` (a mandate revoked outright is skipped: another
+/// mandate, or the owner's own signature, may still authorise the movement). For
+/// each, in the state's deterministic id order, the chain is walked to its root
+/// with [`verify_delegation_chain_unsigned`] and every link is checked against
+/// `revoked_mandates`; the first chain that roots at `owner` wins. A chain that
+/// is present but broken is refused: if no candidate roots at `owner`, the first
+/// structural fault is returned rather than a bare `NoAuthority`.
+fn resolve_delegation_chain<'a>(
+    state: &'a State,
+    owner: EntityId,
+    delegates: &BTreeSet<EntityId>,
+    now: u64,
+) -> Result<Vec<&'a Mandate>, Rejection> {
+    let pool: Vec<&Mandate> = state.mandates.values().collect();
+    let mut first_fault: Option<Rejection> = None;
+    for mandate in state.mandates.values() {
+        if !delegates.contains(&mandate.delegate)
+            || !mandate.permissions.contains(&Permission::Transfer)
+            || state.revoked_mandates.contains(&mandate.id)
+        {
+            continue;
+        }
+        match verify_delegation_chain_unsigned(mandate, &pool, now) {
+            Ok(ids) => {
+                if ids.iter().any(|id| state.revoked_mandates.contains(id)) {
+                    first_fault.get_or_insert_with(|| {
+                        Rejection::new(
+                            RejectionCode::MandateRevoked,
+                            "a mandate in the delegation chain was revoked",
+                        )
+                    });
+                    continue;
+                }
+                let root = ids.last().and_then(|id| state.mandates.get(id));
+                if root.map(|mandate| mandate.principal) == Some(owner) {
+                    let chain = ids.iter().filter_map(|id| state.mandates.get(id)).collect();
+                    return Ok(chain);
+                }
+            }
+            Err(deny) => {
+                first_fault.get_or_insert_with(|| chain_deny_rejection(deny));
+            }
+        }
+    }
+    Err(first_fault.unwrap_or_else(|| {
+        Rejection::new(
+            RejectionCode::NoAuthority,
+            format!("no signer is the owner {owner} or an authorised delegate"),
+        )
+    }))
+}
+
+/// Map a structural delegation-chain refusal onto the engine's typed code.
+fn chain_deny_rejection(deny: ChainDeny) -> Rejection {
+    match deny {
+        ChainDeny::MissingAncestor => Rejection::new(
+            RejectionCode::MandateMissing,
+            "an ancestor mandate in the delegation chain does not exist",
+        ),
+        ChainDeny::UnsignedLink => Rejection::new(
+            RejectionCode::NoAuthority,
+            "a link in the delegation chain carries no signature",
+        ),
+        ChainDeny::NotYetValid => Rejection::new(
+            RejectionCode::MandateDenied,
+            "a mandate in the delegation chain is not yet valid",
+        ),
+        ChainDeny::Expired => Rejection::new(
+            RejectionCode::MandateDenied,
+            "a mandate in the delegation chain has expired",
+        ),
+        ChainDeny::Amplification(_) => Rejection::new(
+            RejectionCode::SubMandateAmplification,
+            "a sub-mandate amplifies an ancestor in the delegation chain",
+        ),
+        ChainDeny::BrokenLinkage => Rejection::new(
+            RejectionCode::NoAuthority,
+            "a delegation-chain link has a foreign principal",
+        ),
+        ChainDeny::Cycle => Rejection::new(
+            RejectionCode::NoAuthority,
+            "the delegation chain revisits a mandate",
+        ),
+        ChainDeny::DepthExceeded => Rejection::new(
+            RejectionCode::NoAuthority,
+            "the delegation chain is deeper than the maximum",
+        ),
+    }
 }
 
 fn apply_delegate(
@@ -1444,57 +1564,7 @@ fn authorise_leg(
         if identity_authorised(state, owner, &tx.signers) {
             continue;
         }
-        let delegates = signer_identities(&tx.signers);
-        let mandate = state.mandates.values().find(|m| {
-            m.principal == owner
-                && delegates.contains(&m.delegate)
-                && !state.revoked_mandates.contains(&m.id)
-                && m.permissions.contains(&Permission::Transfer)
-        });
-        let mandate = mandate.ok_or_else(|| {
-            Rejection::new(
-                RejectionCode::NoAuthority,
-                format!("no signer is the owner {owner} or an authorised delegate"),
-            )
-        })?;
-        if !identity_authorised(state, mandate.delegate, &tx.signers) {
-            return Err(Rejection::new(
-                RejectionCode::UntrustedDevice,
-                "the delegate's device is not trusted",
-            ));
-        }
-        let mut spent = new_spent.get(&mandate.id).copied().unwrap_or(Quantity::ZERO);
-        for output in outputs.iter().filter(|output| output.to != owner) {
-            let request = AuthorityRequest {
-                permission: Permission::Transfer,
-                principal: owner,
-                delegate: mandate.delegate,
-                asset: Some(object.asset),
-                amount: output.amount,
-                recipient: output.to,
-                domain: tx.domain,
-                now: tx.timestamp,
-            };
-            match evaluate(mandate, &request, spent) {
-                uvo_authority::Decision::Allow => {}
-                uvo_authority::Decision::Deny(DenyReason::LimitExceeded) => {
-                    return Err(Rejection::new(
-                        RejectionCode::MandateDenied,
-                        "the mandate's spending limit would be exceeded",
-                    ))
-                }
-                uvo_authority::Decision::Deny(_) => {
-                    return Err(Rejection::new(
-                        RejectionCode::MandateDenied,
-                        "the mandate does not authorise this payment",
-                    ))
-                }
-            }
-            spent = spent
-                .checked_add(output.amount)
-                .map_err(|_| Rejection::new(RejectionCode::MandateDenied, "limit overflow"))?;
-        }
-        new_spent.insert(mandate.id, spent);
+        authorise_input_by_mandate(state, tx, owner, object.asset, outputs, new_spent)?;
     }
     Ok(())
 }

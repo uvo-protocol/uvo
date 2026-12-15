@@ -552,6 +552,78 @@ pub fn verify_delegation_chain_bounded(
     }
 }
 
+/// Enumerate and verify a **delegation chain of unsigned mandate bodies**.
+///
+/// The engine (`uvo-execution`) stores mandate *bodies* ([`Mandate`]) in state,
+/// never a per-link signature: each mandate was authorised by the transaction
+/// that granted it (`apply_delegate`, where the principal signed) and is
+/// exercised by the transaction that presents it, whose signer set the engine
+/// has already checked. This walks the chain exactly as
+/// [`verify_delegation_chain`] does — linkage, no-amplification and validity at
+/// **every** hop, with a cycle and a depth bound — except for the per-link
+/// signature check, which has no counterpart in stored state.
+///
+/// `pool` MUST contain every ancestor reached through `parent` links; entries
+/// not on the chain are ignored. Returns the chain ordered from `claimed` to the
+/// root principal, or the first violation. Uses [`MAX_MANDATE_CHAIN_DEPTH`]; see
+/// [`verify_delegation_chain_unsigned_bounded`] to supply an explicit depth.
+pub fn verify_delegation_chain_unsigned(
+    claimed: &Mandate,
+    pool: &[&Mandate],
+    now: u64,
+) -> Result<Vec<MandateId>, ChainDeny> {
+    verify_delegation_chain_unsigned_bounded(claimed, pool, now, MAX_MANDATE_CHAIN_DEPTH)
+}
+
+/// [`verify_delegation_chain_unsigned`] with an explicit maximum depth.
+///
+/// `max_depth` is the greatest number of mandates the chain (the claimed
+/// mandate included) may contain. A chain that would exceed it is refused with
+/// [`ChainDeny::DepthExceeded`].
+pub fn verify_delegation_chain_unsigned_bounded(
+    claimed: &Mandate,
+    pool: &[&Mandate],
+    now: u64,
+    max_depth: usize,
+) -> Result<Vec<MandateId>, ChainDeny> {
+    let mut chain: Vec<MandateId> = Vec::new();
+    let mut current: &Mandate = claimed;
+    loop {
+        // Bound the walk before recording one more hop. `==` on a length that
+        // grows by exactly one each iteration is exact and cannot mask a cycle.
+        if chain.len() == max_depth {
+            return Err(ChainDeny::DepthExceeded);
+        }
+        if now < current.valid_from {
+            return Err(ChainDeny::NotYetValid);
+        }
+        if let Some(expiry) = current.expires_at {
+            if now >= expiry {
+                return Err(ChainDeny::Expired);
+            }
+        }
+        chain.push(current.id);
+        if current.parent.is_none() {
+            // Reached the root principal: every hop has been verified.
+            return Ok(chain);
+        }
+        let parent_id = current.parent.expect("checked not none above");
+        let parent = pool
+            .iter()
+            .copied()
+            .find(|m| m.id == parent_id)
+            .ok_or(ChainDeny::MissingAncestor)?;
+        if chain.contains(&parent_id) {
+            return Err(ChainDeny::Cycle);
+        }
+        check_no_amplification(parent, current).map_err(ChainDeny::Amplification)?;
+        if current.principal != parent.delegate {
+            return Err(ChainDeny::BrokenLinkage);
+        }
+        current = parent;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

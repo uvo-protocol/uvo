@@ -186,6 +186,13 @@ a transfer returned to Alice, that part would not have been charged.
 
 The limit is a **cumulative** cap across all uses, not a per-transaction cap.
 
+**Chains.** The same accounting applies at **every** hop of a sub-mandate chain
+(§6): a spend through a sub-mandate draws down the exercised mandate **and** every
+ancestor, and it is the **owner** (the chain's root principal) whose objects move
+-- so the charge set is outputs whose `to` is not the owner, evaluated once per
+hop. A cumulative bound therefore cannot be evaded by hiding a spend behind a
+deeper grant.
+
 ---
 
 ## 6. Sub-mandates: no amplification (INV-17)
@@ -221,8 +228,20 @@ constrain the **asset class**, the **recipient policy**, or **`valid_from`**; a
 profile that requires those to be non-amplifying must say so and is not
 implemented here (`docs/limitations.md`, "Mandate evaluation is single-hop").
 
-Chains longer than two are not enumerated: a sub-mandate is checked against its
-**direct** parent only.
+**The whole chain is walked.** `check_no_amplification` is applied pairwise at
+**every** hop of a chain of any length, not only against the direct parent. When
+a transfer is presented under a mandate, the engine enumerates the chain from the
+exercised mandate up to the root principal
+(`uvo_authority::verify_delegation_chain_unsigned`, the state-level twin of
+`verify_delegation_chain`) and refuses the transfer if **any** hop amplifies,
+names a foreign principal, is missing, is revoked, or is outside its validity
+window. Because permission-subsethood, the limit bound and the expiry bound are
+each transitive, checking no-amplification pairwise at every hop bounds the
+whole chain. The walk is bounded by `MAX_MANDATE_CHAIN_DEPTH`; a deeper chain is
+refused rather than silently truncated. At use time the engine also evaluates
+**every** hop against the request, so each mandate's own asset, recipient policy
+and validity window apply to the spend, and the spend draws the limit of the
+exercised mandate **and every ancestor**.
 
 ---
 
@@ -339,12 +358,12 @@ INV-17):
 
 | Code | When |
 |---|---|
-| `NoAuthority` | no signer is the owner or an authorised delegate; or a grant/revoke is not from the principal |
-| `MandateMissing` | a referenced (parent) mandate does not exist |
-| `MandateRevoked` | the mandate (or its parent) was revoked |
-| `MandateDenied` | `evaluate` returned `Deny` (any reason; `LimitExceeded` carries the explicit limit message) |
+| `NoAuthority` | no signer is the owner or an authorised delegate; or a grant/revoke is not from the principal; or a delegation-chain link names a foreign principal |
+| `MandateMissing` | a referenced (parent or ancestor) mandate does not exist |
+| `MandateRevoked` | the mandate, or a link in its delegation chain, was revoked |
+| `MandateDenied` | `evaluate` returned `Deny` (any reason; `LimitExceeded` carries the explicit limit message); or a hop of the chain is outside its validity window |
 | `UntrustedDevice` | the delegate's device is not trusted by its identity |
-| `SubMandateAmplification` | `check_no_amplification` refused the child (INV-17) |
+| `SubMandateAmplification` | `check_no_amplification` refused a hop (the child against its parent) at **any** hop of a chain (INV-17) |
 
 ---
 
@@ -354,7 +373,10 @@ INV-17):
   `expires_at` are compared against a caller-supplied logical time.
 - It does **not** confine a sub-mandate's asset, recipients or `valid_from`
   (§6, scope of the check).
-- It does **not** enumerate sub-mandate chains longer than two.
+- It **does** walk sub-mandate chains of any length up to
+  `MAX_MANDATE_CHAIN_DEPTH` at use time (through `parent` links to the root
+  principal); it does **not** enumerate a chain deeper than that, which is
+  instead refused.
 - It does **not** guarantee that a mandate is *revocable-by-device* before it is
   used; revocation is a transaction like any other and takes effect at the state
   it is applied to.

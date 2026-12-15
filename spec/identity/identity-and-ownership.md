@@ -51,7 +51,10 @@ Every value object (`uvo_value::ValueObject`) carries `owner: EntityId`
 - A transfer authorises an input when either
   (a) some signer is the **owner identity with a currently-trusted device**, or
   (b) some signer is a **delegate identity with a currently-trusted device**
-  holding a mandate from the owner (`spec/identity/mandates.md`).
+  holding a mandate from the owner (`spec/identity/mandates.md`), possibly a
+  sub-mandate whose **whole delegation chain** is walked back to the owner and
+  verified at every hop (a missing, revoked, amplifying or foreign-principal hop
+  is refused).
 
 In both cases the unit of authority is the identity. Replacing every device of an
 identity changes *who may sign*, never *who owns*:

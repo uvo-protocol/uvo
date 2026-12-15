@@ -250,11 +250,19 @@ signer that is its `principal` — else `NoAuthority`; it inserts the id into
 `state.revoked_mandates` (`INV-09`).
 
 **Delegation in TRANSFER.** When an input's owner is not itself a signer, the
-transfer MAY proceed under a mandate: a mandate in `state.mandates` whose
-`principal` is the owner, whose `delegate` is among the tx signers, which is not
-revoked, and which grants `Permission::Transfer`. The delegate's device MUST be
-trusted (`UntrustedDevice` otherwise). Only outputs whose `to` is **not** the
-owner count against the mandate's limit; change returned to the owner does not.
+transfer MAY proceed under a mandate: a `Transfer` mandate in `state.mandates`
+whose `delegate` is among the tx signers, which is not revoked, and whose **whole
+delegation chain is valid and roots at the owner**. A sub-mandate is followed
+through its `parent` links to the root principal, and a broken link -- a missing,
+revoked, amplifying, foreign-principal or time-invalid hop -- is refused at
+**any** hop, not merely against the direct parent (`MandateMissing`,
+`MandateRevoked`, `SubMandateAmplification`, `NoAuthority`, `MandateDenied`;
+`uvo_authority::verify_delegation_chain_unsigned`). The delegate's device MUST be
+trusted (`UntrustedDevice` otherwise). Every hop of the chain is evaluated
+against each output that leaves the owner, so the spend draws down the exercised
+mandate and every ancestor; only outputs whose `to` is **not** the owner count,
+and change returned to the owner does not. The same rule authorises every input
+of an EXCHANGE.
 
 ### 4.4 BIND_IDENTITY
 

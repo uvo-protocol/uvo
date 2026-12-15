@@ -3110,3 +3110,174 @@ fn the_subject_of_an_attestation_may_not_prove_it() {
         Err(RejectionCode::NoAuthority)
     );
 }
+
+// ---------------------------------------------------------------------------
+// The engine walks the FULL delegation chain (INV-17 across a chain of any
+// length). A `Transfer` presented with a sub-mandate is accepted only when the
+// whole chain is valid and roots at the object's owner; it is refused when any
+// hop amplifies, carries a foreign principal, or is revoked -- not merely one
+// against the exercised mandate's direct parent.
+// ---------------------------------------------------------------------------
+
+/// A `Transfer` mandate over **any** asset class with an explicit
+/// principal/delegate, limit, `delegatable` flag, `parent` link and nonce.
+fn chain_mandate(
+    principal: u8,
+    delegate: u8,
+    limit: u128,
+    delegatable: bool,
+    parent: Option<MandateId>,
+    nonce: u64,
+) -> Mandate {
+    Mandate {
+        id: MandateId::ZERO,
+        principal: eid(principal),
+        delegate: eid(delegate),
+        permissions: vec![Permission::Transfer],
+        limit: Some(Quantity::new(limit)),
+        asset: None,
+        domain: domain(),
+        recipients: Recipient::Any,
+        valid_from: 0,
+        expires_at: None,
+        nonce,
+        delegatable,
+        parent,
+    }
+    .with_id()
+}
+
+/// Insert a mandate straight into the state, as an externally supplied or
+/// independently produced state could carry one. The on-chain `Delegate` path
+/// refuses an amplifying hop, so a chain that MUST be refused can only be built
+/// this way.
+fn insert_mandate(ctx: &mut Ctx, mandate: &Mandate) {
+    ctx.state.mandates.insert(mandate.id, mandate.clone());
+    ctx.state
+        .mandate_spent
+        .entry(mandate.id)
+        .or_insert(Quantity::ZERO);
+}
+
+/// Positive: a two-hop chain the delegate holds authorises a transfer of the
+/// root principal's object, and the spend is drawn down on BOTH hops.
+#[test]
+fn a_valid_multi_hop_delegation_chain_authorises_a_transfer() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    // Alice (2) delegates to mid (3); mid (3) delegates a narrower scope to
+    // leaf (4); the leaf delegate moves Alice's object.
+    let m1 = chain_mandate(2, 3, 1000, true, None, 1);
+    ctx.submit(TxBody::Delegate { mandate: m1.clone() }, &[(2, 2)])
+        .unwrap();
+    let m2 = chain_mandate(3, 4, 500, false, Some(m1.id), 2);
+    ctx.submit(TxBody::Delegate { mandate: m2.clone() }, &[(3, 3)])
+        .unwrap();
+    ctx.transfer(vec![o], vec![(5, 400), (2, 600)], (4, 4)).unwrap();
+    assert_eq!(ctx.state.balance_of(eid(5), asset()), Quantity::new(400));
+    assert_eq!(
+        ctx.state.mandate_spent.get(&m2.id).copied().unwrap_or(Quantity::ZERO),
+        Quantity::new(400)
+    );
+    assert_eq!(
+        ctx.state.mandate_spent.get(&m1.id).copied().unwrap_or(Quantity::ZERO),
+        Quantity::new(400)
+    );
+}
+
+/// Negative: an amplification on the DIRECT link (the exercised mandate grants
+/// more than its parent) is refused.
+#[test]
+fn a_chain_that_amplifies_at_the_first_hop_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let m1 = chain_mandate(2, 3, 100, true, None, 1);
+    let m2 = chain_mandate(3, 4, 1000, false, Some(m1.id), 2); // 1000 > 100
+    insert_mandate(&mut ctx, &m1);
+    insert_mandate(&mut ctx, &m2);
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(5, 50), (2, 950)], (4, 4)),
+        Err(RejectionCode::SubMandateAmplification),
+    );
+}
+
+/// Negative: an amplification on a DEEPER link (the middle mandate grants more
+/// than the root, while the exercised mandate is within the middle one) is
+/// refused -- the check runs at EVERY hop, not only the direct parent.
+#[test]
+fn a_chain_that_amplifies_at_a_deeper_hop_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let m1 = chain_mandate(2, 3, 100, true, None, 1);
+    let m2 = chain_mandate(3, 4, 1000, true, Some(m1.id), 2); // amplifies m1
+    let m3 = chain_mandate(4, 5, 500, false, Some(m2.id), 3); // within m2
+    insert_mandate(&mut ctx, &m1);
+    insert_mandate(&mut ctx, &m2);
+    insert_mandate(&mut ctx, &m3);
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(5, 50), (2, 950)], (5, 5)),
+        Err(RejectionCode::SubMandateAmplification),
+    );
+}
+
+/// Negative: a revoked INTERMEDIATE mandate breaks the chain even though the
+/// exercised mandate is itself live.
+#[test]
+fn a_chain_with_a_revoked_intermediate_mandate_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let m1 = chain_mandate(2, 3, 1000, true, None, 1);
+    let m2 = chain_mandate(3, 4, 500, false, Some(m1.id), 2);
+    insert_mandate(&mut ctx, &m1);
+    insert_mandate(&mut ctx, &m2);
+    ctx.state.revoked_mandates.insert(m1.id);
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(5, 400), (2, 600)], (4, 4)),
+        Err(RejectionCode::MandateRevoked),
+    );
+}
+
+/// Negative: a hop whose principal is not its parent's delegate is refused.
+#[test]
+fn a_chain_with_a_foreign_principal_at_a_hop_is_refused() {
+    let mut ctx = Ctx::new();
+    let o = ctx.issue(2, 1000);
+    let m1 = chain_mandate(2, 3, 1000, true, None, 1);
+    let mut m2 = chain_mandate(3, 4, 500, false, Some(m1.id), 2);
+    m2.principal = eid(6); // not the parent mandate's delegate (3)
+    m2 = m2.with_id();
+    insert_mandate(&mut ctx, &m1);
+    insert_mandate(&mut ctx, &m2);
+    assert_eq!(
+        ctx.transfer(vec![o], vec![(5, 400), (2, 600)], (4, 4)),
+        Err(RejectionCode::NoAuthority),
+    );
+}
+
+/// Positive: the same full-chain rule authorises an EXCHANGE leg -- the shared
+/// mandate path that `authorise_leg` uses.
+#[test]
+fn a_valid_multi_hop_chain_authorises_an_exchange_leg() {
+    let mut ctx = Ctx::new();
+    // Alice holds BOTH classes, and ONLY the leaf delegate (4) signs: neither
+    // the owner (2) nor the intermediate delegate (3) can authorise the legs
+    // without walking the chain, so the test isolates the two-hop path.
+    let a = ctx.issue(2, 400);
+    let b = issue_other(&mut ctx, 2, 300);
+    let m1 = chain_mandate(2, 3, 1000, true, None, 1);
+    ctx.submit(TxBody::Delegate { mandate: m1.clone() }, &[(2, 2)])
+        .unwrap();
+    let m2 = chain_mandate(3, 4, 800, false, Some(m1.id), 2);
+    ctx.submit(TxBody::Delegate { mandate: m2.clone() }, &[(3, 3)])
+        .unwrap();
+    ctx.submit(
+        TxBody::Exchange {
+            leg_a: leg(vec![a], vec![(3, 400)]),
+            leg_b: leg(vec![b], vec![(3, 300)]),
+        },
+        &[(4, 4)],
+    )
+    .unwrap();
+    assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(400));
+    assert_eq!(ctx.state.balance_of(eid(3), other_class()), Quantity::new(300));
+}
