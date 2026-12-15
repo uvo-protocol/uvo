@@ -139,6 +139,31 @@ once the project reaches 1.0.0.
   conformance files (`codwen.platform.json` real facts, `attestations`,
   `CHANGELOG.md`, `.github/instructions/`, `.github/skills/`, `THIRD-PARTY-NOTICES.md`,
   `sbom.json`, `package.json`).
+- **The TLA+ model now covers every instruction, and there is a second model for
+  ordering.** `formal/tla/UvoTransition.tla` gained the ten instructions that were
+  outside it (Burn, Consume, Redeem, Exchange, Lease, Pledge, Lend, Attest, Prove,
+  RevokeMandate), so all sixteen `TxBody` variants are machine-checked over a bounded
+  abstraction (twelve of the twenty invariants, ~1620 states); a new
+  `formal/tla/UvoOrdering.tla` models one agreement round with an equivocation guard
+  and states `Agreement` and `NoSplitView`. Removing any new guard makes TLC print
+  the matching invariant. `scripts/check-formal.mjs` checks both models.
+- **The engine walks the whole delegation chain, not only the direct parent.**
+  `uvo-execution::apply` resolves a signer's mandate chain to the root principal and
+  refuses a missing ancestor, a validity-window fault, an amplification, a broken
+  linkage, a cycle or an over-depth chain at any hop, drawing down every ancestor's
+  `mandate_spent` -- so a cumulative limit cannot be evaded behind a deeper grant.
+  Backed by `uvo-authority::verify_delegation_chain_unsigned` and six new tests in
+  `crates/uvo-execution/tests/invariants.rs`; `the_unsigned_walk_enforces_the_validity_window`
+  pins the unsigned walk's `valid_from`/expiry boundary
+  (`crates/uvo-authority/tests/mutation_coverage.rs`).
+- **A mutation scope-drift guard, and the record re-measured.** `scripts/check-mutation-doc.mjs`
+  now fails when a file in the mutation scope changed between the recorded commit and
+  HEAD (the record's numbers then describe a tree the scope no longer matches), with
+  self-test fixtures; the full gate was re-measured and re-recorded at
+  **1150 mutants, 1002 caught, 148 unviable, 0 missed, in 16m**
+  (`node scripts/check-mutants.mjs -j 8`).
+- **`docs/status/2026-12-15-performance-and-verification.md`** -- the round's
+  verification result and the benchmark ratchet, as a dated status document.
 
 ### Changed
 
