@@ -50,7 +50,8 @@ transaction, outside the engine. **Not decided (OWNER, unchanged):** which clock
 adapter trusts and the acceptable skew; whether the institution in the bank/closed profile has an
 audit obligation over its clock; whether any profile imposes a bounded network-wide validity
 window; whether a public profile adopts a time oracle or median-time rule. The seam makes each of
-those a decision **with a place to live**, which is what the audit asked for.
+those a decision **with a place to live**, which is what the audit asked for, and they are tracked
+as **OWN-7** in `governance/DECISIONS.md`.
 
 ## Verification
 

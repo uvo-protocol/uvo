@@ -1,8 +1,8 @@
 {
   "measured": "2026-12-16",
   "command": "node scripts/check-mutants.mjs",
-  "source": "local full-scope wave-B re-measurement 2026-12-16 (cargo-mutants 27.1.0, Windows, -j 8, warm worker trees): the re-run over the scope wave B widened to 32 files, after the first pass's 38 survivors were each killed by a test or excluded in the config with a stated reason; the CLI slice was re-measured beside it (154 mutants, 120 caught, 34 unviable, 13m, exit 0)",
-  "sha": "01834ce136a3a5c9a707e1f23251474193c873b9",
+  "source": "local full-scope wave-B re-measurement 2026-12-16 (cargo-mutants 27.1.0, Windows, -j 8, warm worker trees): the re-run over the scope wave B widened to 32 files, measured on the tree whose scope files are this commit's - the 38-survivor fixes were on disk at run time and were committed as 4bed679, so the record now names that commit instead of the earlier 01834ce that predated it; the CLI slice was re-measured beside it (154 mutants, 120 caught, 34 unviable, 13m, exit 0)",
+  "sha": "4bed679bb9cd3edaa9874766c39f498f9f6ac3d1",
   "runtime": "39m",
   "generated": 1762,
   "caught": 1505,

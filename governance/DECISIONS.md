@@ -112,6 +112,9 @@ normative).
 | OWN-4 | 2026-12-07 | Governance composition | Who composes the initial technical council or foundation, and when? | A structural decision about who holds the standard, not a technical one. | open — owner |
 | OWN-5 | 2026-12-13 | The cryptographic audit (the hardware key is decided) | Commission the third-party cryptographic audit, whose scope is `docs/audit-scope.md` and whose acceptance criteria for hardware key protection are in the same file. **The platform half of this row was answered by the owner on 2026-12-13**: one secure element per key, holding both halves of the hybrid signature (**GD-0017**, record `docs/decisions/0017-hardware-key-platform.md`). | Commissioning an audit is a spend and procurement decision with an engagement to sign, and nothing on this machine can sign it. The scope is written so it can be priced; the hardware-key criteria are written so "met" is checkable. Decision input — the platform candidates, the single decisive question per class, and the hybrid-signature constraint that shaped the choice: `docs/status/2026-12-13-own-5-and-own-6-decision-input.md`. | open — owner |
 | OWN-6 | 2026-12-13 | The key-transparency log | Who operates the key-transparency log with a co-signing witness, on what infrastructure, under what availability claim? | Running a log and a witness is an operated service, not a code change: an operator with an availability claim is the missing party (`docs/audit-scope.md` § *Condition (3)*). Decision input: `docs/status/2026-12-13-own-5-and-own-6-decision-input.md`. | open — owner |
+| OWN-7 | 2026-12-16 | The clock authority | Which clock an operator's adapter trusts and the acceptable skew; whether the institution in the bank/closed profile has an audit obligation over its clock; whether any profile imposes a bounded network-wide validity window; whether a public profile adopts a time oracle or a median-time rule? | The seam (`GD-0020`) made each of those a decision with a place to live; what an operator may rely on for time, and what that reliance costs, is a policy for the owner and the operating institution rather than an agent's assumption. Decision input: `docs/decisions/0020-time-source-and-clock-policy.md`. | open — owner |
+| OWN-8 | 2026-12-16 | A second, independent author | Commission one normative artifact (a specification text or an implementation) written from the specification alone by a person other than the current author? | A standard with one author is one author's reading. The audit's cross-language-not-cross-team attack (idea 11) is closed by a second person, and no machine on this side can supply one. Request stated in `docs/status/2026-12-15-protocol-audit-and-gaps.md`. | open — owner |
+| OWN-9 | 2026-12-16 | Any monetary policy, and the asset perimeter | Whether the standard ever carries a monetary policy, and which one; and, for any native asset under the profile of `GD-0002`, the MiCA perimeter counsel must establish first? | `GD-0016` records that no monetary policy is chosen, deliberately; choosing one, and the regulatory perimeter it would sit in, is counsel's and the owner's. A coin is a separate programme with its own approval (`GD-0002`, record `docs/decisions/0002-native-asset-profile.md`). | open — owner |
 
 **Re-checked 2026-12-11 (the programme round).** The three rows above are still open and now each
 has a named condition, so a reader can see what would close it rather than only that it is open:
@@ -144,6 +147,31 @@ with the regulation's article text staying in `docs/legal/mica-classification-br
 **inputs, not outcomes**: no clearance is held, no audit is commissioned and no classification is
 made. The two engagements they prepare are recorded as **OWN-5** (commission the audit; choose the
 hardware-key platform) and **OWN-6** (operate the log).
+
+**Re-checked 2026-12-16 (the wave-B round).** Three more items the 2026-12-15 audit leaves outside
+this repository now have a row of their own, so the audit's blocked list has an owner row for every
+item it names:
+
+- **OWN-7 (the clock authority)** — `GD-0020` records the seam, its MUST-NOT rules, and lists
+  exactly what stays open (which clock an adapter trusts, the acceptable skew, whether the
+  bank/closed profile owes an audit over its clock, whether any profile imposes a bounded
+  network-wide validity window, whether a public profile adopts a time oracle or a median-time
+  rule). What closes it: the owner records a policy for those five, in the terms the determinism
+  chapter already carries (`spec/execution/determinism.md`), with the seam's own record and tests
+  (`docs/decisions/0020-time-source-and-clock-policy.md`) as the evidence that the choice is
+  enforceable rather than assumed.
+- **OWN-8 (a second, independent author)** — the audit's idea 11 asks for one normative artifact
+  written from the specification alone by a person other than the current author
+  (`docs/status/2026-12-15-protocol-audit-and-gaps.md`). What closes it: that person writes it,
+  under their own name, through the ordinary contribution path (`CONTRIBUTING.md`). The three
+  independent implementations are independent of the REFERENCE, not of the author, and the row
+  records that distinction so it is not misread as closed.
+- **OWN-9 (any monetary policy, and the asset perimeter)** — `GD-0016` records that no monetary
+  policy is chosen, deliberately (`docs/decisions/0016-monetary-policy-deliberately-unchosen.md`),
+  and `GD-0002` records that any native asset is a separate
+  programme with its own approval. What closes it: the owner, with counsel, either reaffirms the
+  deliberate non-choice on the record or chooses a policy; and for any coin, the perimeter counsel
+  must establish first is the one in `docs/legal/mica-classification-brief.md`.
 
 The five programme rows (WP-2, WP-7, WP-8, WP-9, WP-10) are **closed as recorded decisions**
 (GD-0012..GD-0016) whose conditions are listed in

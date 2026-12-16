@@ -63,7 +63,9 @@ recorded with each harness, its bound and its transcript size in
 - OWN-1 (trademark clearance, counsel) and OWN-4 (governance council, owner) - the two gates on LEVELS 9; package: `docs/legal/counsel-brief-OWN-1.md`.
 - OWN-5 - commission the third-party cryptographic audit (owner); scope + acceptance criteria: `docs/audit-scope.md`.
 - OWN-6 - operate the key-transparency log with a co-signing witness (operator).
-- WP-10 - MiCA classification (counsel) + monetary policy (owner); UVO-0011 `build` stays `not built` by decision (GD-0016).
+- OWN-7 - the clock authority policy (owner): which clock an adapter trusts, the acceptable skew, whether the bank/closed profile owes an audit over its clock, whether any profile imposes a bounded validity window, whether a public profile adopts a time oracle or a median-time rule; the seam and its own record are `docs/decisions/0020-time-source-and-clock-policy.md`.
+- OWN-8 - a second, independent author of one normative artifact (owner); the request is stated in the audit (idea 11), and the contribution path is `CONTRIBUTING.md`.
+- WP-10 - MiCA classification (counsel) + monetary policy (owner, row **OWN-9**); UVO-0011 `build` stays `not built` by decision (GD-0016).
 - WP-7 / WP-2 - fund the network + consensus programme (owner); per-domain finality (WP-2) depends on it.
 - WP-8 - the audit engagement itself (auditor).
 - WP-9 - the DNS half is done; the clearance half is counsel (OWN-1).

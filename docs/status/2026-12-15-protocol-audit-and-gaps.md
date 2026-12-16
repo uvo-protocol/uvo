@@ -674,8 +674,9 @@ one). The numbers that stand are the re-run's: recorded in
 `docs/mutation-latest.json` and transcribed into `docs/mutation-testing.md`,
 where the scope, the run time and the exclusions are stated together.
 
-**Blocked outside this repository, each with its owning row already written.**
-The cryptographic audit and the hardware key (OWN-5, `GD-0017`), the operated
-transparency log and witness (OWN-6), a genuinely separate second author (OWNER),
-any monetary policy (OWN/counsel), and the clock authority choice (OWNER, after
-idea 8 makes it a decision rather than an assumption).
+**Blocked outside this repository, each with its owning row in
+`governance/DECISIONS.md`.** The cryptographic audit and the hardware key
+(OWN-5, `GD-0017`), the operated transparency log and witness (OWN-6), a
+genuinely separate second author (OWN-8), any monetary policy and the asset
+perimeter (OWN-9), and the clock authority choice (OWN-7, after idea 8 made it a
+decision rather than an assumption).
