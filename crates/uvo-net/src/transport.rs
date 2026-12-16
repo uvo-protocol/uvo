@@ -58,7 +58,10 @@ impl Transport for LoopbackTransport {
     }
 
     fn recv(&mut self, to: NodeId) -> Option<Envelope> {
-        let index = self.queue.iter().position(|(destination, _)| *destination == to)?;
+        let index = self
+            .queue
+            .iter()
+            .position(|(destination, _)| *destination == to)?;
         self.queue.remove(index).map(|(_, envelope)| envelope)
     }
 }

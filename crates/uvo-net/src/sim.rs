@@ -241,10 +241,14 @@ impl Sim {
     /// everything they produce.
     pub fn new(config: Config, seed: u64) -> Result<Sim, NetError> {
         if config.nodes < 4 {
-            return Err(NetError::TooFewNodes { nodes: config.nodes });
+            return Err(NetError::TooFewNodes {
+                nodes: config.nodes,
+            });
         }
         if config.nodes > 200 {
-            return Err(NetError::TooManyNodes { nodes: config.nodes });
+            return Err(NetError::TooManyNodes {
+                nodes: config.nodes,
+            });
         }
         let mut rng = NetRng::new(seed);
         let domain = DomainId::from_hash(uvo_crypto::tagged_hash(b"UVO/1.0 net domain", &[]));
@@ -410,10 +414,18 @@ impl Sim {
     /// Apply `batch` to every node's current state without moving any of them,
     /// returning each node's resulting commitment or the rejection it hit. Used
     /// to show that a finalized object cannot be spent twice, on any node.
-    pub fn evaluate_on_all(&self, batch: &[Transaction]) -> Vec<(NodeId, Result<Hash32, RejectionCode>)> {
+    pub fn evaluate_on_all(
+        &self,
+        batch: &[Transaction],
+    ) -> Vec<(NodeId, Result<Hash32, RejectionCode>)> {
         self.nodes
             .iter()
-            .map(|node| (node.id, apply_batch(&node.state, batch).map(|state| state.commitment())))
+            .map(|node| {
+                (
+                    node.id,
+                    apply_batch(&node.state, batch).map(|state| state.commitment()),
+                )
+            })
             .collect()
     }
 
@@ -434,7 +446,13 @@ impl Sim {
         second: Vec<Transaction>,
     ) -> Result<Commit, NetError> {
         let plan: Vec<Vec<Transaction>> = (0..self.nodes.len())
-            .map(|index| if index % 2 == 0 { first.clone() } else { second.clone() })
+            .map(|index| {
+                if index % 2 == 0 {
+                    first.clone()
+                } else {
+                    second.clone()
+                }
+            })
             .collect();
         self.drive(plan)
     }
@@ -507,12 +525,15 @@ impl Sim {
         let count = self.nodes.len();
         let leader = self.leader_index(round, view);
         let leader_id = self.nodes[leader].id;
-        self.trace
-            .push(format!("round {round} view {view} leader {}", short(&leader_id)));
+        self.trace.push(format!(
+            "round {round} view {view} leader {}",
+            short(&leader_id)
+        ));
 
         if self.nodes[leader].silent {
-            self.trace
-                .push(format!("round {round} view {view} leader silent -> view change"));
+            self.trace.push(format!(
+                "round {round} view {view} leader silent -> view change"
+            ));
             return Ok(None);
         }
 
@@ -525,10 +546,13 @@ impl Sim {
                 sender: leader_id,
                 round,
                 view,
-                payload: Payload::Propose { batch: batch.clone() },
+                payload: Payload::Propose {
+                    batch: batch.clone(),
+                },
             };
             let envelope = Envelope::sign(body, &self.nodes[leader].device);
-            self.transport.send(leader_id, self.nodes[index].id, envelope)?;
+            self.transport
+                .send(leader_id, self.nodes[index].id, envelope)?;
         }
 
         // Every non-silent node applies its batch and votes.

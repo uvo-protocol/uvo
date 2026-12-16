@@ -75,5 +75,8 @@ binds no socket. The registry keeps UVO-0007 and UVO-0008 at `build: not built`.
   `an_equivocating_leader_is_detected_as_a_split_view`,
   `a_silent_leader_triggers_a_view_change`,
   `a_finalized_object_cannot_be_double_spent_across_nodes`, ...).
-- `cargo run -q -p uvo-cli -- net --simulate --nodes 4 --seed 7` prints a frozen
-  commitment and trace digest; `crates/uvo-net/tests/cli.rs` freezes the bytes.
+- `cargo run -q -p uvo-cli -- net --simulate --nodes 4 --seed 7 --unsafe-admin`
+  prints a frozen commitment and trace digest; `crates/uvo-net/tests/cli.rs`
+  freezes the bytes. (Since 2026-12-16 the CLI's safe-mode gate refuses `net`
+  without `--unsafe-admin`; the gate is a guardrail against accidental
+  administrative action, not a sandbox - GD-0022.)

@@ -454,13 +454,24 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
         ctx: &mut Ctx,
     ) -> Result<Leg, String> {
         let mut inputs = Vec::new();
-        for reference in leg.get("inputs").and_then(Value::as_array).cloned().unwrap_or_default() {
+        for reference in leg
+            .get("inputs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+        {
             let from = reference.get("op").and_then(Value::as_str).unwrap_or("");
             let index = reference.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
             match refs.get(from) {
                 Some((ref_asset, outs, tx_id)) => match outs.get(index) {
                     Some((amount, to)) => {
-                        inputs.push(derive_object_id(*ref_asset, *amount, *to, *tx_id, index as u32));
+                        inputs.push(derive_object_id(
+                            *ref_asset,
+                            *amount,
+                            *to,
+                            *tx_id,
+                            index as u32,
+                        ));
                     }
                     None => return Err(format!("no output {index} on op {from}")),
                 },
@@ -468,7 +479,12 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
             }
         }
         let mut outputs = Vec::new();
-        for output in leg.get("outputs").and_then(Value::as_array).cloned().unwrap_or_default() {
+        for output in leg
+            .get("outputs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+        {
             let to_name = name_of(&output, "to").unwrap_or_default();
             let to = ctx
                 .entities
@@ -513,9 +529,9 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                 .unwrap_or_else(|| entity_of(name))
         };
 
-            // The outputs this operation creates, so later operations can reference
-            // them by (op id, index).
-            let mut created: Option<(AssetClassId, Vec<(Quantity, EntityId)>)> = None;
+        // The outputs this operation creates, so later operations can reference
+        // them by (op id, index).
+        let mut created: Option<(AssetClassId, Vec<(Quantity, EntityId)>)> = None;
         // The attestation this operation records, if it is an `attest` that the
         // engine accepts.
         let mut attest_created: Option<Hash32> = None;
@@ -581,7 +597,7 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                         continue;
                     }
                 };
-                    created = Some((asset, vec![(amount, to)]));
+                created = Some((asset, vec![(amount, to)]));
                 TxBody::Issue { asset, to, amount }
             }
             "transfer" => {
@@ -642,7 +658,7 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                     let amount = quantity_of(&output, "amount").unwrap_or(Quantity::ZERO);
                     outputs.push(Output { to, amount });
                 }
-                    created = asset.map(|a| (a, outputs.iter().map(|o| (o.amount, o.to)).collect()));
+                created = asset.map(|a| (a, outputs.iter().map(|o| (o.amount, o.to)).collect()));
                 TxBody::Transfer {
                     inputs,
                     outputs,
@@ -701,24 +717,46 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
             "lock" => {
                 let mut objects = Vec::new();
                 let mut holder: Option<EntityId> = None;
-                for reference in op.get("objects").and_then(Value::as_array).cloned().unwrap_or_default() {
+                for reference in op
+                    .get("objects")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                {
                     let from = reference.get("op").and_then(Value::as_str).unwrap_or("");
-                    let index = reference.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    let index =
+                        reference.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                     match refs.get(from) {
                         Some((ref_asset, outs, tx_id)) => match outs.get(index) {
                             Some((amount, to)) => {
                                 if holder.is_none() {
                                     holder = Some(*to);
                                 }
-                                objects.push(derive_object_id(*ref_asset, *amount, *to, *tx_id, index as u32));
+                                objects.push(derive_object_id(
+                                    *ref_asset,
+                                    *amount,
+                                    *to,
+                                    *tx_id,
+                                    index as u32,
+                                ));
                             }
                             None => {
-                                fail(&mut results, &mut all_ok, &op_id, format!("no output {index} on op {from}"));
+                                fail(
+                                    &mut results,
+                                    &mut all_ok,
+                                    &op_id,
+                                    format!("no output {index} on op {from}"),
+                                );
                                 continue;
                             }
                         },
                         None => {
-                            fail(&mut results, &mut all_ok, &op_id, format!("unknown op reference {from}"));
+                            fail(
+                                &mut results,
+                                &mut all_ok,
+                                &op_id,
+                                format!("unknown op reference {from}"),
+                            );
                             continue;
                         }
                     }
@@ -726,7 +764,8 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                 let reason = name_of(&op, "reason").unwrap_or_else(|_| "lock".to_owned());
                 // The engine records the lock under the objects' owner as holder
                 // and the transaction nonce, so the runner derives the same id.
-                lock_created = holder.map(|holder| Lock::derive_id(&objects, holder, &reason, ctx.clock));
+                lock_created =
+                    holder.map(|holder| Lock::derive_id(&objects, holder, &reason, ctx.clock));
                 TxBody::Lock {
                     objects,
                     reason,
@@ -735,21 +774,43 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
             }
             "burn" | "consume" | "redeem" => {
                 let mut objects = Vec::new();
-                for reference in op.get("objects").and_then(Value::as_array).cloned().unwrap_or_default() {
+                for reference in op
+                    .get("objects")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                {
                     let from = reference.get("op").and_then(Value::as_str).unwrap_or("");
-                    let index = reference.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    let index =
+                        reference.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                     match refs.get(from) {
                         Some((ref_asset, outs, tx_id)) => match outs.get(index) {
                             Some((amount, to)) => {
-                                objects.push(derive_object_id(*ref_asset, *amount, *to, *tx_id, index as u32));
+                                objects.push(derive_object_id(
+                                    *ref_asset,
+                                    *amount,
+                                    *to,
+                                    *tx_id,
+                                    index as u32,
+                                ));
                             }
                             None => {
-                                fail(&mut results, &mut all_ok, &op_id, format!("no output {index} on op {from}"));
+                                fail(
+                                    &mut results,
+                                    &mut all_ok,
+                                    &op_id,
+                                    format!("no output {index} on op {from}"),
+                                );
                                 continue;
                             }
                         },
                         None => {
-                            fail(&mut results, &mut all_ok, &op_id, format!("unknown op reference {from}"));
+                            fail(
+                                &mut results,
+                                &mut all_ok,
+                                &op_id,
+                                format!("unknown op reference {from}"),
+                            );
                             continue;
                         }
                     }
@@ -772,7 +833,12 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                         }
                     },
                     None => {
-                        fail(&mut results, &mut all_ok, &op_id, "exchange needs leg_a".to_owned());
+                        fail(
+                            &mut results,
+                            &mut all_ok,
+                            &op_id,
+                            "exchange needs leg_a".to_owned(),
+                        );
                         continue;
                     }
                 };
@@ -785,7 +851,12 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                         }
                     },
                     None => {
-                        fail(&mut results, &mut all_ok, &op_id, "exchange needs leg_b".to_owned());
+                        fail(
+                            &mut results,
+                            &mut all_ok,
+                            &op_id,
+                            "exchange needs leg_b".to_owned(),
+                        );
                         continue;
                     }
                 };
@@ -801,12 +872,22 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                             derive_object_id(*ref_asset, *amount, *to, *tx_id, index as u32)
                         }
                         None => {
-                            fail(&mut results, &mut all_ok, &op_id, format!("no output {index} on op {from}"));
+                            fail(
+                                &mut results,
+                                &mut all_ok,
+                                &op_id,
+                                format!("no output {index} on op {from}"),
+                            );
                             continue;
                         }
                     },
                     None => {
-                        fail(&mut results, &mut all_ok, &op_id, format!("unknown op reference {from}"));
+                        fail(
+                            &mut results,
+                            &mut all_ok,
+                            &op_id,
+                            format!("unknown op reference {from}"),
+                        );
                         continue;
                     }
                 };
@@ -831,12 +912,22 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                             derive_object_id(*ref_asset, *amount, *to, *tx_id, index as u32)
                         }
                         None => {
-                            fail(&mut results, &mut all_ok, &op_id, format!("no output {index} on op {from}"));
+                            fail(
+                                &mut results,
+                                &mut all_ok,
+                                &op_id,
+                                format!("no output {index} on op {from}"),
+                            );
                             continue;
                         }
                     },
                     None => {
-                        fail(&mut results, &mut all_ok, &op_id, format!("unknown op reference {from}"));
+                        fail(
+                            &mut results,
+                            &mut all_ok,
+                            &op_id,
+                            format!("unknown op reference {from}"),
+                        );
                         continue;
                     }
                 };
@@ -856,12 +947,22 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                             derive_object_id(*ref_asset, *amount, *to, *tx_id, index as u32)
                         }
                         None => {
-                            fail(&mut results, &mut all_ok, &op_id, format!("no output {index} on op {from}"));
+                            fail(
+                                &mut results,
+                                &mut all_ok,
+                                &op_id,
+                                format!("no output {index} on op {from}"),
+                            );
                             continue;
                         }
                     },
                     None => {
-                        fail(&mut results, &mut all_ok, &op_id, format!("unknown op reference {from}"));
+                        fail(
+                            &mut results,
+                            &mut all_ok,
+                            &op_id,
+                            format!("unknown op reference {from}"),
+                        );
                         continue;
                     }
                 };
@@ -916,9 +1017,7 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
             }
             "prove" => {
                 let reference = op.get("attestation").cloned().unwrap_or(Value::Null);
-                let attestation = if let Some(hex) =
-                    reference.get("id").and_then(Value::as_str)
-                {
+                let attestation = if let Some(hex) = reference.get("id").and_then(Value::as_str) {
                     match hex_bytes(hex) {
                         Ok(bytes) if bytes.len() == 32 => {
                             let mut raw = [0u8; 32];
@@ -930,10 +1029,7 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                                 &mut results,
                                 &mut all_ok,
                                 &op_id,
-                                format!(
-                                    "prove attestation must be 32 bytes, got {}",
-                                    bytes.len()
-                                ),
+                                format!("prove attestation must be 32 bytes, got {}", bytes.len()),
                             );
                             continue;
                         }
@@ -1082,7 +1178,7 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
         let outcome: OpResult = match apply(&state, &tx, &auth) {
             Ok(next) => {
                 state = next;
-                    Ok((tx_id, created.clone()))
+                Ok((tx_id, created.clone()))
             }
             Err(rejection) => Err(rejection),
         };
@@ -1222,7 +1318,11 @@ mod tests {
         ] {
             let verdict = verdict_of(&root.join(rel));
             assert_eq!(verdict["kind"].as_str(), Some(kind), "{rel}: kind");
-            assert_eq!(verdict["impl"].as_str(), Some("rust-reference"), "{rel}: impl");
+            assert_eq!(
+                verdict["impl"].as_str(),
+                Some("rust-reference"),
+                "{rel}: impl"
+            );
             assert_eq!(verdict["passed"].as_bool(), Some(true), "{rel}: must pass");
             let results = verdict["results"].as_array().expect("results is an array");
             assert!(!results.is_empty(), "{rel}: has no cases");
@@ -1237,7 +1337,10 @@ mod tests {
     #[test]
     fn verify_dir_walks_a_tree() {
         let root = repo_root();
-        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 12)] {
+        for (rel, count) in [
+            ("conformance/vectors", 3usize),
+            ("conformance/scenarios", 12),
+        ] {
             let report =
                 verify_dir(&root.join(rel).to_string_lossy()).expect("verify_dir succeeds");
             let verdict: Value = serde_json::from_str(&report).expect("report is JSON");
@@ -1318,7 +1421,9 @@ mod tests {
             "the frozen corpus is smaller than this test was written for: {expected:?}"
         );
         assert!(
-            expected.iter().any(|p| p.ends_with("vectors/encoding.json")),
+            expected
+                .iter()
+                .any(|p| p.ends_with("vectors/encoding.json")),
             "this test's own walk is wrong: {expected:?}"
         );
 
@@ -1333,7 +1438,10 @@ mod tests {
             .map(|entry| PathBuf::from(entry["file"].as_str().expect("file is a string")))
             .collect();
         ran.sort();
-        assert_eq!(ran, expected, "the walk did not run exactly the vector files");
+        assert_eq!(
+            ran, expected,
+            "the walk did not run exactly the vector files"
+        );
         assert!(
             !report.contains("implementations.json"),
             "a non-vector file was run: {report}"
@@ -1352,7 +1460,11 @@ mod tests {
         let by_dir = run_path(&dir.to_string_lossy()).expect("a directory runs");
         let verdict: Value = serde_json::from_str(&by_dir).expect("report is JSON");
         assert_eq!(verdict["passed"].as_bool(), Some(true), "{by_dir}");
-        assert_eq!(verdict["files"].as_array().map(Vec::len), Some(3), "{by_dir}");
+        assert_eq!(
+            verdict["files"].as_array().map(Vec::len),
+            Some(3),
+            "{by_dir}"
+        );
     }
 
     /// A directory walk runs the vector files and ignores a well-formed JSON file
@@ -1375,7 +1487,11 @@ mod tests {
         let report = verify_dir(&scratch.to_string_lossy()).expect("verify_dir succeeds");
         let verdict: Value = serde_json::from_str(&report).expect("report is JSON");
         assert_eq!(verdict["passed"].as_bool(), Some(true), "{report}");
-        assert_eq!(verdict["files"].as_array().map(Vec::len), Some(1), "{report}");
+        assert_eq!(
+            verdict["files"].as_array().map(Vec::len),
+            Some(1),
+            "{report}"
+        );
         let _ = fs::remove_dir_all(&scratch);
     }
 
@@ -1394,9 +1510,15 @@ mod tests {
     /// rather than silently defaulted.
     #[test]
     fn permission_names_map_exactly() {
-        assert!(matches!(permission_of("Transfer"), Some(Permission::Transfer)));
+        assert!(matches!(
+            permission_of("Transfer"),
+            Some(Permission::Transfer)
+        ));
         assert!(matches!(permission_of("Issue"), Some(Permission::Issue)));
-        assert!(matches!(permission_of("Delegate"), Some(Permission::Delegate)));
+        assert!(matches!(
+            permission_of("Delegate"),
+            Some(Permission::Delegate)
+        ));
         assert!(matches!(
             permission_of("RevokeMandate"),
             Some(Permission::RevokeMandate)
@@ -1484,9 +1606,11 @@ mod tests {
         assert!(node_to_cbor(&node(r#"{"t":"array","v":1}"#))
             .unwrap_err()
             .contains("array.v must be a list"));
-        assert!(node_to_cbor(&node(r#"{"t":"map","v":[[{"t":"uint","v":1}]]}"#))
-            .unwrap_err()
-            .contains("[key, value]"));
+        assert!(
+            node_to_cbor(&node(r#"{"t":"map","v":[[{"t":"uint","v":1}]]}"#))
+                .unwrap_err()
+                .contains("[key, value]")
+        );
         assert!(node_to_cbor(&node(
             r#"{"t":"map","v":[[{"t":"uint","v":1},{"t":"uint","v":2},{"t":"uint","v":3}]]}"#
         ))
@@ -1500,7 +1624,10 @@ mod tests {
     /// The scenario field helpers read the value and name what is missing.
     #[test]
     fn scenario_field_helpers_report_missing_values() {
-        assert_eq!(name_of(&node(r#"{"name":"alice"}"#), "name").unwrap(), "alice");
+        assert_eq!(
+            name_of(&node(r#"{"name":"alice"}"#), "name").unwrap(),
+            "alice"
+        );
         assert_eq!(
             name_of(&node(r#"{}"#), "name").unwrap_err(),
             "missing string field 'name'"
@@ -1554,13 +1681,11 @@ mod tests {
         assert!(auth_for(&Value::from(1), &Value::Null, &ctx)
             .unwrap_err()
             .contains("signers must be a list"));
-        assert!(auth_for(
-            &node(r#"[{"device":"alice-p"}]"#),
-            &Value::Null,
-            &ctx
-        )
-        .unwrap_err()
-        .contains("missing string field 'identity'"));
+        assert!(
+            auth_for(&node(r#"[{"device":"alice-p"}]"#), &Value::Null, &ctx)
+                .unwrap_err()
+                .contains("missing string field 'identity'")
+        );
     }
 
     /// Run a scenario written as JSON text and return its verdict object.
@@ -1602,7 +1727,11 @@ mod tests {
             }"#,
         );
         for id in ["issue-1", "issue-2"] {
-            assert_eq!(case_of(&verdict, id)["ok"].as_bool(), Some(true), "{verdict}");
+            assert_eq!(
+                case_of(&verdict, id)["ok"].as_bool(),
+                Some(true),
+                "{verdict}"
+            );
         }
         assert_eq!(verdict["passed"].as_bool(), Some(true), "{verdict}");
     }
@@ -1637,7 +1766,10 @@ mod tests {
         let case = case_of(&verdict, "issue-by-alice");
         assert_eq!(case["ok"].as_bool(), Some(false), "{verdict}");
         let detail = case["detail"].as_str().unwrap_or_default();
-        assert!(detail.contains("expected rejection NotTheRealCode"), "{detail}");
+        assert!(
+            detail.contains("expected rejection NotTheRealCode"),
+            "{detail}"
+        );
         assert!(detail.contains("UnauthorizedIssuance"), "{detail}");
 
         // A rejection with no code declared is still a failure, and the code is
@@ -1747,7 +1879,10 @@ mod tests {
             .filter_map(|case| case["detail"].as_str())
             .find(|detail| detail.contains("must be 32 bytes"))
             .unwrap_or_else(|| panic!("the failure must name the digest length: {report}"));
-        assert!(detail.contains("got 2"), "the detail names the length: {detail}");
+        assert!(
+            detail.contains("got 2"),
+            "the detail names the length: {detail}"
+        );
         let _ = fs::remove_dir_all(&scratch);
     }
 
@@ -1779,7 +1914,9 @@ mod tests {
             .filter_map(|case| case["detail"].as_str())
             .collect();
         assert!(
-            details.iter().any(|detail| detail.contains("must be 32 bytes")),
+            details
+                .iter()
+                .any(|detail| detail.contains("must be 32 bytes")),
             "the length problem must be named: {report}"
         );
         assert!(
@@ -1814,16 +1951,26 @@ mod tests {
               ]
             }"#,
         );
-        assert_eq!(verdict["passed"].as_bool(), Some(false), "a bad id must fail the run: {verdict}");
+        assert_eq!(
+            verdict["passed"].as_bool(),
+            Some(false),
+            "a bad id must fail the run: {verdict}"
+        );
         let short = case_of(&verdict, "short-lock");
         assert_eq!(short["ok"].as_bool(), Some(false), "{verdict}");
         let detail = short["detail"].as_str().unwrap_or_default();
         assert!(detail.contains("unlock lock must be 32 bytes"), "{detail}");
-        assert!(detail.contains("got 2"), "the detail names the length: {detail}");
+        assert!(
+            detail.contains("got 2"),
+            "the detail names the length: {detail}"
+        );
         let not_hex = case_of(&verdict, "not-hex-lock");
         assert_eq!(not_hex["ok"].as_bool(), Some(false), "{verdict}");
         assert!(
-            not_hex["detail"].as_str().unwrap_or_default().contains("invalid hex"),
+            not_hex["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("invalid hex"),
             "the hex problem must be named: {verdict}"
         );
     }
@@ -1847,16 +1994,29 @@ mod tests {
               ]
             }"#,
         );
-        assert_eq!(verdict["passed"].as_bool(), Some(false), "a bad id must fail the run: {verdict}");
+        assert_eq!(
+            verdict["passed"].as_bool(),
+            Some(false),
+            "a bad id must fail the run: {verdict}"
+        );
         let short = case_of(&verdict, "short-mandate");
         assert_eq!(short["ok"].as_bool(), Some(false), "{verdict}");
         let detail = short["detail"].as_str().unwrap_or_default();
-        assert!(detail.contains("revoke mandate id must be 32 bytes"), "{detail}");
-        assert!(detail.contains("got 2"), "the detail names the length: {detail}");
+        assert!(
+            detail.contains("revoke mandate id must be 32 bytes"),
+            "{detail}"
+        );
+        assert!(
+            detail.contains("got 2"),
+            "the detail names the length: {detail}"
+        );
         let not_hex = case_of(&verdict, "not-hex-mandate");
         assert_eq!(not_hex["ok"].as_bool(), Some(false), "{verdict}");
         assert!(
-            not_hex["detail"].as_str().unwrap_or_default().contains("invalid hex"),
+            not_hex["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("invalid hex"),
             "the hex problem must be named: {verdict}"
         );
     }

@@ -144,7 +144,11 @@ fn render_text(report: &uvo_sim::RunReport) -> String {
             &record.commitment.to_hex()[..16],
         );
     }
-    let _ = writeln!(out, "final_commitment = {}", report.final_commitment.to_hex());
+    let _ = writeln!(
+        out,
+        "final_commitment = {}",
+        report.final_commitment.to_hex()
+    );
     let metrics = &report.metrics;
     let _ = writeln!(out, "transfers = {}", metrics.transfers);
     let _ = writeln!(
