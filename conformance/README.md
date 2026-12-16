@@ -86,6 +86,33 @@ The runner prints one JSON line (`{"ok":…,"passed":…,"checks":N,"results":[�
 `crates/uvo-transport/vectors/net-refusals.json` (this implementation's own
 vectors, declared in `harness/implementations.json`).
 
+## Scenarios
+
+Scenario files drive a shared op vocabulary: symbolic identities (`identity`,
+`identity_update`), value movement (`issue`, `transfer`,
+`burn`/`consume`/`redeem`, `exchange`), encumbrance (`lock`, `lease`, `pledge`,
+`lend`, `unlock`), authority (`delegate`, `revoke_mandate`) and attestations
+(`attest`, `prove`). A `lock`, `lease` or `pledge` op records the lock it
+places, so a later `unlock` names it by the op that placed it (or embeds its id
+as hex); a `delegate` op records the mandate it grants, so a later
+`revoke_mandate` does the same. Together the scenarios reach every one of the
+sixteen instructions.
+
+| Scenario | What it covers |
+|---|---|
+| `genesis.json` | the Genesis run: issue, transfer, identity update, delegation, double-spend refusal, recovery, bad signature |
+| `invariants.json` | rejection-focused: authorisation, conservation, mandate limits and a locked object, each refused |
+| `burn-consume.json` | BURN and CONSUME: issuer vs owner authority, spent and locked refusals, the supply fall |
+| `redeem.json` | REDEEM: the two-sided holder-and-issuer rule, and its refusals |
+| `exchange.json` | EXCHANGE: two atomic legs, every input of both legs authorised, joint failure |
+| `lease.json` | LEASE: placement rules, and the gates a leased object is refused at |
+| `pledge.json` | PLEDGE: placement rules, and the gates a pledged object is refused at |
+| `lend.json` | LEND: possession transfer, the recorded obligation, repayment, borrower default |
+| `attest.json` | ATTEST: one recording per triple, attester and subject rules, refusals |
+| `prove.json` | PROVE: presentation by the attester, repeatable, changes nothing |
+| `unlock.json` | UNLOCK against all three lock producers: the owner opens its own lock; a lease is released by the lessee and a pledge by the pledgee, never by the owner (INV-13); an unknown or already-removed lock is LockNotFound |
+| `revoke_mandate.json` | REVOKE MANDATE: principal-only, MandateMissing, the delegated spend refused after revocation while the owner's own signature still lands, revoke again |
+
 ## The derivations an implementation must reproduce
 
 These are fixed by the specification, so a second implementation can be written
@@ -135,4 +162,8 @@ can pass is a defect, not a conformance rule.
 ## What the vectors do NOT cover
 
 Cryptography (HIDE), network behaviour, consensus, and cross-domain finality.
+Also the escrow protocol: `crates/uvo-escrow` composes engine instructions into
+an escrow with a conditional release (UVO-0012) but adds no instruction of
+its own, and the CLI has no `escrow` command, so no scenario can drive the
+crate's plan.
 See `docs/limitations.md`.

@@ -1,0 +1,28 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "scenario",
+  "id": "revoke_mandate",
+  "note": "REVOKE MANDATE (kind 3) exercised across every acceptance and refusal, with its effect on a delegated spend pinned. Only the mandate's PRINCIPAL may revoke it: a delegate attempting to revoke its own authority is refused (NoAuthority), and an unknown mandate id is refused (MandateMissing). The mandate works before revocation (the delegate's payment is accepted within its limit) and stops working after it: the delegate's next spend is refused, while the owner's own signature still moves the same object, so revocation removes the delegated authority and nothing else. Revoking does not reverse value already moved, and a repeated revocation by the principal is accepted (the revoked set is idempotent).",
+  "assets": [
+    { "name": "test", "symbol": "TEST", "decimals": 0, "issuer": "emitter" }
+  ],
+  "ops": [
+    { "id": "bind_emitter", "op": "identity", "name": "emitter", "devices": ["emitter_p"], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "bind_alice", "op": "identity", "name": "alice", "devices": ["alice_p"], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "bind_agent", "op": "identity", "name": "agent", "devices": ["agent_p"], "signers": [{ "identity": "agent", "device": "agent_p" }], "expect": { "ok": true } },
+    { "id": "bind_bob", "op": "identity", "name": "bob", "devices": ["bob_p"], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "issue_t1", "op": "issue", "asset": "test", "to": "alice", "amount": "1000", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "delegate1", "op": "delegate", "principal": "alice", "delegate": "agent", "permissions": ["Transfer"], "limit": "600", "asset": "test", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "agent_pay1", "op": "transfer", "inputs": [{ "op": "issue_t1", "index": 0 }], "outputs": [{ "to": "bob", "amount": "600" }, { "to": "alice", "amount": "400" }], "signers": [{ "identity": "agent", "device": "agent_p" }], "expect": { "ok": true } },
+    { "id": "revoke_by_agent", "op": "revoke_mandate", "mandate": { "op": "delegate1" }, "signers": [{ "identity": "agent", "device": "agent_p" }], "expect": { "ok": false, "code": "NoAuthority" } },
+    { "id": "revoke_unknown", "op": "revoke_mandate", "mandate": { "id": "0000000000000000000000000000000000000000000000000000000000000000" }, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "MandateMissing" } },
+    { "id": "revoke_ok", "op": "revoke_mandate", "mandate": { "op": "delegate1" }, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "agent_pay_blocked", "op": "transfer", "inputs": [{ "op": "agent_pay1", "index": 1 }], "outputs": [{ "to": "bob", "amount": "400" }], "signers": [{ "identity": "agent", "device": "agent_p" }], "expect": { "ok": false, "code": "NoAuthority" } },
+    { "id": "owner_pays", "op": "transfer", "inputs": [{ "op": "agent_pay1", "index": 1 }], "outputs": [{ "to": "bob", "amount": "400" }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "revoke_again", "op": "revoke_mandate", "mandate": { "op": "delegate1" }, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } }
+  ],
+  "expect": {
+    "final": { "alice": "0", "bob": "1000" },
+    "total": "1000"
+  }
+}

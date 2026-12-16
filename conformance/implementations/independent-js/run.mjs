@@ -1279,6 +1279,8 @@ function runScenario(root) {
 
   const refs = new Map();
   const attested = new Map();
+  const locks = new Map();
+  const mandated = new Map();
   let clock = 0;
   const ensure = (name) => {
     if (!entities.has(name)) entities.set(name, entityOf(name));
@@ -1295,6 +1297,8 @@ function runScenario(root) {
     let body;
     let created = null;
     let provedAttestation = null;
+    let lockCreated = null;
+    let mandateCreated = null;
     try {
       if (op.op === 'identity' || op.op === 'identity_update') {
         body = { kind: 'BindIdentity', identity: ensure(op.name), root: rootOf(op.name), devices: (op.devices ?? []).map(deviceOf), viaRecovery: op.via_recovery ?? false };
@@ -1334,14 +1338,19 @@ function runScenario(root) {
           parent: null,
         };
         m.id = mandateIdOf(m);
+        mandateCreated = m.id;
         body = { kind: 'Delegate', mandate: m };
       } else if (op.op === 'lock') {
+        let holder = null;
         const objects = (op.objects ?? []).map((ref) => {
           const r = refs.get(ref.op);
           const [amount, to] = r.outs[ref.index];
+          if (holder === null) holder = to;
           return objectId(r.asset, amount, to, r.txId, ref.index);
         });
-        body = { kind: 'Lock', objects, reason: op.reason ?? 'lock', expiresAt: null };
+        const reason = op.reason ?? 'lock';
+        if (holder !== null) lockCreated = lockIdOf(objects, holder, reason, clock);
+        body = { kind: 'Lock', objects, reason, expiresAt: null };
       } else if (op.op === 'burn' || op.op === 'consume' || op.op === 'redeem') {
         const objects = (op.objects ?? []).map((ref) => {
           const r = refs.get(ref.op);
@@ -1366,14 +1375,18 @@ function runScenario(root) {
         if (!r) throw new Error(`unknown op ref ${ref.op}`);
         const [amount, to] = r.outs[ref.index];
         const object = objectId(r.asset, amount, to, r.txId, ref.index);
-        body = { kind: 'Lease', object, lessee: ensure(op.lessee), expiresAt: op.expires_at };
+        const lessee = ensure(op.lessee);
+        body = { kind: 'Lease', object, lessee, expiresAt: op.expires_at };
+        lockCreated = lockIdOf([object], lessee, 'lease', clock);
       } else if (op.op === 'pledge') {
         const ref = op.object;
         const r = refs.get(ref.op);
         if (!r) throw new Error(`unknown op ref ${ref.op}`);
         const [amount, to] = r.outs[ref.index];
         const object = objectId(r.asset, amount, to, r.txId, ref.index);
-        body = { kind: 'Pledge', object, pledgee: ensure(op.pledgee) };
+        const pledgee = ensure(op.pledgee);
+        body = { kind: 'Pledge', object, pledgee };
+        lockCreated = lockIdOf([object], pledgee, 'pledge', clock);
       } else if (op.op === 'lend') {
         const ref = op.object;
         const r = refs.get(ref.op);
@@ -1400,6 +1413,28 @@ function runScenario(root) {
           id = found;
         }
         body = { kind: 'Prove', attestation: id };
+      } else if (op.op === 'unlock') {
+        const ref = op.lock ?? {};
+        let id;
+        if (typeof ref.id === 'string') {
+          id = ref.id;
+        } else {
+          const found = locks.get(ref.op);
+          if (!found) throw new Error(`unknown lock reference ${ref.op}`);
+          id = found;
+        }
+        body = { kind: 'Unlock', lock: id };
+      } else if (op.op === 'revoke_mandate') {
+        const ref = op.mandate ?? {};
+        let id;
+        if (typeof ref.id === 'string') {
+          id = ref.id;
+        } else {
+          const found = mandated.get(ref.op);
+          if (!found) throw new Error(`unknown mandate reference ${ref.op}`);
+          id = found;
+        }
+        body = { kind: 'RevokeMandate', mandate: id, reason: null };
       } else {
         throw new Error(`unknown op ${op.op}`);
       }
@@ -1446,6 +1481,8 @@ function runScenario(root) {
 
     if (accepted && created) refs.set(opId, { asset: created.asset, outs: created.outs, txId: id32 });
     if (accepted && provedAttestation) attested.set(opId, provedAttestation);
+    if (accepted && lockCreated) locks.set(opId, lockCreated);
+    if (accepted && mandateCreated) mandated.set(opId, mandateCreated);
 
     if (expectOk && accepted) push(opId, true);
     else if (!expectOk && !accepted && (expectCode === null || expectCode === code)) push(opId, true);

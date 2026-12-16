@@ -18,10 +18,11 @@ use std::path::{Path, PathBuf};
 use uvo_authority::{Mandate, Permission, Recipient};
 use uvo_execution::{apply, AuthReport, Rejection};
 use uvo_format::{decode_value, hex_encode, to_canonical, CborValue};
+use uvo_ownership::Lock;
 use uvo_state::State;
 use uvo_transaction::{Leg, Output, SignerRef, Transaction, TxBody};
 use uvo_types::{
-    AssetClassId, ChainId, DeviceId, DomainId, EntityId, Hash32, MandateId, Quantity, TxId,
+    AssetClassId, ChainId, DeviceId, DomainId, EntityId, Hash32, LockId, MandateId, Quantity, TxId,
 };
 use uvo_value::{derive_object_id, AssetClass};
 
@@ -437,6 +438,12 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
     // Track recorded attestations so a `prove` op can reference one by the op
     // that recorded it, instead of embedding a hash in the scenario.
     let mut attested: BTreeMap<String, Hash32> = BTreeMap::new();
+    // Track the locks an `unlock` op may name (placed by `lock`, `lease` or
+    // `pledge`) and the mandates a `revoke_mandate` op may name (granted by
+    // `delegate`), the way `refs` tracks created outputs: by the op that made
+    // them, or by the id the scenario embeds as hex.
+    let mut locks: BTreeMap<String, LockId> = BTreeMap::new();
+    let mut mandated: BTreeMap<String, MandateId> = BTreeMap::new();
 
     /// Build one leg of an exchange: resolve its inputs from earlier ops' outputs
     /// and its outputs to named entities. Mirrors the `burn`/`consume` input
@@ -512,6 +519,12 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
         // The attestation this operation records, if it is an `attest` that the
         // engine accepts.
         let mut attest_created: Option<Hash32> = None;
+        // The lock this operation places (`lock`, `lease`, `pledge`), so a later
+        // `unlock` can reference it.
+        let mut lock_created: Option<LockId> = None;
+        // The mandate this operation grants (`delegate`), so a later
+        // `revoke_mandate` can reference it.
+        let mut mandate_created: Option<MandateId> = None;
         let body: TxBody = match kind {
             "identity" | "identity_update" => {
                 let name = match name_of(&op, "name") {
@@ -682,16 +695,21 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                     parent: None,
                 }
                 .with_id();
+                mandate_created = Some(mandate.id);
                 TxBody::Delegate { mandate }
             }
             "lock" => {
                 let mut objects = Vec::new();
+                let mut holder: Option<EntityId> = None;
                 for reference in op.get("objects").and_then(Value::as_array).cloned().unwrap_or_default() {
                     let from = reference.get("op").and_then(Value::as_str).unwrap_or("");
                     let index = reference.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                     match refs.get(from) {
                         Some((ref_asset, outs, tx_id)) => match outs.get(index) {
                             Some((amount, to)) => {
+                                if holder.is_none() {
+                                    holder = Some(*to);
+                                }
                                 objects.push(derive_object_id(*ref_asset, *amount, *to, *tx_id, index as u32));
                             }
                             None => {
@@ -706,6 +724,9 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                     }
                 }
                 let reason = name_of(&op, "reason").unwrap_or_else(|_| "lock".to_owned());
+                // The engine records the lock under the objects' owner as holder
+                // and the transaction nonce, so the runner derives the same id.
+                lock_created = holder.map(|holder| Lock::derive_id(&objects, holder, &reason, ctx.clock));
                 TxBody::Lock {
                     objects,
                     reason,
@@ -793,6 +814,7 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                 let lessee = ensure(&ctx, &lessee_name);
                 ctx.entities.insert(lessee_name, lessee);
                 let expires_at = op.get("expires_at").and_then(Value::as_u64).unwrap_or(0);
+                lock_created = Some(Lock::derive_id(&[object], lessee, "lease", ctx.clock));
                 TxBody::Lease {
                     object,
                     lessee,
@@ -821,6 +843,7 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                 let pledgee_name = name_of(&op, "pledgee").unwrap_or_default();
                 let pledgee = ensure(&ctx, &pledgee_name);
                 ctx.entities.insert(pledgee_name, pledgee);
+                lock_created = Some(Lock::derive_id(&[object], pledgee, "pledge", ctx.clock));
                 TxBody::Pledge { object, pledgee }
             }
             "lend" => {
@@ -936,6 +959,89 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
                 };
                 TxBody::Prove { attestation }
             }
+            "unlock" => {
+                let reference = op.get("lock").cloned().unwrap_or(Value::Null);
+                let lock = if let Some(hex) = reference.get("id").and_then(Value::as_str) {
+                    match hex_bytes(hex) {
+                        Ok(bytes) if bytes.len() == 32 => {
+                            let mut raw = [0u8; 32];
+                            raw.copy_from_slice(&bytes);
+                            LockId::from_bytes(raw)
+                        }
+                        Ok(bytes) => {
+                            fail(
+                                &mut results,
+                                &mut all_ok,
+                                &op_id,
+                                format!("unlock lock must be 32 bytes, got {}", bytes.len()),
+                            );
+                            continue;
+                        }
+                        Err(error) => {
+                            fail(&mut results, &mut all_ok, &op_id, error);
+                            continue;
+                        }
+                    }
+                } else {
+                    let from = reference.get("op").and_then(Value::as_str).unwrap_or("");
+                    match locks.get(from) {
+                        Some(id) => *id,
+                        None => {
+                            fail(
+                                &mut results,
+                                &mut all_ok,
+                                &op_id,
+                                format!("unknown lock reference {from}"),
+                            );
+                            continue;
+                        }
+                    }
+                };
+                TxBody::Unlock { lock }
+            }
+            "revoke_mandate" => {
+                let reference = op.get("mandate").cloned().unwrap_or(Value::Null);
+                let mandate = if let Some(hex) = reference.get("id").and_then(Value::as_str) {
+                    match hex_bytes(hex) {
+                        Ok(bytes) if bytes.len() == 32 => {
+                            let mut raw = [0u8; 32];
+                            raw.copy_from_slice(&bytes);
+                            MandateId::from_bytes(raw)
+                        }
+                        Ok(bytes) => {
+                            fail(
+                                &mut results,
+                                &mut all_ok,
+                                &op_id,
+                                format!("revoke mandate id must be 32 bytes, got {}", bytes.len()),
+                            );
+                            continue;
+                        }
+                        Err(error) => {
+                            fail(&mut results, &mut all_ok, &op_id, error);
+                            continue;
+                        }
+                    }
+                } else {
+                    let from = reference.get("op").and_then(Value::as_str).unwrap_or("");
+                    match mandated.get(from) {
+                        Some(id) => *id,
+                        None => {
+                            fail(
+                                &mut results,
+                                &mut all_ok,
+                                &op_id,
+                                format!("unknown mandate reference {from}"),
+                            );
+                            continue;
+                        }
+                    }
+                };
+                TxBody::RevokeMandate {
+                    mandate,
+                    reason: None,
+                }
+            }
             other => {
                 fail(
                     &mut results,
@@ -988,6 +1094,12 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
             }
             if let Some(attestation) = attest_created {
                 attested.insert(op_id.clone(), attestation);
+            }
+            if let Some(lock) = lock_created {
+                locks.insert(op_id.clone(), lock);
+            }
+            if let Some(mandate) = mandate_created {
+                mandated.insert(op_id.clone(), mandate);
             }
         }
 
@@ -1086,7 +1198,7 @@ mod tests {
         serde_json::from_str(&report).expect("report is JSON")
     }
 
-    /// The thirteen frozen vector files each pass, report their own kind, and every
+    /// The fifteen frozen vector files each pass, report their own kind, and every
     /// case inside them is ok.
     #[test]
     fn every_frozen_vector_passes() {
@@ -1105,6 +1217,8 @@ mod tests {
             ("conformance/scenarios/lend.json", "scenario"),
             ("conformance/scenarios/attest.json", "scenario"),
             ("conformance/scenarios/prove.json", "scenario"),
+            ("conformance/scenarios/unlock.json", "scenario"),
+            ("conformance/scenarios/revoke_mandate.json", "scenario"),
         ] {
             let verdict = verdict_of(&root.join(rel));
             assert_eq!(verdict["kind"].as_str(), Some(kind), "{rel}: kind");
@@ -1123,7 +1237,7 @@ mod tests {
     #[test]
     fn verify_dir_walks_a_tree() {
         let root = repo_root();
-        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 10)] {
+        for (rel, count) in [("conformance/vectors", 3usize), ("conformance/scenarios", 12)] {
             let report =
                 verify_dir(&root.join(rel).to_string_lossy()).expect("verify_dir succeeds");
             let verdict: Value = serde_json::from_str(&report).expect("report is JSON");

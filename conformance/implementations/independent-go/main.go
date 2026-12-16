@@ -2241,6 +2241,8 @@ type opDef struct {
 	Digest   string `json:"digest"`
 
 	Attestation *proveRef `json:"attestation"`
+	Lock        *proveRef `json:"lock"`
+	Mandate     *proveRef `json:"mandate"`
 
 	ViaRecovery      *bool    `json:"via_recovery"`
 	SignatureInvalid []string `json:"signature_invalid"`
@@ -2339,6 +2341,8 @@ func runScenario(raw []byte) *outcome {
 
 	refs := map[string]refEntry{}
 	attested := map[string]string{}
+	locks := map[string]string{}
+	mandated := map[string]string{}
 	var clock uint64
 
 	for _, op := range f.Ops {
@@ -2360,6 +2364,7 @@ func runScenario(raw []byte) *outcome {
 		var body *txBody
 		var created *refEntry
 		var provedAttestation string
+		var lockCreated, mandateCreated string
 		buildErr := func() error {
 			switch op.Op {
 			case "identity", "identity_update":
@@ -2440,15 +2445,20 @@ func runScenario(raw []byte) *outcome {
 					parent:      nil,
 				}
 				m.id = mandateIDOf(m)
+				mandateCreated = m.id
 				body = &txBody{kind: "Delegate", mandate: m}
 			case "lock":
 				objects := make([]string, 0, len(op.Objects))
+				holder := ""
 				for _, ref := range op.Objects {
 					r, ok := refs[ref.Op]
 					if !ok {
 						return fmt.Errorf("unknown op ref %s", ref.Op)
 					}
 					ro := r.outs[ref.Index]
+					if holder == "" {
+						holder = ro.to
+					}
 					objects = append(objects, objectID(r.asset, ro.amount, ro.to, r.txID, uint64(ref.Index)))
 				}
 				reason := op.Reason
@@ -2456,6 +2466,9 @@ func runScenario(raw []byte) *outcome {
 					reason = "lock"
 				}
 				body = &txBody{kind: "Lock", objects: objects, lockReason: reason, lockExpires: nil}
+				if holder != "" {
+					lockCreated = lockID(objects, holder, reason, clock)
+				}
 			case "burn", "consume", "redeem":
 				objects := make([]string, 0, len(op.Objects))
 				for _, ref := range op.Objects {
@@ -2518,7 +2531,9 @@ func runScenario(raw []byte) *outcome {
 				if op.ExpiresAt != nil {
 					expiresAt = *op.ExpiresAt
 				}
-				body = &txBody{kind: "Lease", object: objectIDv, lessee: ensure(op.Lessee), expiresAt: expiresAt}
+				lessee := ensure(op.Lessee)
+				body = &txBody{kind: "Lease", object: objectIDv, lessee: lessee, expiresAt: expiresAt}
+				lockCreated = lockID([]string{objectIDv}, lessee, "lease", clock)
 			case "pledge":
 				if op.Object == nil {
 					return fmt.Errorf("pledge requires an object reference")
@@ -2529,7 +2544,9 @@ func runScenario(raw []byte) *outcome {
 				}
 				ro := r.outs[op.Object.Index]
 				objectIDv := objectID(r.asset, ro.amount, ro.to, r.txID, uint64(op.Object.Index))
-				body = &txBody{kind: "Pledge", object: objectIDv, pledgee: ensure(op.Pledgee)}
+				pledgee := ensure(op.Pledgee)
+				body = &txBody{kind: "Pledge", object: objectIDv, pledgee: pledgee}
+				lockCreated = lockID([]string{objectIDv}, pledgee, "pledge", clock)
 			case "lend":
 				if op.Object == nil {
 					return fmt.Errorf("lend requires an object reference")
@@ -2559,6 +2576,32 @@ func runScenario(raw []byte) *outcome {
 					id = found
 				}
 				body = &txBody{kind: "Prove", attestation: id}
+			case "unlock":
+				if op.Lock == nil {
+					return fmt.Errorf("unlock requires a lock reference")
+				}
+				id := op.Lock.ID
+				if id == "" {
+					found, ok := locks[op.Lock.Op]
+					if !ok {
+						return fmt.Errorf("unknown lock reference %s", op.Lock.Op)
+					}
+					id = found
+				}
+				body = &txBody{kind: "Unlock", lock: id}
+			case "revoke_mandate":
+				if op.Mandate == nil {
+					return fmt.Errorf("revoke_mandate requires a mandate reference")
+				}
+				id := op.Mandate.ID
+				if id == "" {
+					found, ok := mandated[op.Mandate.Op]
+					if !ok {
+						return fmt.Errorf("unknown mandate reference %s", op.Mandate.Op)
+					}
+					id = found
+				}
+				body = &txBody{kind: "RevokeMandate", mandateID: id}
 			default:
 				return fmt.Errorf("unknown op %s", op.Op)
 			}
@@ -2601,6 +2644,12 @@ func runScenario(raw []byte) *outcome {
 		}
 		if accepted && provedAttestation != "" {
 			attested[opID] = provedAttestation
+		}
+		if accepted && lockCreated != "" {
+			locks[opID] = lockCreated
+		}
+		if accepted && mandateCreated != "" {
+			mandated[opID] = mandateCreated
 		}
 
 		switch {

@@ -1,0 +1,37 @@
+{
+  "apiVersion": "uvo.conformance/v1",
+  "kind": "scenario",
+  "id": "unlock",
+  "note": "UNLOCK (kind 6) exercised across every acceptance and refusal, against all three instructions that place a lock. A LOCK is placed by the object's owner, so the owner may unlock it; a LEASE records the lock's holder as the LESSEE and a PLEDGE records it as the PLEDGEE, and the engine authorises only that holder -- the owner attempting to unlock its own lessee's or pledgee's hold is refused (NotLockOwner, INV-13), and so is a stranger. Unlocking an unknown lock, or a lock already removed, is refused (LockNotFound). Every gate that consults the object's lock (transfer here) refuses the object while it is held and admits it again once the holder releases it; ownership and supply are unchanged throughout.",
+  "assets": [
+    { "name": "test", "symbol": "TEST", "decimals": 0, "issuer": "emitter" }
+  ],
+  "ops": [
+    { "id": "bind_emitter", "op": "identity", "name": "emitter", "devices": ["emitter_p"], "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "bind_alice", "op": "identity", "name": "alice", "devices": ["alice_p"], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "bind_bob", "op": "identity", "name": "bob", "devices": ["bob_p"], "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "issue_t1", "op": "issue", "asset": "test", "to": "alice", "amount": "400", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t2", "op": "issue", "asset": "test", "to": "alice", "amount": "300", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "issue_t3", "op": "issue", "asset": "test", "to": "alice", "amount": "200", "signers": [{ "identity": "emitter", "device": "emitter_p" }], "expect": { "ok": true } },
+    { "id": "lock_t1", "op": "lock", "objects": [{ "op": "issue_t1", "index": 0 }], "reason": "escrow", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "locked_transfer", "op": "transfer", "inputs": [{ "op": "issue_t1", "index": 0 }], "outputs": [{ "to": "bob", "amount": "400" }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "ObjectLocked" } },
+    { "id": "unlock_stranger", "op": "unlock", "lock": { "op": "lock_t1" }, "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "NotLockOwner" } },
+    { "id": "unlock_unknown", "op": "unlock", "lock": { "id": "0000000000000000000000000000000000000000000000000000000000000000" }, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "LockNotFound" } },
+    { "id": "unlock_ok", "op": "unlock", "lock": { "op": "lock_t1" }, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "transfer_after_unlock", "op": "transfer", "inputs": [{ "op": "issue_t1", "index": 0 }], "outputs": [{ "to": "bob", "amount": "400" }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "lease_t2", "op": "lease", "object": { "op": "issue_t2", "index": 0 }, "lessee": "bob", "expires_at": 9000, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "leased_transfer", "op": "transfer", "inputs": [{ "op": "issue_t2", "index": 0 }], "outputs": [{ "to": "alice", "amount": "300" }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "ObjectLocked" } },
+    { "id": "lease_owner_unlock", "op": "unlock", "lock": { "op": "lease_t2" }, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "NotLockOwner" } },
+    { "id": "lease_lessee_unlock", "op": "unlock", "lock": { "op": "lease_t2" }, "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "lease_unlock_again", "op": "unlock", "lock": { "op": "lease_t2" }, "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": false, "code": "LockNotFound" } },
+    { "id": "transfer_after_lease", "op": "transfer", "inputs": [{ "op": "issue_t2", "index": 0 }], "outputs": [{ "to": "bob", "amount": "300" }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "pledge_t3", "op": "pledge", "object": { "op": "issue_t3", "index": 0 }, "pledgee": "bob", "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } },
+    { "id": "pledge_owner_unlock", "op": "unlock", "lock": { "op": "pledge_t3" }, "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": false, "code": "NotLockOwner" } },
+    { "id": "pledge_pledgee_unlock", "op": "unlock", "lock": { "op": "pledge_t3" }, "signers": [{ "identity": "bob", "device": "bob_p" }], "expect": { "ok": true } },
+    { "id": "transfer_after_pledge", "op": "transfer", "inputs": [{ "op": "issue_t3", "index": 0 }], "outputs": [{ "to": "bob", "amount": "200" }], "signers": [{ "identity": "alice", "device": "alice_p" }], "expect": { "ok": true } }
+  ],
+  "expect": {
+    "final": { "alice": "0", "bob": "900" },
+    "total": "900"
+  }
+}

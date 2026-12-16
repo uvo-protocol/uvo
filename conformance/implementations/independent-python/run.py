@@ -1344,6 +1344,8 @@ def run_scenario(root):
 
     refs = {}
     attested = {}
+    locks = {}
+    mandated = {}
     clock = 0
 
     def ensure(name):
@@ -1362,6 +1364,8 @@ def run_scenario(root):
         body = None
         created = None
         proved_attestation = None
+        lock_created = None
+        mandate_created = None
         try:
             opk = op["op"]
             if opk in ("identity", "identity_update"):
@@ -1402,14 +1406,21 @@ def run_scenario(root):
                     "delegatable": op.get("delegatable", False), "parent": None,
                 }
                 m["id"] = mandate_id_of(m)
+                mandate_created = m["id"]
                 body = {"kind": "Delegate", "mandate": m}
             elif opk == "lock":
                 objects = []
+                holder = None
                 for ref in op.get("objects", []):
                     r = refs.get(ref["op"])
                     amount, to = r["outs"][ref["index"]]
+                    if holder is None:
+                        holder = to
                     objects.append(object_id(r["asset"], amount, to, r["txId"], ref["index"]))
-                body = {"kind": "Lock", "objects": objects, "reason": op.get("reason", "lock"), "expiresAt": None}
+                reason = op.get("reason", "lock")
+                if holder is not None:
+                    lock_created = lock_id_of(objects, holder, reason, clock)
+                body = {"kind": "Lock", "objects": objects, "reason": reason, "expiresAt": None}
             elif opk in ("burn", "consume", "redeem"):
                 objects = []
                 for ref in op.get("objects", []):
@@ -1437,7 +1448,9 @@ def run_scenario(root):
                     raise ValueError(f'unknown op ref {ref["op"]}')
                 amount, to = r["outs"][ref["index"]]
                 object_ = object_id(r["asset"], amount, to, r["txId"], ref["index"])
-                body = {"kind": "Lease", "object": object_, "lessee": ensure(op["lessee"]), "expiresAt": op["expires_at"]}
+                lessee = ensure(op["lessee"])
+                body = {"kind": "Lease", "object": object_, "lessee": lessee, "expiresAt": op["expires_at"]}
+                lock_created = lock_id_of([object_], lessee, "lease", clock)
             elif opk == "pledge":
                 ref = op["object"]
                 r = refs.get(ref["op"])
@@ -1445,7 +1458,9 @@ def run_scenario(root):
                     raise ValueError(f'unknown op ref {ref["op"]}')
                 amount, to = r["outs"][ref["index"]]
                 object_ = object_id(r["asset"], amount, to, r["txId"], ref["index"])
-                body = {"kind": "Pledge", "object": object_, "pledgee": ensure(op["pledgee"])}
+                pledgee = ensure(op["pledgee"])
+                body = {"kind": "Pledge", "object": object_, "pledgee": pledgee}
+                lock_created = lock_id_of([object_], pledgee, "pledge", clock)
             elif opk == "lend":
                 ref = op["object"]
                 r = refs.get(ref["op"])
@@ -1470,6 +1485,26 @@ def run_scenario(root):
                         raise ValueError(f'unknown attestation reference {ref.get("op")}')
                     aid = found
                 body = {"kind": "Prove", "attestation": aid}
+            elif opk == "unlock":
+                ref = op.get("lock") or {}
+                if isinstance(ref.get("id"), str):
+                    lid = ref["id"]
+                else:
+                    found = locks.get(ref.get("op"))
+                    if not found:
+                        raise ValueError(f'unknown lock reference {ref.get("op")}')
+                    lid = found
+                body = {"kind": "Unlock", "lock": lid}
+            elif opk == "revoke_mandate":
+                ref = op.get("mandate") or {}
+                if isinstance(ref.get("id"), str):
+                    mid = ref["id"]
+                else:
+                    found = mandated.get(ref.get("op"))
+                    if not found:
+                        raise ValueError(f'unknown mandate reference {ref.get("op")}')
+                    mid = found
+                body = {"kind": "RevokeMandate", "mandate": mid, "reason": None}
             else:
                 raise ValueError(f"unknown op {opk}")
         except Exception as error:  # noqa: BLE001 - a build error is a failed op
@@ -1511,6 +1546,10 @@ def run_scenario(root):
             refs[op_id] = {"asset": created["asset"], "outs": created["outs"], "txId": id32}
         if accepted and proved_attestation:
             attested[op_id] = proved_attestation
+        if accepted and lock_created:
+            locks[op_id] = lock_created
+        if accepted and mandate_created:
+            mandated[op_id] = mandate_created
 
         if expect_ok and accepted:
             push(op_id, True)
