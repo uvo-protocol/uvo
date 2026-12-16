@@ -8,8 +8,9 @@
 //
 // It checks EVERY model in `formal/tla/` registered in MODELS below: today the
 // economic transition model `UvoTransition`, the single-round ordering model
-// `UvoOrdering`, the HotStuff 3-chain commit model `UvoHotstuff` and the
-// partition-protection model `UvoPartition`. It ALSO fails if a model's config
+// `UvoOrdering`, the HotStuff 3-chain commit model `UvoHotstuff`, the
+// partition-protection model `UvoPartition` and the fork-resolution model
+// `UvoFork`. It ALSO fails if a model's config
 // INVARIANTS list is not exactly the set the gate requires: TLC checks only what
 // the config names, so deleting a line would make the model check pass while
 // checking LESS. That list is the mutation guard -- remove an invariant from a
@@ -92,6 +93,10 @@ const MODELS = [
   {
     module: "UvoPartition",
     invariants: ["TypeOK", "NoTwoConflictingFinal"],
+  },
+  {
+    module: "UvoFork",
+    invariants: ["TypeOK", "NoReorgOfCommitted"],
   },
 ];
 

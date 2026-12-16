@@ -3,7 +3,7 @@
 The record of every decision taken for UVO, and the decisions that are still the
 owner's to make. `../GOVERNANCE.md` states the rules; `README.md` in this
 directory states how a normative change is made. A **normative** change adds a
-full decision record under `docs/decisions/` (which does not exist yet) and a row
+full decision record under `docs/decisions/` and a row
 here; this file is the log of decisions already taken, not the record of any one
 change.
 

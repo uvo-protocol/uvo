@@ -61,6 +61,11 @@ const steps = [
     why: "every document in spec/registry.json is at least `specified`",
   },
   {
+    name: "crate-count",
+    command: ["node", "scripts/check-crate-count.mjs"],
+    why: "the crate and independent-implementation counts the prose states match the tree (AGENTS.md's pre-correction lines are explicit pending entries on a filed proposal, and an entry fails once it goes stale)",
+  },
+  {
     name: "formal",
     command: ["node", "scripts/check-formal.mjs"],
     why: "TLC finds no error in the bounded TLA+ model",

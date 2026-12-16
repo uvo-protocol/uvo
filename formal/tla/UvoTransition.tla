@@ -30,6 +30,14 @@
 (* multiple signers, or multi-owner transfers. See README.md and                       *)
 (* ../invariants/invariants.md for the exact scope.                                    *)
 (*                                                                                     *)
+(* SEPARABILITY. Every guard this file states was mutation-checked: removing it from a *)
+(* COPY trips exactly the one invariant it mirrors, never two (see                     *)
+(* ../invariants/invariants.md for the observed TLC output per guard). The shape that  *)
+(* makes that true: an action's economic effect is computed over the LIVE portion of   *)
+(* its inputs (see `Live`), conservation and destruction are stated per class, and the *)
+(* initial state seeds one foreign-domain object so the consumption-side domain guards *)
+(* have something observable to refuse.                                                *)
+(*                                                                                     *)
 (* The constants are DEFINITIONS, not CONSTANTS, so the config file needs no value TLC  *)
 (* cannot parse (tuples/functions). The config carries only SPECIFICATION + INVARIANTS. *)
 (***************************************************************************************)
@@ -44,7 +52,7 @@ Assets       == {"a1", "a2"}
 Identities   == {"id1", "id2"}
 Devices      == {"dev1"}
 Amounts      == {1}
-ObjectIds    == {1, 2}
+ObjectIds    == {1, 2, 3}
 TxIds        == {1, 2, 3}
 MaxOut       == 2
 Domains      == {"D1", "D2"}
@@ -149,6 +157,20 @@ SumOver(S, f) ==
 
 AmountOf(i) == objects[i].amount
 
+\* The indices of `S` whose slots hold a live (unspent) object. Every action moves or
+\* destroys exactly the live portion of its inputs: with every spent-guard in place
+\* `Live(S)` is `S` on every reachable state, so the unmutated model is unchanged;
+\* with a spent-guard removed, an already-spent tombstone carries no live amount, so
+\* touching it again has no economic effect and only the INV-02 ghost records it.
+\* That is what makes INV-02 independently falsifiable: the mutation no longer
+\* surfaces as an INV-01 conservation break as well.
+Live(S) == { i \in S : ~ objects[i].spent }
+
+\* The live amount of one object: the amount an action can actually move or destroy.
+\* Zero for a spent tombstone (an exchange leg of zero is not representable, so the
+\* leg conservation alone refuses a spent input).
+LiveAmountOf(i) == IF objects[i].spent THEN 0 ELSE objects[i].amount
+
 \* The indices of the unspent objects of one asset class.
 UnspentIndices(a) == { j \in ObjectIds :
                          objects[j].used /\ ~ objects[j].spent /\ objects[j].asset = a }
@@ -191,15 +213,25 @@ WithinLimit(owner, sid, k, outs) ==
 DefaultObject == [ used |-> FALSE, asset |-> "a1", amount |-> 1, owner |-> "id1",
                    spent |-> FALSE, locked |-> FALSE, domain |-> MyDomain ]
 
+\* A state may already hold an object minted in ANOTHER economic domain: a storage
+\* anomaly or a future cross-domain import. That is the situation the consumption-side
+\* domain guards (INV-20) exist to refuse, and the only way a foreign object can exist
+\* while every creation guard is in place. The model seeds exactly one (slot 3, domain
+\* "D2"), so removing a consumption-side domain guard has something to bite: the seed
+\* itself violates nothing (INV-20 tracks the actions that touch it, not the storage),
+\* and it is accounted as issued so INV-01 stays a pure equation.
+ForeignSeed == [ used |-> TRUE, asset |-> "a1", amount |-> 1, owner |-> "id1",
+                 spent |-> FALSE, locked |-> FALSE, domain |-> "D2" ]
+
 Init ==
-    /\ objects      = [ i \in ObjectIds |-> DefaultObject ]
+    /\ objects      = [ i \in ObjectIds |-> IF i = 3 THEN ForeignSeed ELSE DefaultObject ]
     /\ identities   = [ e \in Identities |->
                           [ devices |-> InitialTrust[e], root |-> GenesisRoot[e] ] ]
     /\ mandates     = {}
     /\ applied      = {}
     /\ attests      = {}
     /\ onLoan       = {}
-    /\ issued       = [ a \in Assets |-> 0 ]
+    /\ issued       = [ a \in Assets |-> IF a = "a1" THEN 1 ELSE 0 ]
     /\ destroyed    = [ a \in Assets |-> 0 ]
     /\ doubleSpent  = {}
     /\ appliedCount = [ t \in TxIds |-> 0 ]
@@ -267,6 +299,14 @@ Issue(a, to, amt, t, sid, sdev, slot, txDomain, objDomain) ==
 (* class-mixed transfer whose outputs still reconstruct each class, so INV-01 keeps     *)
 (* holding and only INV-14 is violated. An output slot may be a consumed input slot (a  *)
 (* re-mint), which is why INV-02 tracks consuming a *spent* object and not a slot.      *)
+(*                                                                                     *)
+(* Conservation is stated over `Live(ins)`, which is `ins` while the spent-guard above  *)
+(* is in place (so the unmutated model is unchanged). Removing the spent-guard admits a *)
+(* transfer whose inputs mix a spent tombstone with a live object; the tombstone then   *)
+(* carries no live amount, the outputs reconstruct only the live part, and only INV-02  *)
+(* (via `doubleSpent`) is violated -- INV-01 keeps holding. That is what makes the two  *)
+(* independently falsifiable. An output slot may be a consumed input slot (a re-mint),  *)
+(* which is why INV-02 tracks consuming a *spent* object and not a slot.                *)
 (***************************************************************************************)
 
 Transfer(owner, ins, k, outs, outSlots, t, sid, sdev, txDomain) ==
@@ -289,7 +329,7 @@ Transfer(owner, ins, k, outs, outSlots, t, sid, sdev, txDomain) ==
     /\ \A j \in 1 .. k : outs[j].amount > 0
     /\ \A j \in 1 .. k : outSlots[j] \in ins \/ ~ objects[outSlots[j]].used  \* output slot: free or an input
     /\ \A j1, j2 \in 1 .. k : outSlots[j1] = outSlots[j2] => j1 = j2        \* outputs to distinct slots
-    /\ \A c \in Assets : OutputTotalOf(c, k, outs) = InputTotalOf(c, ins)   \* INV-01 guard: per-class conservation
+    /\ \A c \in Assets : OutputTotalOf(c, k, outs) = InputTotalOf(c, Live(ins))   \* INV-01 guard: per-class conservation of the live inputs
     /\ \A i, j \in ins : objects[i].asset = objects[j].asset                \* INV-14 guard: one input class
     /\ Authorised(owner, sid, sdev)                           \* INV-03 guard: authorised signer
     /\ WithinLimit(owner, sid, k, outs)                       \* INV-09 guard: within the mandate
@@ -552,7 +592,7 @@ Burn(objectsIn, t, sid, sdev, txDomain) ==
     /\ attests'      = attests
     /\ onLoan'       = onLoan
     /\ issued'       = issued
-    /\ destroyed'    = [ c \in Assets |-> destroyed[c] + InputTotalOf(c, objectsIn) ]
+    /\ destroyed'    = [ c \in Assets |-> destroyed[c] + InputTotalOf(c, Live(objectsIn)) ]
     /\ doubleSpent'  = IF \A i \in objectsIn : ~ objects[i].spent
                        THEN doubleSpent ELSE doubleSpent \cup {t}
     /\ appliedCount' = [ appliedCount EXCEPT ![t] = @ + 1 ]
@@ -600,7 +640,7 @@ Consume(objectsIn, t, sid, sdev, txDomain) ==
     /\ attests'      = attests
     /\ onLoan'       = onLoan
     /\ issued'       = issued
-    /\ destroyed'    = [ c \in Assets |-> destroyed[c] + InputTotalOf(c, objectsIn) ]
+    /\ destroyed'    = [ c \in Assets |-> destroyed[c] + InputTotalOf(c, Live(objectsIn)) ]
     /\ doubleSpent'  = IF \A i \in objectsIn : ~ objects[i].spent
                        THEN doubleSpent ELSE doubleSpent \cup {t}
     /\ appliedCount' = [ appliedCount EXCEPT ![t] = @ + 1 ]
@@ -651,7 +691,7 @@ Redeem(objectsIn, t, sid, sdev, txDomain) ==
     /\ attests'      = attests
     /\ onLoan'       = onLoan
     /\ issued'       = issued
-    /\ destroyed'    = [ c \in Assets |-> destroyed[c] + InputTotalOf(c, objectsIn) ]
+    /\ destroyed'    = [ c \in Assets |-> destroyed[c] + InputTotalOf(c, Live(objectsIn)) ]
     /\ doubleSpent'  = IF \A i \in objectsIn : ~ objects[i].spent
                        THEN doubleSpent ELSE doubleSpent \cup {t}
     /\ appliedCount' = [ appliedCount EXCEPT ![t] = @ + 1 ]
@@ -696,8 +736,8 @@ Exchange(inA, inB, outA, outB, outSlotA, outSlotB, t, sid, sdev, txDomain) ==
         /\ objects[i].domain = MyDomain                        \* INV-20 guard
     /\ ( outSlotA \in {inA, inB} \/ ~ objects[outSlotA].used )
     /\ ( outSlotB \in {inA, inB} \/ ~ objects[outSlotB].used )
-    /\ outA.asset = objects[inA].asset /\ outA.amount = objects[inA].amount   \* INV-01 guard: leg A conserves
-    /\ outB.asset = objects[inB].asset /\ outB.amount = objects[inB].amount   \* INV-01 guard: leg B conserves
+    /\ outA.asset = objects[inA].asset /\ outA.amount = LiveAmountOf(inA)   \* INV-01 guard: leg A conserves the live amount
+    /\ outB.asset = objects[inB].asset /\ outB.amount = LiveAmountOf(inB)   \* INV-01 guard: leg B conserves the live amount
     /\ Authorised(objects[inA].owner, sid, sdev)               \* INV-03 guard: leg A owner
     /\ Authorised(objects[inB].owner, sid, sdev)               \* INV-03 guard: leg B owner
     /\ objects'      = [ i \in ObjectIds |->

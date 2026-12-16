@@ -1,0 +1,35 @@
+=== sweep started 2026-12-16T14:39:06.0632913+02:00 workers=2 model=formal/tla/UvoTransition.tla ===
+CLEAN-RUN clean=True states=589 secs=119.3 exit=0
+PROBE inv01-transfer-cons intended=Inv01Conservation full=[Inv01Conservation](13.7s,66distinct) others=[CLEAN](152.3s) VERDICT=PASS
+PROBE inv01-exchange-legA intended=Inv01Conservation full=[Inv01Conservation](3s,127distinct) others=[CLEAN](107s) VERDICT=PASS
+PROBE inv02-transfer-spent intended=Inv02NoDoubleSpend full=[Inv02NoDoubleSpend](5.4s,581distinct) others=[CLEAN](141.5s) VERDICT=PASS
+PROBE inv03-consume intended=Inv03Authorised full=[Inv03Authorised](4.4s,113distinct) others=[CLEAN](151.5s) VERDICT=PASS
+PROBE inv03-attest intended=Inv03Authorised full=[Inv03Authorised](6.1s,79distinct) others=[CLEAN](231.6s) VERDICT=PASS
+PROBE inv03-prove intended=Inv03Authorised full=[Inv03Authorised](9.7s,733distinct) others=[CLEAN](80.2s) VERDICT=PASS
+PROBE inv03-revoke intended=Inv03Authorised full=[Inv03Authorised](30.5s,361distinct) others=[CLEAN](86.1s) VERDICT=PASS
+PROBE inv04-issue intended=Inv04IssuerOnly full=[Inv04IssuerOnly](2.7s,5distinct) others=[CLEAN](190.8s) VERDICT=PASS
+PROBE inv04-burn intended=Inv04IssuerOnly full=[Inv04IssuerOnly](6.1s,86distinct) others=[CLEAN](99.2s) VERDICT=PASS
+PROBE inv04-redeem intended=Inv04IssuerOnly full=[Inv04IssuerOnly](28s,153distinct) others=[CLEAN](92.4s) VERDICT=PASS
+PROBE inv09-transfer intended=Inv09Delegation full=[Inv09Delegation](29.9s,205distinct) others=[CLEAN](86.6s) VERDICT=PASS
+PROBE inv12-transfer intended=Inv12NoReplay full=[Inv12NoReplay](4.1s,64distinct) others=[exit=-1](1146.2s) VERDICT=FAIL
+PROBE inv13-transfer intended=Inv13Locks full=[Inv13Locks](4.5s,638distinct) others=[CLEAN](67.2s) VERDICT=PASS
+PROBE inv13-lease intended=Inv13Locks full=[Inv13Locks](8.2s,723distinct) others=[CLEAN](83.9s) VERDICT=PASS
+PROBE inv13-pledge intended=Inv13Locks full=[Inv13Locks](7.5s,542distinct) others=[CLEAN](64.7s) VERDICT=PASS
+PROBE inv13-lend intended=Inv13Locks full=[Inv13Locks](8.5s,646distinct) others=[CLEAN](73.7s) VERDICT=PASS
+PROBE inv14-transfer intended=Inv14AssetDistinct full=[Inv14AssetDistinct](2.9s,323distinct) others=[CLEAN](69.4s) VERDICT=PASS
+PROBE inv18-bind intended=Inv18IdentityContinuity full=[Inv18IdentityContinuity](2.4s,64distinct) others=[CLEAN](131.6s) VERDICT=PASS
+PROBE inv20-issue intended=Inv20CrossDomain full=[Inv20CrossDomain](2.3s,35distinct) others=[CLEAN](265.6s) VERDICT=PASS
+PROBE inv20-transfer intended=Inv20CrossDomain full=[Inv20CrossDomain](1.9s,43distinct) others=[CLEAN](217.3s) VERDICT=PASS
+PROBE inv02-burn-spent intended=Inv02NoDoubleSpend full=[Inv02NoDoubleSpend](4.1s,582distinct) others=[CLEAN](69.2s) VERDICT=PASS
+PROBE inv02-consume-spent intended=Inv02NoDoubleSpend full=[Inv02NoDoubleSpend](3.3s,584distinct) others=[CLEAN](51.7s) VERDICT=PASS
+PROBE inv02-redeem-spent intended=Inv02NoDoubleSpend full=[Inv02NoDoubleSpend](3.2s,584distinct) others=[CLEAN](52s) VERDICT=PASS
+PROBE inv02-exchange-spent intended= full=[CLEAN](53.3s,738distinct) others=[CLEAN](49.4s) VERDICT=PASS
+SWEEP DONE 2026-12-16T15:48:00.4485783+02:00
+
+NOTE inv12-transfer: the others run (replays legal, Inv12NoReplay removed from the
+config) was stopped after 19 minutes - TLC had 38,677 distinct states with the queue
+still GROWING (19,424 -> 20,113 states left on queue across four minutes), so the
+removed guard makes the state space grow without bound and the run cannot terminate.
+The FAIL verdict on that line therefore means "not established", not "another
+invariant broke"; the full-list half of the probe is in the same line (the intended
+Inv12NoReplay, alone, in 4.1 s). Everything else in this file is raw output.

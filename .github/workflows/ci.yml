@@ -281,13 +281,16 @@ jobs:
           codwen check --root .
 
   guards:
-    # Four classes of claim that no compiler reads, all of them about documents
+    # Six classes of claim that no compiler reads, all of them about documents
     # the outside world acts on. None of the scripts needs a toolchain, so this
     # job is seconds of work rather than minutes.
     #
     #   - `scripts/check-audit-scope-symbols.mjs`: every path and symbol named in
     #     `docs/audit-scope.md` must still exist. A rename would silently turn a
     #     priced engagement scope into a scope for code that is not there.
+    #   - `scripts/check-verify-coverage.mjs`: the one-command verifier runs every
+    #     gate the repository claims it runs - a gate nobody executes is a claim
+    #     without a reader.
     #   - `scripts/check-key-material-sites.mjs`: a new place that materialises
     #     signing key material needs an explicit `key-material-ok: <reason>`
     #     marker, because where a signing key comes into being is a
@@ -300,9 +303,14 @@ jobs:
     #     outside the table saying what would close it, and naming an artifact
     #     that still exists. A row that only says "open" tells nobody who
     #     unblocks it.
+    #   - `scripts/check-crate-count.mjs`: the counts the prose states (crates in
+    #     `crates/`, independent implementations under `conformance/`) match the
+    #     tree; the two `AGENTS.md` lines that still carry the pre-correction
+    #     numbers are explicit pending entries on a filed proposal, and an entry
+    #     FAILS once it goes stale.
     #
-    # All four carry a `--self-test` with fixtures and a population floor, and
-    # all four are run here: a rule that had gone deaf (an empty document, a
+    # All six carry a `--self-test` with fixtures and a population floor, and
+    # all six are run here: a rule that had gone deaf (an empty document, a
     # corpus walk that found nothing) would otherwise pass in silence.
     name: document guards
     runs-on: ubuntu-latest
@@ -329,6 +337,12 @@ jobs:
           set -euo pipefail
           node scripts/check-key-material-sites.mjs
           node scripts/check-key-material-sites.mjs --self-test
+
+      - name: The prose's counts match the tree
+        run: |
+          set -euo pipefail
+          node scripts/check-crate-count.mjs
+          node scripts/check-crate-count.mjs --self-test
 
       - name: The one-command verifier misses no gate
         run: |

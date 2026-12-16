@@ -85,7 +85,8 @@ the honest statements are `docs/limitations.md` (and its site mirror),
 
 ## 6. Two CI-only gates this slice had to satisfy, and one of them was already red
 
-`scripts/verify.mjs` runs fourteen steps **without** `--with-site`, so neither of
+`scripts/verify.mjs` runs fifteen steps **without** `--with-site` (the count grew
+by one on 2026-12-16, when the crate-count prose gate was added), so neither of
 the two gates below can fail locally on the default command. Both fail on CI, and
 the second one was caused by this slice:
 

@@ -1,6 +1,6 @@
 # UVO formal model (`formal/tla/`)
 
-Four small, bounded **TLA+** models, checked by TLC:
+Five small, bounded **TLA+** models, checked by TLC:
 
 - `UvoTransition.tla` -- a model of the UVO economic transition function
   `F(S, T) = S'`, the part of the protocol implemented in
@@ -23,6 +23,11 @@ Four small, bounded **TLA+** models, checked by TLC:
   NR-17..NR-19): two partitions cannot communicate, each reaches a quorum for a
   different successor of one parent, and `NoTwoConflictingFinal` states that at
   most one successor is final -- closed by the **quorum rule**, not the transport.
+- `UvoFork.tla` -- a **fork-resolution** model: two competing branches from
+  genesis, one canonical tip that can switch between them (a reorg, through which
+  a branch loses), and `NoReorgOfCommitted`: a block committed with
+  `FinalityDepth` confirmations is never reversed -- closed by the **finality
+  guard on the reorg rule**, not by the depth threshold itself.
 
 > **These are MODELS, not proofs.** TLC checks the stated predicates over every
 > reachable state of the *abstractions* below. None of them proves that the Rust
@@ -43,6 +48,8 @@ Four small, bounded **TLA+** models, checked by TLC:
 | `UvoHotstuff.cfg` | its TLC config |
 | `UvoPartition.tla` | the partition module: partitions, per-partition proposals and votes, `NoTwoConflictingFinal` |
 | `UvoPartition.cfg` | its TLC config |
+| `UvoFork.tla` | the fork module: the two-branch block tree, `Produce`, `SetTip` (with the finality guard), `NoReorgOfCommitted` |
+| `UvoFork.cfg` | its TLC config (the bound is documented in a comment there) |
 | `README.md` | this file |
 | `../invariants/invariants.md` | the invariants, cross-referenced to INV ids and Rust tests |
 
@@ -58,13 +65,14 @@ java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock 
 java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoOrdering.cfg UvoOrdering.tla
 java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoHotstuff.cfg UvoHotstuff.tla
 java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoPartition.cfg UvoPartition.tla
+java -XX:+UseParallelGC -cp ..\..\.copilot-tmp\tla2tools.jar tlc2.TLC -deadlock -workers 4 -config UvoFork.cfg UvoFork.tla
 ```
 
 A clean run of `UvoTransition` ends with:
 
 ```
 Model checking completed. No error has been found.
-16519 states generated, 1620 distinct states found, 0 states left on queue.
+18670 states generated, 1839 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 4.
 ```
 
@@ -85,11 +93,18 @@ Model checking completed. No error has been found.
 2484 states generated, 1236 distinct states found, 0 states left on queue.      (UvoPartition, depth 6)
 ```
 
+and a clean run of the fork model with:
+
+```
+Model checking completed. No error has been found.
+622 states generated, 125 distinct states found, 0 states left on queue.        (UvoFork, depth 10)
+```
+
 (The state counts drift by a few between runs.) A violation prints a concrete
 counterexample trace and stops. Java 11 or newer is required. The checks are
 finite because every set a model draws from is a definition inside the module.
 
-All four checks run as one blocking CI gate: the `formal` job in
+All five checks run as one blocking CI gate: the `formal` job in
 `.github/workflows/ci.yml` runs `node scripts/check-formal.mjs`. That script
 locates `tla2tools.jar` (an explicit `$UVO_TLA2TOOLS_JAR`, then
 `.copilot-tmp/tla2tools.jar`, then a per-machine cache it downloads into
@@ -120,7 +135,11 @@ checkable state predicates:
 - `onLoan` -- the set of object slots under an outstanding loan.
 - `issued` -- GHOST: total issued per asset (INV-01).
 - `destroyed` -- GHOST: total destroyed per asset (burn / consume / redeem), so
-  INV-01 reads `UnspentOf(a) + destroyed[a] = issued[a]`.
+  INV-01 reads `UnspentOf(a) + destroyed[a] = issued[a]`. Every action accounts
+  for -- and destroys, or moves -- only the **live** (unspent) portion of its
+  inputs (`Live`/`LiveAmountOf`): an already-spent tombstone carries no live
+  amount, which is what keeps INV-01 true even when a spent-guard is removed, so
+  INV-02 is falsifiable on its own (see the separability notes below).
 - `doubleSpent` -- GHOST: operations whose inputs included an already-**spent**
   object (INV-02).
 - `appliedCount` -- GHOST: how often each tx id was applied (INV-12).
@@ -147,9 +166,10 @@ updates:
   domains both the state's domain.
 - `Transfer` -- mirrors `apply_transfer`: non-empty unspent inputs of one asset
   class owned by one identity, not encumbered, in the state's domain; **per-class
-  conservation** of the outputs; an owner or a mandated delegate whose cumulative
-  spend stays within the limit. An output may be re-minted into a consumed input's
-  slot, which is why INV-02 tracks consuming a *spent* object, not a slot.
+  conservation of the live inputs** (`InputTotalOf(c, Live(ins))`); an owner or a
+  mandated delegate whose cumulative spend stays within the limit. An output may
+  be re-minted into a consumed input's slot, which is why INV-02 tracks consuming
+  a *spent* object, not a slot.
 - `Delegate` / `RevokeMandate` -- mirror `apply_delegate` / `apply_revoke_mandate`:
   only the principal may grant or revoke.
 - `BindIdentity` -- mirrors `apply_bind_identity`: a founding bind is self-authored
@@ -186,15 +206,40 @@ exists so that removing the guard makes TLC produce a counterexample that names
 the invariant. This was mutation-checked per guard -- see
 `docs/status/2026-12-11-uvo-final-build/formal-coverage.md` for the run log.
 
-### The class-mixed transfer: making INV-01 and INV-14 separable
+### Separating the coupled negatives (INV-01, INV-02, INV-14, INV-20)
 
 An earlier revision minted every transfer output as one declared class and
 checked total conservation. A class-mixed transfer then also broke conservation,
 so removing the INV-14 guard tripped `Inv01Conservation` first. The model now
 gives every output its **own** asset and checks conservation **per class**
 (INV-01) while "the inputs share one class" is a separate guard (INV-14). Removing
-the class guard now admits a class-mixed transfer whose outputs reconstruct each
+the class guard admits a class-mixed transfer whose outputs reconstruct each
 class, so INV-01 keeps holding and TLC reports `Inv14AssetDistinct` -- verified.
+
+Two further couplings were removed the same way, so that each guard's removal
+trips exactly its own invariant (every line probe-verified; the sweep and its
+outputs are recorded in `../invariants/invariants.md`):
+
+- **INV-02 vs INV-01 (the spent-guard).** Removing Transfer's `~ spent` guard
+  used to admit a re-consumption whose outputs added unspent supply against no
+  issue, so `Inv01Conservation` was reported first. Conservation and destruction
+  are now stated over the **live** portion of the inputs (`Live`), which is the
+  whole input set while the spent-guard is in place -- so the unmutated model is
+  unchanged, and TLC's clean run of the reshaped module passes -- while a
+  re-consumed tombstone carries no live amount under the mutation. The same
+  reshape covers `Burn`/`Consume`/`Redeem` (destroyed = live portion) and
+  `Exchange` (each leg conserves the live amount; a zero-value leg is not
+  representable, so the legs alone refuse a spent input). TLC now reports
+  `Inv02NoDoubleSpend` and nothing else for each spent-guard removal.
+- **INV-20's consumption-side guards.** Removing Transfer's
+  `objects[i].domain = MyDomain` guard used to produce **no** counterexample: no
+  foreign-domain object can exist while every creation guard is in place. The
+  state now seeds exactly one (slot 3, domain "D2", accounted as issued), the
+  abstraction of a storage anomaly or a future cross-domain import -- the
+  situation the consumption-side guards exist to refuse. The seed violates
+  nothing by itself (INV-20 tracks the actions that touch it); removing the
+  Transfer-side guard now trips `Inv20CrossDomain` on its own, exactly as
+  removing the Issue-side guard always did.
 
 ## The ordering model (`UvoOrdering.tla`)
 
@@ -308,18 +353,70 @@ It holds (**1236 distinct states, depth 6**). Weaken the quorum
 quorum. The mutation runs on a *copy* of the module, the module on disk left
 byte-identical.
 
+## The fork model (`UvoFork.tla`)
+
+UVO-0007 section 1: a transaction is **final** when its effect "can never be
+reversed or replaced by any later act of the system"; NR-18: where two histories
+compete, the domain's finality rule -- not the transport -- decides which
+survives. This module models the **reorganisation shape** that statement has to
+survive: a bounded block tree with a genesis root and **two branches that fork at
+genesis** (blocks `1..4` and `5..8`, heights 1..4).
+
+- `Produce(b)` -- mine the next block of either branch. Both branches can be
+  extended in any order: that is how a competing branch forms.
+- `SetTip(t)` -- make `t` the canonical tip: ordinary progress, or a **reorg**
+  through which a branch loses. Two premises: the tip is monotone in height (the
+  longest branch wins ties), and the **finality guard** -- every already
+  committed block stays canonical under the new tip. A block becomes
+  **committed** once it lies on the canonical branch with `FinalityDepth = 2`
+  further canonical blocks on top of it; the ghost `committed` records every
+  block that ever was.
+
+`NoReorgOfCommitted` = every block that was ever committed is still on the
+canonical branch -- no committed transaction is ever reversed. It holds
+(**125 distinct states, depth 10**) **by the guard, not by the depth**: the depth
+threshold only decides *when* a block becomes final; the reorg rule is what
+protects the committed prefix, exactly as the quorum rule is what protects
+finality in `UvoPartition.tla`.
+
+Every premise is **load-bearing** (each mutation runs on a *copy* of the module,
+the module on disk left byte-identical; the runs are recorded in
+`../invariants/invariants.md`):
+
+- Drop the finality guard from `SetTip`: TLC reports
+  `Error: Invariant NoReorgOfCommitted is violated.` -- the trace produces
+  `{1, 2, 3}` and `{5, 6, 7}`, commits block `1` by raising the tip to `3`, then
+  switches to `7` and strands `1` on the losing branch.
+- Keep only the height clause of the guard (drop the same-branch clause): a
+  switch to the deeper **other** branch trips it.
+- Keep only the same-branch clause and drop the monotone tip: a retreat below a
+  committed block trips it.
+
+Two **non-vacuity probes** (the listed invariant is the witnessed state's
+negation, so a violation means the state is reachable) confirm the scenario is
+not empty: commits are reachable, and so is the reorganisable state -- a rival
+branch produced at the canonical height. What is *not* modelled: votes, quorums,
+view change, message loss, asynchrony, partition healing, time and the HIDE
+signatures; finality is abstracted to the bounded depth rule (the 3-chain commit
+rule itself is `UvoHotstuff.tla`, the partition case `UvoPartition.tla`), and it
+is a bounded model, not a proof for every tree or depth.
+
 ## Bounds
 
 The constants are definitions inside each module, deliberately tiny: 2 assets
 (`a1`, `a2`) with distinct issuers, 2 identities, 1 device, `Amounts = {1}`,
-2 object slots, 3 transaction ids, `MaxOut = 2`, `MandateLimit = 0`, 2 domains
-and 2 roots. The reachable graph of `UvoTransition` is **1620 distinct states at
-depth 4**; that of `UvoOrdering` is 648 at depth 10 (4 nodes, 2 values, one vote
-phase); that of `UvoHotstuff` is 44560 at depth 22 (4 nodes, 8 blocks over 5
-heights, the vote count per block capped at the quorum); and that of
-`UvoPartition` is 1236 at depth 6 (4 nodes, 2 partitions, 2 successors, one vote
-per node) -- small on purpose: the models show that the *guards* imply the
-invariants, not that a large space was searched.
+3 object slots (one of them seeded with the foreign-domain object, see above),
+3 transaction ids, `MaxOut = 2`, `MandateLimit = 0`, 2 domains and 2 roots. The
+reachable graph of `UvoTransition` is **1839 distinct states at depth 4**; that
+of `UvoOrdering` is 648 at depth 10 (4 nodes, 2 values, one vote phase); that of
+`UvoHotstuff` is 44560 at depth 22 (4 nodes, 8 blocks over 5 heights, the vote
+count per block capped at the quorum); that of `UvoPartition` is 1236 at depth 6
+(4 nodes, 2 partitions, 2 successors, one vote per node); and that of `UvoFork`
+is 125 at depth 10 (2 branches, 4 blocks each, `FinalityDepth = 2`) -- small on
+purpose: the models show that the *guards* imply the invariants, not that a large
+space was searched. The `UvoFork.cfg` bound comment records why depth 4 with
+finality 2 is the smallest bound at which every premise of the reorg rule is
+separately falsifiable.
 
 - **`Amounts = {1}` and `MandateLimit = 0` are deliberate.** With a singleton
   amount set a single payment of 1 to a non-owner already exceeds a zero limit, so
@@ -371,6 +468,15 @@ invariants, not that a large space was searched.
   asynchrony, partition healing/merging, membership change, time (NR-19's
   wall-clock prohibition) or the commitment comparison of NR-14/NR-16, and it is
   not a parametric proof for every `f`.
+- **The fork model is the reorg RULE, not a consensus protocol.** `UvoFork.tla`
+  shows that the committed prefix survives a competing branch when the reorg
+  rule refuses to strand it; it does not model votes, quorums, view change,
+  message loss, asynchrony, partition healing, membership change, time or the
+  HIDE signatures, and its `FinalityDepth = 2` is a bounded stand-in for the
+  per-profile finality rule, not the rule itself. It is a bounded model (2
+  branches, 4 blocks each), not a proof for every tree or depth, and it does not
+  say when a branch *should* win -- only that whatever became final is not
+  reversed.
 
 ## A modelling lesson recorded here
 
