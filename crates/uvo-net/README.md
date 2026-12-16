@@ -68,8 +68,11 @@ bytes a peer verifies are the bytes that were signed.
 ## Run it
 
 ```powershell
-cargo run -q -p uvo-cli -- net --simulate --nodes 4 --seed 7
+cargo run -q -p uvo-cli -- net --simulate --nodes 4 --seed 7 --unsafe-admin
 ```
+
+(The safe-mode gate refuses `net` without `--unsafe-admin` since 2026-12-16; the
+flag unlocks an experimental surface, it does not make it safe - GD-0022.)
 
 ```text
 net-prototype: nodes=4 seed=7

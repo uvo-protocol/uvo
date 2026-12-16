@@ -87,6 +87,12 @@ examine_globs = [
   "apps/uvo-cli/src/main.rs",
   "apps/uvo-cli/src/genesis.rs",
   "apps/uvo-cli/src/conformance.rs",
+  "apps/uvo-cli/src/escrow.rs",
+  "apps/uvo-cli/src/audit.rs",
+  "crates/uvo-hide/src/keystore.rs",
+  "crates/uvo-state/src/compaction.rs",
+  "crates/uvo-net/src/cross_domain.rs",
+  "crates/uvo-storage/src/audit_log.rs",
 ]
 
 # Mutants that are PROVABLY EQUIVALENT -- changing the code cannot change any

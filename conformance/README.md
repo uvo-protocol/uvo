@@ -164,6 +164,8 @@ can pass is a defect, not a conformance rule.
 Cryptography (HIDE), network behaviour, consensus, and cross-domain finality.
 Also the escrow protocol: `crates/uvo-escrow` composes engine instructions into
 an escrow with a conditional release (UVO-0012) but adds no instruction of
-its own, and the CLI has no `escrow` command, so no scenario can drive the
-crate's plan.
+its own, and no scenario in this corpus drives the crate's plan. The CLI can
+now drive the escrow protocol end to end (`uvo escrow`), with a deterministic
+digest frozen byte-exact by a test in `apps/uvo-cli/src/escrow.rs`, but that is
+a CLI-level demonstration, not corpus coverage.
 See `docs/limitations.md`.

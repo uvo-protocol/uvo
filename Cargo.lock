@@ -1042,6 +1042,7 @@ dependencies = [
  "serde_json",
  "uvo-authority",
  "uvo-crypto",
+ "uvo-escrow",
  "uvo-execution",
  "uvo-format",
  "uvo-hide",
@@ -1108,8 +1109,10 @@ version = "0.1.0"
 dependencies = [
  "hide-identity",
  "hide-sign",
+ "tempfile",
  "uvo-crypto",
  "uvo-types",
+ "windows-sys",
 ]
 
 [[package]]
@@ -1165,8 +1168,10 @@ version = "0.1.0"
 dependencies = [
  "uvo-authority",
  "uvo-crypto",
+ "uvo-execution",
  "uvo-format",
  "uvo-ownership",
+ "uvo-transaction",
  "uvo-types",
  "uvo-value",
 ]
@@ -1176,10 +1181,12 @@ name = "uvo-storage"
 version = "0.1.0"
 dependencies = [
  "tempfile",
+ "uvo-crypto",
  "uvo-format",
  "uvo-state",
  "uvo-transaction",
  "uvo-types",
+ "uvo-value",
 ]
 
 [[package]]

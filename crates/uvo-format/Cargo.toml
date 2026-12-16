@@ -13,5 +13,14 @@ uvo-types.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 
-[lints]
-workspace = true
+# Inlined copy of `[workspace.lints]` (keep in sync) with one addition:
+# `cfg(kani)` guards the Kani proof harnesses and rustc does not know that
+# name. Cargo forbids a per-lint override next to `workspace = true`, so the
+# table is spelled out here instead.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)', 'cfg(kani)'] }
+
+[lints.clippy]
+all = "warn"

@@ -9,6 +9,10 @@
 //! the in-memory state from the log (replay) lives with the caller, which is
 //! where the verification belongs.
 //!
+//! The crate also carries [`audit_log`]: an append-only, hash-chained record
+//! of the transactions a tool applied, written as its own file and verified on
+//! its own, so operational behaviour is reviewable without opening a store.
+//!
 //! Two properties keep a written snapshot trustworthy:
 //!
 //! * **Crash atomicity.** The state pair is replaced as one unit. `state.cbor`
@@ -30,17 +34,22 @@
 
 #![forbid(unsafe_code)]
 
+pub mod audit_log;
+
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use uvo_state::State;
-use uvo_transaction::Transaction;
+use uvo_state::{AnchorError, CompactPlan, CompactedState, Snapshot, SnapshotAnchor, State};
+use uvo_transaction::{Transaction, TxBody};
 use uvo_types::{Hash32, UvoError};
 
 const STATE_FILE: &str = "state.cbor";
 const COMMIT_FILE: &str = "state.commit";
+const SNAPSHOT_FILE: &str = "snapshot.cbor";
+const ANCHOR_FILE: &str = "snapshot.anchor";
 const LOG_FILE: &str = "transactions.log";
 const LOCK_FILE: &str = "store.lock";
 
@@ -110,6 +119,8 @@ pub enum StorageError {
         /// The holder that could not be verified.
         holder: Holder,
     },
+    /// A stored snapshot does not verify against its anchor.
+    Snapshot(AnchorError),
 }
 
 impl fmt::Display for StorageError {
@@ -130,6 +141,7 @@ impl fmt::Display for StorageError {
                 f,
                 "the store lock holder could not be verified as dead ({holder})"
             ),
+            StorageError::Snapshot(error) => write!(f, "{error}"),
         }
     }
 }
@@ -139,6 +151,12 @@ impl std::error::Error for StorageError {}
 impl From<UvoError> for StorageError {
     fn from(error: UvoError) -> StorageError {
         StorageError::Codec(error)
+    }
+}
+
+impl From<AnchorError> for StorageError {
+    fn from(error: AnchorError) -> StorageError {
+        StorageError::Snapshot(error)
     }
 }
 
@@ -453,6 +471,71 @@ impl Store {
         }
     }
 
+    fn snapshot_path(&self) -> PathBuf {
+        self.root.join(SNAPSHOT_FILE)
+    }
+
+    fn anchor_path(&self) -> PathBuf {
+        self.root.join(ANCHOR_FILE)
+    }
+
+    /// Write a compacted snapshot and its anchor, each atomically.
+    ///
+    /// The pair is verified *before* it is written ([`Snapshot::verify`]): a
+    /// compacted form that does not commit to its anchor is refused rather than
+    /// stored, so a reader of this store never has to defend against a writer
+    /// that lied.
+    pub fn save_snapshot(&self, snapshot: &Snapshot) -> Result<(), StorageError> {
+        snapshot.verify()?;
+        atomic_write(&self.snapshot_path(), &snapshot.compacted.to_bytes())?;
+        atomic_write(
+            &self.anchor_path(),
+            &uvo_format::to_canonical(&snapshot.anchor),
+        )?;
+        Ok(())
+    }
+
+    /// Read the stored snapshot, verifying it against its anchor.
+    ///
+    /// `Ok(None)` when no snapshot has been written. A compacted form without
+    /// its anchor is an incomplete pair and is refused; a pair whose compacted
+    /// form does not commit to the anchor is refused with
+    /// [`StorageError::Snapshot`], naming the commitment that disagreed.
+    pub fn load_snapshot(&self) -> Result<Option<Snapshot>, StorageError> {
+        let compacted_bytes = match fs::read(self.snapshot_path()) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => {
+                return Err(StorageError::Codec(UvoError::Malformed(
+                    "cannot read the snapshot",
+                )))
+            }
+        };
+        let compacted = CompactedState::from_bytes(&compacted_bytes)?;
+        let anchor_bytes = match fs::read(self.anchor_path()) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(StorageError::Codec(UvoError::MissingField(
+                    "snapshot.anchor",
+                )))
+            }
+            Err(_) => {
+                return Err(StorageError::Codec(UvoError::Malformed(
+                    "cannot read the snapshot anchor",
+                )))
+            }
+        };
+        let anchor: SnapshotAnchor = uvo_format::from_canonical(&anchor_bytes)?;
+        anchor.verify_compacted(&compacted)?;
+        Ok(Some(Snapshot { anchor, compacted }))
+    }
+
+    /// The compaction plan for the stored state, built from the store's own log
+    /// (see [`plan_from_log`]).
+    pub fn compact_plan(&self, state: &State) -> Result<CompactPlan, UvoError> {
+        Ok(plan_from_log(state, &self.read_log()?))
+    }
+
     /// Append a transaction to the log. Each entry is length-prefixed so the
     /// log can be parsed without a schema.
     pub fn append_tx(&self, tx: &Transaction) -> Result<(), UvoError> {
@@ -520,10 +603,12 @@ impl LockClaim {
         match open {
             Ok(mut file) => {
                 let body = format!("pid {}\nstart {}\n", holder.pid, holder.start_marker);
-                file.write_all(body.as_bytes())
-                    .map_err(|_| StorageError::Codec(UvoError::Malformed("cannot write the lock")))?;
-                file.sync_all()
-                    .map_err(|_| StorageError::Codec(UvoError::Malformed("cannot flush the lock")))?;
+                file.write_all(body.as_bytes()).map_err(|_| {
+                    StorageError::Codec(UvoError::Malformed("cannot write the lock"))
+                })?;
+                file.sync_all().map_err(|_| {
+                    StorageError::Codec(UvoError::Malformed("cannot flush the lock"))
+                })?;
                 Ok(LockClaim { path, holder })
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -548,11 +633,50 @@ impl Drop for Store {
     }
 }
 
+/// Build the compaction plan for `state` from a transaction log.
+///
+/// The plan lists exactly the applied ids whose transaction is **spend-like**:
+/// a `Transfer`, `Burn`, `Consume`, `Redeem` or `Exchange` that spends at least
+/// one object and was accepted (its id is in `state.applied`). Those replays are
+/// refused by the tombstone mechanism on a compacted state (`DoubleSpend` on the
+/// first input), so carrying their ids in `applied` is redundant; every other
+/// id — creation-like instructions, and ids whose transaction is not in the log
+/// at all — is kept, because dropping one would let a replay be *accepted* (a
+/// replayed `Issue` recreates the very object it created, `Spent` included).
+///
+/// This function is deliberately **fail-closed**: anything it cannot prove
+/// spend-like from the log it does not drop. The log is only a witness for ids
+/// in `state.applied`; a transaction in the log that was never applied (a
+/// refused attempt) contributes nothing.
+pub fn plan_from_log(state: &State, log: &[Transaction]) -> CompactPlan {
+    let mut droppable = BTreeSet::new();
+    for tx in log {
+        let id = tx.id();
+        if state.applied.contains(&id) && spends_objects(&tx.body) {
+            droppable.insert(id);
+        }
+    }
+    CompactPlan::drop_applied(droppable)
+}
+
+/// True when the instruction necessarily spends at least one object on its
+/// success path, so every replay is refused by that object's tombstone.
+fn spends_objects(body: &TxBody) -> bool {
+    match body {
+        TxBody::Transfer { inputs, .. } => !inputs.is_empty(),
+        TxBody::Burn { objects } | TxBody::Consume { objects } | TxBody::Redeem { objects } => {
+            !objects.is_empty()
+        }
+        TxBody::Exchange { leg_a, leg_b } => !leg_a.inputs.is_empty() && !leg_b.inputs.is_empty(),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use uvo_transaction::TxBody;
-    use uvo_types::{ChainId, DomainId, LockId};
+    use uvo_types::{AssetClassId, ChainId, DomainId, EntityId, LockId, ObjectId, Quantity, TxId};
 
     fn sample_tx() -> Transaction {
         Transaction {
@@ -575,11 +699,135 @@ mod tests {
         store.save_state(&state).unwrap();
         let loaded = store.load_state().unwrap().unwrap();
         assert_eq!(state, loaded);
-        assert_eq!(store.load_commitment().unwrap().unwrap(), state.commitment());
+        assert_eq!(
+            store.load_commitment().unwrap().unwrap(),
+            state.commitment()
+        );
 
         store.append_tx(&sample_tx()).unwrap();
         store.append_tx(&sample_tx()).unwrap();
         assert_eq!(store.read_log().unwrap().len(), 2);
+    }
+
+    /// Kills the `spends_objects` arm mutants: each spend-like body with a
+    /// non-empty input is droppable, its empty spelling is not, and every
+    /// creation-like body is not.
+    #[test]
+    fn only_spend_like_bodies_with_inputs_are_spend_like() {
+        let object = ObjectId::from_bytes([1u8; 32]);
+        let with_input = vec![object];
+        assert!(spends_objects(&TxBody::Transfer {
+            inputs: with_input.clone(),
+            outputs: vec![],
+            memo: None,
+        }));
+        assert!(spends_objects(&TxBody::Burn {
+            objects: with_input.clone(),
+        }));
+        assert!(spends_objects(&TxBody::Consume {
+            objects: with_input.clone(),
+        }));
+        assert!(spends_objects(&TxBody::Redeem {
+            objects: with_input.clone(),
+        }));
+        let non_empty_leg = uvo_transaction::Leg {
+            inputs: with_input.clone(),
+            outputs: vec![],
+        };
+        assert!(spends_objects(&TxBody::Exchange {
+            leg_a: non_empty_leg.clone(),
+            leg_b: non_empty_leg,
+        }));
+        // Empty spellings never applied, so they are never droppable.
+        assert!(!spends_objects(&TxBody::Transfer {
+            inputs: vec![],
+            outputs: vec![],
+            memo: None,
+        }));
+        assert!(!spends_objects(&TxBody::Burn { objects: vec![] }));
+        assert!(!spends_objects(&TxBody::Consume { objects: vec![] }));
+        assert!(!spends_objects(&TxBody::Redeem { objects: vec![] }));
+        assert!(!spends_objects(&TxBody::Exchange {
+            leg_a: uvo_transaction::Leg {
+                inputs: vec![],
+                outputs: vec![],
+            },
+            leg_b: uvo_transaction::Leg {
+                inputs: with_input,
+                outputs: vec![],
+            },
+        }));
+        // Creation-like bodies are kept.
+        assert!(!spends_objects(&TxBody::Unlock {
+            lock: LockId::from_bytes([1u8; 32]),
+        }));
+        assert!(!spends_objects(&TxBody::Issue {
+            asset: AssetClassId::from_bytes([1u8; 32]),
+            to: EntityId::from_bytes([2u8; 32]),
+            amount: Quantity::new(1),
+        }));
+    }
+
+    /// Kills the `plan_from_log` filter mutants: only ids that are both in the
+    /// applied set AND spend-like are dropped; a log entry that was never
+    /// applied and an applied issue are both kept.
+    #[test]
+    fn the_plan_drops_only_applied_spend_like_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let _store = Store::open(dir.path()).unwrap();
+        let object = ObjectId::from_bytes([1u8; 32]);
+        let spend = Transaction {
+            nonce: 1,
+            body: TxBody::Transfer {
+                inputs: vec![object],
+                outputs: vec![uvo_transaction::Output {
+                    to: EntityId::from_bytes([2u8; 32]),
+                    amount: Quantity::new(1),
+                }],
+                memo: None,
+            },
+            ..sample_tx()
+        };
+        let issue = Transaction {
+            nonce: 2,
+            body: TxBody::Issue {
+                asset: AssetClassId::from_bytes([3u8; 32]),
+                to: EntityId::from_bytes([2u8; 32]),
+                amount: Quantity::new(1),
+            },
+            ..sample_tx()
+        };
+        let refused_attempt = Transaction {
+            nonce: 3,
+            body: TxBody::Transfer {
+                inputs: vec![object],
+                outputs: vec![],
+                memo: None,
+            },
+            ..sample_tx()
+        };
+        let unknown = TxId::from_bytes([9u8; 32]);
+
+        let mut state = State::new(DomainId::from_bytes([9u8; 32]));
+        state.applied.insert(spend.id());
+        state.applied.insert(issue.id());
+        state.applied.insert(unknown);
+        // The log holds the accepted transfer, the accepted issue and a
+        // transfer that was never applied (a refused attempt).
+        let plan = plan_from_log(
+            &state,
+            &[spend.clone(), issue.clone(), refused_attempt.clone()],
+        );
+        assert!(plan.is_droppable(&spend.id()));
+        assert!(!plan.is_droppable(&issue.id()));
+        assert!(!plan.is_droppable(&unknown));
+        assert!(!plan.is_droppable(&refused_attempt.id()));
+        assert_eq!(plan.droppable().len(), 1);
+        // Determinism: the same inputs produce the same set.
+        assert_eq!(
+            plan,
+            plan_from_log(&state, &[refused_attempt, issue, spend])
+        );
     }
 }
 
@@ -619,7 +867,10 @@ mod probe_and_lock_tests {
             pid: 4242,
             start_marker: "133700000000000000".to_owned(),
         };
-        assert_eq!(marked.to_string(), "pid 4242 (process start 133700000000000000)");
+        assert_eq!(
+            marked.to_string(),
+            "pid 4242 (process start 133700000000000000)"
+        );
     }
 
     #[test]
@@ -631,15 +882,24 @@ mod probe_and_lock_tests {
         let second = StorageError::SecondWriter {
             holder: holder.clone(),
         };
-        assert_eq!(second.to_string(), format!("the store is already open by another writer ({holder})"));
+        assert_eq!(
+            second.to_string(),
+            format!("the store is already open by another writer ({holder})")
+        );
         let live = StorageError::LiveHolder {
             holder: holder.clone(),
         };
-        assert_eq!(live.to_string(), format!("the store lock is held by a live process ({holder})"));
+        assert_eq!(
+            live.to_string(),
+            format!("the store lock is held by a live process ({holder})")
+        );
         let unverifiable = StorageError::LockUnverifiable {
             holder: holder.clone(),
         };
-        assert_eq!(unverifiable.to_string(), format!("the store lock holder could not be verified as dead ({holder})"));
+        assert_eq!(
+            unverifiable.to_string(),
+            format!("the store lock holder could not be verified as dead ({holder})")
+        );
 
         let expected = Hash32::from_bytes([1u8; 32]);
         let found = Hash32::from_bytes([2u8; 32]);
@@ -650,14 +910,19 @@ mod probe_and_lock_tests {
         );
 
         let malformed = UvoError::Malformed("boom");
-        assert_eq!(StorageError::Codec(malformed.clone()).to_string(), malformed.to_string());
+        assert_eq!(
+            StorageError::Codec(malformed.clone()).to_string(),
+            malformed.to_string()
+        );
     }
 
     #[test]
     fn only_a_not_found_probe_proves_that_a_process_is_gone() {
         // The guard is what decides; every other failure is "not proven dead".
         assert_eq!(
-            describe(classify_probe(Err(std::io::Error::from(std::io::ErrorKind::NotFound)))),
+            describe(classify_probe(Err(std::io::Error::from(
+                std::io::ErrorKind::NotFound
+            )))),
             "Gone"
         );
         assert_eq!(
@@ -666,10 +931,7 @@ mod probe_and_lock_tests {
             )))),
             "Unknown"
         );
-        assert_eq!(
-            describe(classify_probe(Ok("G".to_owned()))),
-            "Gone"
-        );
+        assert_eq!(describe(classify_probe(Ok("G".to_owned()))), "Gone");
         assert_eq!(
             describe(classify_probe(Ok("A 1337".to_owned()))),
             "Alive(1337)"
@@ -698,7 +960,10 @@ mod probe_and_lock_tests {
         let nested = "1234 (so)lve) R 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 9999";
         assert_eq!(marker_of(nested), "9999");
         // Too few fields, or no parenthesis at all: nothing is decided.
-        assert_eq!(describe(interpret_probe_text("1234 (solve) R 1 2")), "Unknown");
+        assert_eq!(
+            describe(interpret_probe_text("1234 (solve) R 1 2")),
+            "Unknown"
+        );
         assert_eq!(describe(interpret_probe_text("not a stat line")), "Unknown");
     }
 
@@ -710,8 +975,13 @@ mod probe_and_lock_tests {
         {
             let state = probe_process(std::process::id());
             match state {
-                ProcessState::Alive(marker) => assert!(!marker.is_empty(), "a live process carries a marker"),
-                other => panic!("the current process must probe as Alive, got {}", describe(other)),
+                ProcessState::Alive(marker) => {
+                    assert!(!marker.is_empty(), "a live process carries a marker")
+                }
+                other => panic!(
+                    "the current process must probe as Alive, got {}",
+                    describe(other)
+                ),
             }
         }
     }
@@ -720,10 +990,15 @@ mod probe_and_lock_tests {
     fn the_self_marker_is_resolved_once_and_is_present() {
         let first = self_marker();
         let second = self_marker();
-        assert!(std::ptr::eq(first, second), "the marker is cached, not recomputed");
+        assert!(
+            std::ptr::eq(first, second),
+            "the marker is cached, not recomputed"
+        );
         #[cfg(any(target_os = "linux", windows))]
         {
-            let marker = first.as_ref().expect("a platform with a probe yields a marker");
+            let marker = first
+                .as_ref()
+                .expect("a platform with a probe yields a marker");
             assert!(!marker.is_empty(), "the marker is never the empty string");
         }
     }

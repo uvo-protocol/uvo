@@ -22,7 +22,12 @@
 //! "which device of this identity is trusted right now". Authority over value
 //! is entirely UVO's (`uvo-authority`).
 
-#![forbid(unsafe_code)]
+// `unsafe` is denied crate-wide. Exactly one module relaxes it, named here so
+// the exception is greppable: `keystore::dpapi` calls the Windows Data
+// Protection API through its documented C entry points (`src/keystore.rs`).
+// No other module may, and no cryptographic primitive is implemented anywhere
+// in this crate.
+#![deny(unsafe_code)]
 
 pub use hide_identity;
 pub use hide_sign;
@@ -31,6 +36,9 @@ pub use hide_sign;
 // to the same version this crate compiles against is the only way to promise
 // that.
 pub use uvo_crypto;
+
+#[cfg(any(unix, windows))]
+pub mod keystore;
 
 use hide_identity::IdentityLog;
 use hide_sign::{SigningIdentity, VerifyingIdentity};
@@ -98,16 +106,33 @@ impl Device {
 
 /// Anything that can hold a signing key and produce a UVO hybrid signature.
 ///
-/// Today the only implementation is the software [`Device`]. A key held by a
-/// device that cannot export it — a secure element, a platform keystore or an
-/// HSM — implements this same trait, and every signature-producing entry point
-/// takes this abstraction rather than the concrete type, so a device-backed
-/// signer is a substitution rather than a rewrite.
+/// The implementations are the software [`Device`] and the store-backed
+/// [`keystore::KeystoreSigner`], whose key is sealed by the operating system
+/// rather than handed to a constructor as a seed. A key held by a device that
+/// cannot export it — a secure element, a platform keystore or an HSM —
+/// implements this same trait, and every signature-producing entry point takes
+/// this abstraction rather than the concrete type, so a device-backed signer is
+/// a substitution rather than a rewrite.
 ///
 /// The surface is deliberately narrow: the public half, the device identifier
 /// and a signing operation, and **nothing that returns key material**. That
 /// narrowness is the property a device-backed implementation needs, and it is
 /// why [`Device::seed`] is not part of this trait.
+///
+/// ## No method here returns key material
+///
+/// The absence is load-bearing — a caller cannot export a key through a surface
+/// that has no export method, which is what makes a non-exportable
+/// implementation possible at all — so it is pinned executably. This does not
+/// compile, by design:
+///
+/// ```compile_fail
+/// use uvo_hide::DeviceSigner;
+///
+/// fn leak(signer: &dyn DeviceSigner) -> [u8; 32] {
+///     signer.seed() // no such method: the seam carries no key material
+/// }
+/// ```
 pub trait DeviceSigner {
     /// The public half.
     fn verifying(&self) -> VerifyingIdentity;
@@ -175,8 +200,8 @@ impl Identity {
         let founder = Device::generate()?;
         // key-material-ok: identity bootstrap, the offline recovery key.
         let recovery = Device::generate()?;
-        let log = IdentityLog::create(&founder.secret, label, &recovery.verifying())
-            .map_err(hide_err)?;
+        let log =
+            IdentityLog::create(&founder.secret, label, &recovery.verifying()).map_err(hide_err)?;
         Ok(Identity {
             log,
             founder,
@@ -200,11 +225,18 @@ impl Identity {
 
     /// True when `device` is trusted now.
     pub fn trusts(&self, device: &DeviceId) -> bool {
-        self.log.membership().contains(&device.as_bytes().to_owned())
+        self.log
+            .membership()
+            .contains(&device.as_bytes().to_owned())
     }
 
     /// Enrol a new device. `author` must itself be trusted now.
-    pub fn enrol(&mut self, author: &Device, new_device: &Device, label: &str) -> Result<(), UvoError> {
+    pub fn enrol(
+        &mut self,
+        author: &Device,
+        new_device: &Device,
+        label: &str,
+    ) -> Result<(), UvoError> {
         self.log
             .enrol(&author.secret, &new_device.verifying(), label)
             .map_err(hide_err)?;
@@ -291,8 +323,17 @@ pub fn sign_mandate(signer: &dyn DeviceSigner, mandate_id: Hash32) -> Signature 
 }
 
 /// Verify a mandate signature against a principal device's public key.
-pub fn verify_mandate(public_key: &[u8], mandate_id: Hash32, signature: &[u8]) -> Result<(), UvoError> {
-    HybridVerifier.verify(MANDATE_CONTEXT, mandate_id.as_bytes(), public_key, signature)
+pub fn verify_mandate(
+    public_key: &[u8],
+    mandate_id: Hash32,
+    signature: &[u8],
+) -> Result<(), UvoError> {
+    HybridVerifier.verify(
+        MANDATE_CONTEXT,
+        mandate_id.as_bytes(),
+        public_key,
+        signature,
+    )
 }
 
 #[cfg(test)]
@@ -335,7 +376,12 @@ mod tests {
     fn wrong_message_fails_verification() {
         let device = Device::generate().unwrap();
         let sig = sign_tx(&device, uvo_crypto::sha256(b"a"));
-        assert!(verify_tx(&device.verifying().to_bytes(), uvo_crypto::sha256(b"b"), &sig.bytes).is_err());
+        assert!(verify_tx(
+            &device.verifying().to_bytes(),
+            uvo_crypto::sha256(b"b"),
+            &sig.bytes
+        )
+        .is_err());
     }
 
     /// A device rebuilt from its seed is the same device: same seed, same id,
@@ -350,7 +396,10 @@ mod tests {
         let rebuilt = Device::from_seed(&seed).unwrap();
         assert_eq!(rebuilt.seed(), seed);
         assert_eq!(rebuilt.id(), device.id());
-        assert_eq!(rebuilt.verifying().to_bytes(), device.verifying().to_bytes());
+        assert_eq!(
+            rebuilt.verifying().to_bytes(),
+            device.verifying().to_bytes()
+        );
 
         let mut other_seed = seed;
         other_seed[0] ^= 0xff;
@@ -404,10 +453,7 @@ mod tests {
         // The root is a real, stable hash that identifies this identity alone.
         let root = alice.root();
         assert_eq!(alice.root(), root);
-        assert_ne!(
-            alice.root(),
-            Identity::create("list-bob").unwrap().root()
-        );
+        assert_ne!(alice.root(), Identity::create("list-bob").unwrap().root());
         assert!(alice.trusts(&alice.founder.id()));
         let stranger = Device::generate().unwrap();
         assert!(!alice.trusts(&stranger.id()));

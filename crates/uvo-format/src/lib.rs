@@ -586,7 +586,9 @@ impl<K: Decode + Ord, V: Decode> Decode for BTreeMap<K, V> {
             let encoded = decoder_input(decoder, start);
             if let Some(previous) = &last {
                 if encoded <= previous.as_slice() {
-                    return Err(UvoError::NonCanonical("map keys are not strictly ascending"));
+                    return Err(UvoError::NonCanonical(
+                        "map keys are not strictly ascending",
+                    ));
                 }
             }
             last = Some(encoded.to_vec());
@@ -741,7 +743,9 @@ fn decode_value_inner(decoder: &mut Decoder<'_>) -> Result<CborValue, UvoError> 
                 let key_bytes = decoder.raw_slice(start, decoder.position());
                 if let Some(previous) = &last {
                     if key_bytes <= previous.as_slice() {
-                        return Err(UvoError::NonCanonical("map keys are not strictly ascending"));
+                        return Err(UvoError::NonCanonical(
+                            "map keys are not strictly ascending",
+                        ));
                     }
                 }
                 last = Some(key_bytes.to_vec());
@@ -857,3 +861,8 @@ mod tests {
         assert!(from_canonical::<Quantity>(&bytes).is_err());
     }
 }
+
+// Kani proof harnesses (see `kani_proofs.rs`). Compiled only under
+// `cargo kani`; normal builds never see the module.
+#[cfg(kani)]
+mod kani_proofs;

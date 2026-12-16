@@ -141,6 +141,39 @@ The **nonce** (`nonce: u64`) is likewise a field: it is the submitter's
 uniqueness authority, used (among other things) to make two otherwise identical
 lock ids distinct (`Lock::derive_id(objects, holder, reason, tx.nonce)`).
 
+### 3.1 Who supplies the stamp: the `TimeSource` seam
+
+The stamp is **supplied by an adapter through a named seam** — never read by the
+engine. `crates/uvo-transaction` defines:
+
+- `trait TimeSource { fn now(&self) -> u64; }` — the supply interface,
+  implemented by **adapters**: a CLI, a node, a test harness, the operator of a
+  deployment;
+- `FixedClock` — a deterministic clock frozen at one instant, for tests and
+  scenarios;
+- `SystemClock` — the machine's wall clock (UNIX seconds), for an adapter that
+  trusts the host;
+- `Transaction::stamped_with(source, domain, chain, nonce, body, signers)` —
+  the constructor that takes the stamp from a `TimeSource`. It decides nothing
+  but the stamp: its result MUST equal a direct construction with
+  `timestamp = source.now()`.
+
+Normative rules:
+
+1. `apply` (and `validate`) MUST NOT call `TimeSource::now` or read any clock:
+   the only "now" in `F(S,T)` is `tx.timestamp` (§1.1). The trait exists so
+   that the supply decision is explicit, testable and per-profile
+   (`docs/trust-model.md`, "Who supplies time, per profile") — not so that the
+   engine may consult it.
+2. A transaction MUST be fully stamped — timestamp included — before it is
+   hashed or signed: `timestamp` is part of the identifier (§4.1), so a stamp
+   applied after signing is invalid by construction.
+3. Which clock an adapter trusts is a deployment decision, not a protocol rule.
+   The protocol fixes no epoch: whatever the source reports is compared as-is
+   against `valid_from`, `expires_at` and `due`. A deployment MUST be internally
+   consistent about its epoch and unit across every adapter that stamps for the
+   same domain; `SystemClock` reports UNIX seconds.
+
 ---
 
 ## 4. Transaction identity and the replay binding

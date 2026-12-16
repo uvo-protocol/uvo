@@ -9,6 +9,13 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
+
+pub mod compaction;
+
+pub use compaction::{
+    AnchorError, CompactPlan, CompactedState, Snapshot, SnapshotAnchor, SpentFacts,
+};
+
 use uvo_authority::Mandate;
 use uvo_format::{Decode, Encode, MapReader};
 use uvo_ownership::{Loan, Lock};
@@ -196,7 +203,9 @@ impl State {
     pub fn balance_of(&self, owner: EntityId, asset: AssetClassId) -> Quantity {
         let mut total = Quantity::ZERO;
         for object in self.objects.values() {
-            if object.owner == owner && object.asset == asset && object.state == ObjectState::Unspent
+            if object.owner == owner
+                && object.asset == asset
+                && object.state == ObjectState::Unspent
             {
                 total = total
                     .checked_add(object.amount)
@@ -312,8 +321,7 @@ impl Decode for State {
             applied: applied.ok_or(UvoError::MissingField("State.applied"))?,
             seq: seq.ok_or(UvoError::MissingField("State.seq"))?,
             loans: loans.ok_or(UvoError::MissingField("State.loans"))?,
-            attestations: attestations
-                .ok_or(UvoError::MissingField("State.attestations"))?,
+            attestations: attestations.ok_or(UvoError::MissingField("State.attestations"))?,
         })
     }
 }

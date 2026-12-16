@@ -10,11 +10,15 @@ repository.workspace = true
 [dependencies]
 uvo-types.workspace = true
 uvo-format.workspace = true
+uvo-crypto.workspace = true
 uvo-state.workspace = true
 uvo-transaction.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# The snapshot tests build engine-shaped states (objects with a spent state),
+# which needs the value types the engine writes.
+uvo-value.workspace = true
 
 [lints]
 workspace = true

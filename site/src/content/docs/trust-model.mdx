@@ -172,6 +172,34 @@ assumption must hold even against a well-resourced adversary.
 
 ---
 
+## Who supplies time, per profile
+
+`Transaction.timestamp` is a **signed field of the transaction**, not a reading:
+the engine has no clock, and `tx.timestamp` is the only "now" `F(S,T)=S'` ever
+uses (`spec/execution/determinism.md` §3). Who *produces* the stamp is an
+adapter decision, and the code names the seam: `uvo_transaction::TimeSource`,
+with a `FixedClock` (deterministic, for tests and scenarios) and a `SystemClock`
+(the machine's wall clock, UNIX seconds) shipped, and
+`Transaction::stamped_with` as the constructor an adapter stamps through. The
+engine cannot call a `TimeSource` — it sees only the bytes, and the stamp is
+inside them. What each profile then assumes:
+
+| Profile | Who supplies the stamp | Residual risk | Remains OWNER |
+|---|---|---|---|
+| Local single-writer registry (**built**) | the **caller's adapter** on the operator's machine — a test scenario's `FixedClock`, the CLI's logical counter, a deployment's `SystemClock` | the one writer's clock *is* the domain's time: a wrong or hostile stamp is indistinguishable from a correct one; a *changed* stamp is refused (it is inside the id), a *chosen* one is not detectable | which clock the operator's adapter trusts (system clock, a logical counter, a signed time service) and the acceptable skew |
+| Bank / closed (specified, **not built**) | the **institution's node**, as it supplies ordering and registration | clock manipulation by the institution is undetectable to its peers — consistent with a profile that already trusts the institution; branch "now" disagreement surfaces as validity windows, not consensus | whether the institution's clock is an audit obligation (a stamped, witnessed time service) and the skew acceptable between branches |
+| Federated (not built) | each **operator's node** stamps its own submissions; nothing supplies a network-wide time | stamps are per-submitter and may lie in any direction, so correctness must not depend on them (ordering comes from the consensus rule, not the stamp) | whether consensus imposes a bounded validity window (a median-time rule or similar), and who is accountable for a wrong node clock |
+| Public decentralised (not built) | **nobody can be named**: any submitter stamps its own transaction from any clock | any acceptance rule that reads the stamp as truth (expiry, deadlines) is gameable by whoever picks their own "now" | whether a public profile requires a time oracle or a median-time rule, and whether the stamp is advisory or authoritative |
+
+Across all four, what is cryptographically enforced is that the stamp is
+**immutable once signed** — it is hashed into the transaction id, so a
+transaction cannot be re-timed without invalidating its signature (INV-10,
+INV-12). What is never enforced, in any profile, is that the stamp is *true*.
+The choice of clock authority per profile is the owner's; the code provides the
+seam, not the policy.
+
+---
+
 ## Summary
 
 | Profile | Trust base | Enforced today by code | Status |

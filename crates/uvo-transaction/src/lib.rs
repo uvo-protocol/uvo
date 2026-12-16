@@ -10,6 +10,18 @@
 //!
 //! Signatures are carried in [`SignedTransaction`], outside the hashed body, so
 //! the identifier never depends on the crypto layer.
+//!
+//! ## Who supplies time
+//!
+//! `timestamp` is a **field of the transaction**, not a reading: it is inside
+//! the hashed body, so the engine's only "now" is a value a caller chose and
+//! the submitter signed. [`TimeSource`] is the seam for the caller — an
+//! **adapter** (a CLI, a node, a test harness) stamps a transaction through
+//! [`Transaction::stamped_with`] with a [`FixedClock`] (deterministic, for
+//! tests and scenarios) or a [`SystemClock`] (the machine's wall clock).
+//! Neither this crate nor `uvo-execution::apply` reads a clock except when an
+//! adapter calls [`SystemClock::now`]: the engine's only "now" is the stamp,
+//! already inside the bytes it is given (UVO-0005b §3).
 
 #![forbid(unsafe_code)]
 
@@ -597,7 +609,8 @@ impl Decode for TxBody {
                 identity: identity.ok_or(UvoError::MissingField("BindIdentity.identity"))?,
                 root: root.ok_or(UvoError::MissingField("BindIdentity.root"))?,
                 devices: devices.ok_or(UvoError::MissingField("BindIdentity.devices"))?,
-                via_recovery: via_recovery.ok_or(UvoError::MissingField("BindIdentity.via_recovery"))?,
+                via_recovery: via_recovery
+                    .ok_or(UvoError::MissingField("BindIdentity.via_recovery"))?,
             }),
             5 => Ok(TxBody::Lock {
                 objects: objects.ok_or(UvoError::MissingField("Lock.objects"))?,
@@ -642,13 +655,11 @@ impl Decode for TxBody {
             }),
             14 => Ok(TxBody::Attest {
                 attester: identity.ok_or(UvoError::MissingField("Attest.attester"))?,
-                subject: subject_entity
-                    .ok_or(UvoError::MissingField("Attest.subject"))?,
+                subject: subject_entity.ok_or(UvoError::MissingField("Attest.subject"))?,
                 digest: digest.ok_or(UvoError::MissingField("Attest.digest"))?,
             }),
             15 => Ok(TxBody::Prove {
-                attestation: attestation_ref
-                    .ok_or(UvoError::MissingField("Prove.attestation"))?,
+                attestation: attestation_ref.ok_or(UvoError::MissingField("Prove.attestation"))?,
             }),
             _ => Err(UvoError::Malformed("unknown TxBody kind")),
         }
@@ -711,6 +722,34 @@ impl Transaction {
     pub fn instruction(&self) -> Instruction {
         self.body.instruction()
     }
+
+    /// Build a transaction stamped with `source.now()`.
+    ///
+    /// This is the timestamp **supply seam**: an adapter passes the clock it
+    /// has decided to trust — a [`FixedClock`] in tests and scenarios, a
+    /// [`SystemClock`] in a deployment — and the stamp it produces is an
+    /// ordinary field of an ordinary transaction, hashed into
+    /// [`Transaction::id`] like every other field. The engine never sees the
+    /// source; it sees only the resulting bytes. Every other field is taken
+    /// exactly as given, so the result equals a direct `Transaction { .. }`
+    /// construction with `timestamp` set to the same value.
+    pub fn stamped_with(
+        source: &dyn TimeSource,
+        domain: DomainId,
+        chain: ChainId,
+        nonce: u64,
+        body: TxBody,
+        signers: Vec<SignerRef>,
+    ) -> Transaction {
+        Transaction {
+            domain,
+            chain,
+            timestamp: source.now(),
+            nonce,
+            body,
+            signers,
+        }
+    }
 }
 
 impl Encode for Transaction {
@@ -761,6 +800,79 @@ impl Decode for Transaction {
             body: body.ok_or(UvoError::MissingField("Transaction.body"))?,
             signers: signers.unwrap_or_default(),
         })
+    }
+}
+
+/// The time **supply seam**: a source of the logical time a transaction is
+/// stamped with.
+///
+/// Implementations belong to **adapters** — the CLI, a node, a test harness,
+/// the operator of a deployment — never to the engine. `uvo-execution::apply`
+/// is a pure function of `(state, tx, auth)` and MUST NOT call a `TimeSource`
+/// (UVO-0005b §1.1 and §3): the only "now" it sees is `Transaction.timestamp`,
+/// chosen here, signed by the submitter and hashed into the transaction id.
+/// That is what makes the same bytes replayed at a different wall-clock time
+/// produce the same verdict.
+///
+/// Which clock a profile trusts is a deployment decision recorded per profile
+/// in `docs/trust-model.md` ("Who supplies time, per profile"); the choice of
+/// clock authority is the owner's.
+pub trait TimeSource {
+    /// The logical time to stamp, in the unit and epoch the deployment's
+    /// `valid_from` / `expires_at` / `due` comparisons use.
+    fn now(&self) -> u64;
+}
+
+/// A deterministic clock frozen at one instant: the source for tests and
+/// scenarios.
+///
+/// It reads nothing and cannot move, so a transaction stamped through it is
+/// byte-deterministic — the property the frozen vectors and the scenario
+/// runners need.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FixedClock {
+    instant: u64,
+}
+
+impl FixedClock {
+    /// A clock that always reports `instant`.
+    pub fn new(instant: u64) -> Self {
+        FixedClock { instant }
+    }
+}
+
+impl TimeSource for FixedClock {
+    fn now(&self) -> u64 {
+        self.instant
+    }
+}
+
+/// The machine's wall clock: seconds since the UNIX epoch, read from the
+/// operating system.
+///
+/// For **adapters** only — a CLI stamping a transaction, a tool, a test — and
+/// never for the engine. Reading the wall clock is the largest permanent trust
+/// assumption at the timestamp boundary: a stamp is exactly as trustworthy as
+/// the machine's clock, and no code here can tell a good stamp from a bad one.
+/// A caller that needs reproducibility uses [`FixedClock`]; a deployment that
+/// trusts another clock authority implements [`TimeSource`] over it.
+#[derive(Clone, Copy, Debug)]
+pub struct SystemClock;
+
+impl TimeSource for SystemClock {
+    fn now(&self) -> u64 {
+        epoch_seconds(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+    }
+}
+
+/// Seconds in a `SystemTime` reading relative to the epoch, and `0` for a clock
+/// that reads earlier than the epoch — a stamp at the epoch denies every window
+/// that has not opened yet (`valid_from` in the future) rather than opening
+/// one.
+fn epoch_seconds(now: Result<std::time::Duration, std::time::SystemTimeError>) -> u64 {
+    match now {
+        Ok(duration) => duration.as_secs(),
+        Err(_) => 0,
     }
 }
 
@@ -922,6 +1034,27 @@ mod tests {
         };
         let id_a = a.id();
         a.domain = DomainId::from_bytes([2u8; 32]);
-        assert_ne!(id_a, a.id(), "the domain is inside the hashed bytes (replay binding)");
+        assert_ne!(
+            id_a,
+            a.id(),
+            "the domain is inside the hashed bytes (replay binding)"
+        );
+    }
+
+    /// Pins the pure half of [`SystemClock`]: seconds since the epoch, whole
+    /// seconds only, and the epoch itself for a clock that reads before it.
+    #[test]
+    fn epoch_seconds_truncates_to_seconds_and_reports_a_pre_epoch_clock_as_zero() {
+        use std::time::{Duration, UNIX_EPOCH};
+        assert_eq!(epoch_seconds(Ok(Duration::from_secs(42))), 42);
+        assert_eq!(epoch_seconds(Ok(Duration::from_millis(1_500))), 1);
+        assert_eq!(epoch_seconds(Ok(Duration::ZERO)), 0);
+        assert_eq!(epoch_seconds(Ok(Duration::from_secs(u64::MAX))), u64::MAX);
+        let before_epoch = UNIX_EPOCH.duration_since(UNIX_EPOCH + Duration::from_secs(1));
+        assert!(
+            before_epoch.is_err(),
+            "a clock before the epoch is an error to the OS"
+        );
+        assert_eq!(epoch_seconds(before_epoch), 0);
     }
 }

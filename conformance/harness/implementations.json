@@ -1,6 +1,6 @@
 {
   "apiVersion": "uvo.conformance/v1",
-  "note": "Implementations the differential harness runs against every frozen vector. At least two must be listed for the standard to claim independent agreement. An entry may declare `kinds` (default [\"*\"]); the harness only feeds it vectors of those kinds, so a codec-only binding can be registered for `encoding`/`rejections` while a full implementation covers every kind. The core implementations declare the three standard kinds explicitly; the `net-refusals` kind belongs only to `uvo-transport`, which is fed only that kind, so the core implementations are not handed a vector kind they do not implement.",
+  "note": "Implementations the differential harness runs against every frozen vector. At least two must be listed for the standard to claim independent agreement. An entry may declare `kinds` (default [\"*\"]); the harness only feeds it vectors of those kinds, so a codec-only binding can be registered for `encoding`/`rejections` while a full implementation covers every kind. The core implementations declare the three standard kinds explicitly; the `net-refusals` kind belongs only to `uvo-transport`, which is fed only that kind, so the core implementations are not handed a vector kind they do not implement. When `binEnv` names a prebuilt binary, the harness runs `<that binary> <binArgs...> <vector>`: `binArgs` carries only what belongs AFTER the binary name. It was `[\"--bin\", \"net-refusals\"]` here, which handed the transport binary two cargo flags as its own arguments the moment the fast path was used (measured 2026-12-16); the transport binary IS the net-refusals runner, so it needs none.",
   "implementations": [
     {
       "id": "rust-reference",
@@ -51,7 +51,7 @@
       "language": "rust",
       "command": ["cargo", "run", "--quiet", "-p", "uvo-transport", "--bin", "net-refusals"],
       "binEnv": "UVO_TRANSPORT_BIN",
-      "binArgs": ["--bin", "net-refusals"],
+      "binArgs": [],
       "vectors": ["crates/uvo-transport/vectors/net-refusals.json"],
       "kinds": ["net-refusals"]
     }

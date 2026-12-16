@@ -30,7 +30,15 @@ is a "TODO" — these are facts about the current state.**
   non-extractable. The acceptance criteria that would close this are in
   `docs/audit-scope.md`; what each way of splitting the hybrid signature holds,
   and what it leaves unprotected, is
-  `docs/status/2026-12-13-hybrid-split-designs.md`. **The platform is decided but
+  `docs/status/2026-12-13-hybrid-split-designs.md`. A device-backed **plug** now
+  exists (`KeystoreSigner`, `crates/uvo-hide/src/keystore.rs`): the seed is
+  sealed **at rest** by the operating system's own store (DPAPI on Windows,
+  bound to the calling user; an owner-only file elsewhere - access control, not
+  encryption), and no public item returns the key (pinned by `compile_fail`
+  doctests). That is **at-rest sealing, not non-extractability**: the seed is
+  unsealed into the signing process, so a process running as the same user can
+  obtain it. GD-0017 and the acceptance criteria stay open, exactly as they were
+  (GD-0022). **The platform is decided but
   not built** (GD-0017, 2026-12-13): one secure element per key, holding both
   halves of the hybrid signature, because the two halves cannot be joined through
   the pinned HIDE interface
@@ -84,8 +92,16 @@ is a "TODO" — these are facts about the current state.**
 - **No cross-domain finality proofs.** The interoperability specification describes
   per-domain finality and cross-domain duplication prevention, and the replay
   binding to `(domain, chain, entrypoint)` **is** implemented (the domain and chain
-  are inside the hashed transaction body). The finality *proof* between two
-  independent domains is **not** implemented.
+  are inside the hashed transaction body).
+  A **prototype** of the finality *proof* now exists in-process, single-machine
+  (`crates/uvo-net/src/cross_domain.rs`, GD-0022): the proof shape, every
+  refusal row of UVO-0015 section 3 reachable without a network, a duplication
+  guard keyed by the source object id, and the specification's worked example
+  reproduced byte-for-byte. What is **not** there: a transport, a signature (the
+  shape carries none and the spec forbids accepting a relayer's), verification
+  without reading the source's committed state, and the cross-domain move
+  instruction - the registry token stays **`not built`**, and the networked
+  version is WP-7.
 - **Atomic local exchange is built, and so is escrow with a conditional release;
   cross-domain escrow is not.** Two principals can swap value atomically inside one
   domain; escrow with a conditional release is built as a **protocol layer**
@@ -96,10 +112,11 @@ is a "TODO" — these are facts about the current state.**
   a dispute flow, external rails, a compute market and an order book. Its named
   trust assumption: the engine enforces the escrow identity **signed**, never *who
   may wield that key* (SR-20).
-  Unlike `uvo-net`, the escrow crate is reached by the suite rather than by a CLI
-  command: `uvo escrow` does not exist, so the protocol is exercised through
-  `cargo test -p uvo-escrow` and its seven behaviour tests, and it has no frozen
-  demonstration digest the way `uvo net-prototype` does.
+  The escrow crate is now reached both ways: `uvo escrow` demonstrates it from
+  the CLI (four resolutions and five refusal cases, each driven through the real
+  protocol, with byte-exact frozen digests; GD-0022) and
+  `cargo test -p uvo-escrow` keeps exercising it through its seven behaviour
+  tests.
 - **No compute market, no order book, no dispute flow.**
 - **The local store's durability changed; what it still does not hold.**
   `uvo-storage` replaces the state **atomically** (temp file, `sync_all`, one
@@ -109,6 +126,29 @@ is a "TODO" — these are facts about the current state.**
   hold: the claim is local and unauthenticated, `transactions.log` appends are not
   individually crash-atomic, and there is no cross-store conflicting-branch
   detection and no operator non-repudiation.
+- **Spent tombstones and the applied set still grow; compaction answers half of
+  it.** A `CompactedState` (`crates/uvo-state/src/compaction.rs`, opt-in,
+  GD-0021) reduces one spent tombstone from 222 B to 72 B and keeps the applied
+  ids a fail-closed plan can prove droppable, preserving INV-02 and INV-12 with
+  one named difference: on a compacted state a replay of a **dropped** spend-like
+  id is refused as `DoubleSpend` instead of `Replay`. What still grows: one
+  applied id per creation-like transaction, forever - bounding it needs a new
+  `SnapshotReplay` rule with a Merkle membership proof, recorded as a
+  **proposal** (`docs/status/2026-12-16-state-growth-control.md` section 8), not
+  implemented here. The persisted artefact is the verified `Snapshot` pair;
+  `materialise()` output is decision-equivalent and must not be committed as the
+  state.
+- **The audit log is verifiable but neither anchored nor authenticated.** The
+  `audit_log` module of `uvo-storage`, written by `uvo genesis --audit-log` and
+  checked by `uvo audit verify`, is an append-only hash chain over applied
+  transactions: a flipped byte, a removed entry, a swap, a wrong `prev` or a
+  backwards sequence is refused, naming the first break and its position. What
+  does **not** hold: the chain is unkeyed, so a rewriter who recomputes every
+  hash from a tampered entry onward yields a log that still verifies unless the
+  head hash is pinned outside the log (an operated log and a witness are OWN-6,
+  not built); entries carry no signature and no clock; and the CLI's safe-mode
+  gate (`--unsafe-admin`) is a guardrail against accidental administrative
+  action, not a boundary against anyone with shell access.
 
 ## Economic engine
 
@@ -125,24 +165,32 @@ is a "TODO" — these are facts about the current state.**
   root principal with `uvo-authority::verify_delegation_chain` (no amplification at
   any hop, expiry checked at every hop, a bounded depth); the engine itself does not
   walk the chain in the Genesis phase.
-- **No time source.** `timestamp` is a field of the transaction, supplied by the
-  caller. The engine has no clock; choosing a trustworthy time is the caller's
-  problem and is not solved here.
+- **No clock in the engine - and, since 2026-12-16, an explicit seam on the
+  supply side.** `timestamp` is a field of the transaction, supplied by the
+  caller; the engine still has no clock and never sees one (`apply` takes
+  `(state, tx, auth)`). What is new (GD-0020, `spec/execution/determinism.md`
+  section 3.1): `uvo_transaction::{TimeSource, FixedClock, SystemClock}` and
+  `Transaction::stamped_with` make the supply decision one explicit call, taken
+  once before hashing and signing. What stays unsolved: choosing a
+  **trustworthy** time remains the caller's problem per profile (the policy
+  table is in `trust-model.md`), and the choice of clock authority is OWNER.
 - **The identity "creation" bind is self-authorised** (as HIDE's `Create` is). A
   first `BindIdentity` for an unknown identity is accepted when one of the declared
   devices signed it; there is no external attestation of that first claim.
 
 ## Verification
 
-- **No machine-checked proof.** `formal/tla/` holds **four** bounded models — the
+- **No machine-checked proof.** `formal/tla/` holds **five** bounded models — the
   transition function (`UvoTransition`), the conflict rule and one ordering round
   (`UvoOrdering`), the HotStuff **3-chain commit rule** (`UvoHotstuff`) and partition
   behaviour (`UvoPartition`, NR-17..NR-19) — and none of them proves the Rust refines
   any model. The transition model checks **twelve** of the twenty invariants over a
   **bounded abstraction**; the ordering model states **quorum-intersection safety**;
   and the HotStuff model checks that the direct 3-chain rule does not commit two
-  conflicting blocks over a bounded validator set. All are **regression guards on the
-  models, not refinement proofs of the Rust**. No invariant is marked *proven*.
+  conflicting blocks over a bounded validator set, and a depth-N **fork** model
+  (`UvoFork`) states that a committed transaction is not reversed. All are
+  **regression guards on the models, not refinement proofs of the Rust**. No
+  invariant is marked *proven*.
 - **Property and fuzz testing are shallow relative to a production system.** The
   property suite covers the codec (round-trip, single-byte mutation, agreement of
   the two decoders); the fuzz targets cover the parser and the scenario engine at a
@@ -179,7 +227,11 @@ is a "TODO" — these are facts about the current state.**
   scope by design: those are the oracles, and mutating them would prove nothing
   about the code they check.
 - **The independent implementations cover the deterministic core and the codec**,
-  not cryptography. They reproduce every economic and encoding vector; signature
+  not cryptography. Three independent implementations (JavaScript, Go, Python)
+  reproduce every frozen vector, while the three SDK harnesses reproduce the
+  `encoding` and `rejections` vectors only, not the economic scenarios
+  (`conformance/harness/implementations.json` registers them
+  `kinds: ["encoding", "rejections"]`); signature
   validity is modelled (a signer is "verified" unless marked otherwise), because
   re-implementing ML-DSA-65 is out of scope for a conformance reference.
   The corpus still models it, but the reference is no longer only modelled: the

@@ -8,6 +8,26 @@ log/diff); no cargo, no build, no mutation run was executed (one is in flight).
 Classification: (A) codeable now in-repo; (B) environment-gated (toolchain,
 hardware, host); (C) owner / counsel / auditor / operator gated.
 
+**Closed since this snapshot (2026-12-16).** The snapshot above is kept as
+written; this addendum says where each A row went. **A1** -> the
+`unlock`/`revoke_mandate` scenarios exist and the harness re-run reports
+`CONFORMANCE OK` over 15 vector files (commits `5914e67`, `7e996f3`). **A2** ->
+`formal/tla/UvoTransition.tla` gained the remaining instructions' guards; the
+24-probe sweep (`formal/invariants/sweep-2026-12-16.txt`) exercises the Burn,
+Consume, Redeem, Exchange, Lease, Pledge, Lend, Attest and Prove arms. **A3** ->
+`formal/tla/UvoFork.tla` states that a committed transaction is never reversed
+(the gate checks five models now). **A4** -> the sweep's `inv14-transfer` probe
+trips `Inv14AssetDistinct` alone. **A5** -> `uvo escrow` exists with byte-exact
+frozen digests (`docs/status/2026-12-16-uvo-escrow-command.md`, GD-0022). **A6**
+-> `check-mutation-doc.mjs` refuses scope-file drift (its own fixture proves it)
+and the record was re-measured over the grown scope. **A9** -> `apply` walks the
+whole delegation chain (`uvo-authority::verify_delegation_chain_unsigned`; the
+limitations bullet says so). **A7** and **A8** were fixed in the text where they
+lived. **A10** stays open (cross-store conflicting-branch detection), as do the B
+and C rows - except the B row that said Kani is absent: Kani 0.68 now runs in
+this machine's WSL distro and the codec harnesses are executed there
+(`docs/status/2026-12-16-kani-codec-proofs.md`).
+
 ## A - codeable now, ranked by value
 
 | # | Gap (one sentence) | Files | Kind | Done means |

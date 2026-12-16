@@ -15,5 +15,13 @@ uvo-value.workspace = true
 uvo-authority.workspace = true
 uvo-ownership.workspace = true
 
+[dev-dependencies]
+# The compaction tests run the REAL engine (uvo-execution::apply) against a
+# materialised compacted state, which is what "the engine accepts and refuses
+# the same" means. uvo-execution depends on uvo-state; a dev-dependency cycle
+# is allowed and keeps the dependency direction of the library itself clean.
+uvo-execution.workspace = true
+uvo-transaction.workspace = true
+
 [lints]
 workspace = true

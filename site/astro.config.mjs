@@ -76,6 +76,18 @@ export default defineConfig({
               label: "GD-0019 - The network layer's protocol is HotStuff, and its proof here is a bounded model",
               slug: 'decisions/0019-hotstuff',
             },
+            {
+              label: 'GD-0020 - The clock is supplied through an explicit seam, and the policy names who supplies it per profile',
+              slug: 'decisions/0020-time-source-and-clock-policy',
+            },
+            {
+              label: 'GD-0021 - State growth is controlled by opt-in, commitment-preserving compaction, and the one refusal code that moves is named',
+              slug: 'decisions/0021-state-growth-control',
+            },
+            {
+              label: "GD-0022 - Wave B's prototypes and operator surface: what exists, and the claims each one does not carry",
+              slug: 'decisions/0022-wave-b-prototypes-and-operator-surface',
+            },
           ],
         },
         { label: 'Programmes', slug: 'programmes' },

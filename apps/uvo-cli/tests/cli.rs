@@ -44,7 +44,11 @@ fn scratch_dir(label: &str) -> PathBuf {
 #[test]
 fn genesis_exits_zero_with_the_conservation_proof() {
     let output = run(&["genesis"]);
-    assert!(output.status.success(), "genesis exited {:?}", output.status.code());
+    assert!(
+        output.status.success(),
+        "genesis exited {:?}",
+        output.status.code()
+    );
     let text = stdout(&output);
     assert!(text.contains("660 + 300 + 40 = 1000"), "{text}");
     assert!(text.contains("GENESIS OK"), "{text}");
@@ -61,7 +65,11 @@ fn conformance_run_status_follows_the_verdict() {
         "passing vectors exited {:?}",
         output.status.code()
     );
-    assert!(stdout(&output).contains("\"passed\":true"), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("\"passed\":true"),
+        "{}",
+        stdout(&output)
+    );
 
     let scratch = scratch_dir("run");
     let failing = scratch.join("failing.json");
@@ -72,7 +80,11 @@ fn conformance_run_status_follows_the_verdict() {
     .expect("write the failing vector");
     let output = run(&["conformance", "run", "--file", &failing.to_string_lossy()]);
     assert!(!output.status.success(), "a failing vector exited zero");
-    assert!(stdout(&output).contains("\"passed\":false"), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("\"passed\":false"),
+        "{}",
+        stdout(&output)
+    );
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
@@ -86,13 +98,22 @@ fn conformance_refusals_exit_non_zero() {
     std::fs::write(&unknown, r#"{"kind":"nope"}"#).expect("write");
     let output = run(&["conformance", "run", "--file", &unknown.to_string_lossy()]);
     assert!(!output.status.success(), "an unknown kind exited zero");
-    assert!(stderr(&output).contains("unknown vector kind"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("unknown vector kind"),
+        "{}",
+        stderr(&output)
+    );
 
     let output = run(&["conformance", "run", "--file", "does-not-exist.json"]);
     assert!(!output.status.success(), "a missing file exited zero");
 
     let missing_dir = scratch.join("no-such-dir");
-    let output = run(&["conformance", "verify", "--dir", &missing_dir.to_string_lossy()]);
+    let output = run(&[
+        "conformance",
+        "verify",
+        "--dir",
+        &missing_dir.to_string_lossy(),
+    ]);
     assert!(!output.status.success(), "a missing directory exited zero");
 
     let vectors = repo_root().join("conformance/vectors");
@@ -102,7 +123,11 @@ fn conformance_refusals_exit_non_zero() {
         "verifying real vectors exited {:?}",
         output.status.code()
     );
-    assert!(stdout(&output).contains("\"passed\":true"), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("\"passed\":true"),
+        "{}",
+        stdout(&output)
+    );
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
@@ -122,7 +147,11 @@ fn conformance_run_defaults_to_the_frozen_corpus() {
         bare.status.code(),
         stderr(&bare)
     );
-    assert!(stdout(&bare).contains("\"passed\":true"), "{}", stdout(&bare));
+    assert!(
+        stdout(&bare).contains("\"passed\":true"),
+        "{}",
+        stdout(&bare)
+    );
     // The walk is reported on stderr -- stdout stays pure JSON for the harness --
     // so a run that walked nothing, or walked the wrong files, is visible.
     assert!(
@@ -147,7 +176,11 @@ fn conformance_run_defaults_to_the_frozen_corpus() {
         by_dir.status.code(),
         stderr(&by_dir)
     );
-    assert!(stdout(&by_dir).contains("\"passed\":true"), "{}", stdout(&by_dir));
+    assert!(
+        stdout(&by_dir).contains("\"passed\":true"),
+        "{}",
+        stdout(&by_dir)
+    );
 }
 
 /// `uvo state commitment` prints the commitment of a real snapshot and refuses
@@ -174,7 +207,11 @@ fn state_commitment_prints_the_commitment_and_refuses_junk() {
     std::fs::write(&junk, [0x00u8, 0x01, 0x02]).expect("write junk");
     let output = run(&["state", "commitment", "--file", &junk.to_string_lossy()]);
     assert!(!output.status.success(), "junk state exited zero");
-    assert!(stderr(&output).contains("cannot read state"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("cannot read state"),
+        "{}",
+        stderr(&output)
+    );
 
     let output = run(&["state", "commitment", "--file", "missing-state.cbor"]);
     assert!(!output.status.success(), "a missing state file exited zero");
@@ -201,19 +238,35 @@ fn simulate_runs_the_frozen_scenario_and_refuses_an_unknown_one() {
     );
 
     let json = run(&["simulate", "--scenario", "genesis", "--json"]);
-    assert!(json.status.success(), "json simulation exited {:?}", json.status.code());
+    assert!(
+        json.status.success(),
+        "json simulation exited {:?}",
+        json.status.code()
+    );
     let body = stdout(&json);
     assert!(body.contains("\"final_commitment\""), "{body}");
     assert!(body.contains("\"config_hash\""), "{body}");
 
     let motion = run(&["simulate", "--scenario", "motion", "--seed", "1"]);
-    assert!(motion.status.success(), "motion simulation exited {:?}", motion.status.code());
+    assert!(
+        motion.status.success(),
+        "motion simulation exited {:?}",
+        motion.status.code()
+    );
     let again = run(&["simulate", "--scenario", "motion", "--seed", "1"]);
-    assert_eq!(stdout(&motion), stdout(&again), "the simulator is not deterministic");
+    assert_eq!(
+        stdout(&motion),
+        stdout(&again),
+        "the simulator is not deterministic"
+    );
 
     let unknown = run(&["simulate", "--scenario", "nope"]);
     assert!(!unknown.status.success(), "an unknown scenario exited zero");
-    assert!(stderr(&unknown).contains("unknown scenario"), "{}", stderr(&unknown));
+    assert!(
+        stderr(&unknown).contains("unknown scenario"),
+        "{}",
+        stderr(&unknown)
+    );
 }
 
 /// `uvo net --simulate` prints the agreed commitment, frozen byte for byte.
@@ -225,7 +278,15 @@ fn simulate_runs_the_frozen_scenario_and_refuses_an_unknown_one() {
 /// this package noticed.
 #[test]
 fn net_simulate_prints_the_frozen_commitment() {
-    let simulated = run(&["net", "--simulate", "--nodes", "4", "--seed", "7"]);
+    let simulated = run(&[
+        "net",
+        "--simulate",
+        "--nodes",
+        "4",
+        "--seed",
+        "7",
+        "--unsafe-admin",
+    ]);
     assert!(simulated.status.success(), "{:?}", simulated.status.code());
     assert_eq!(
         stdout(&simulated),
@@ -240,7 +301,124 @@ fn net_simulate_prints_the_frozen_commitment() {
 /// A bare `uvo net` refuses instead of pretending to be a network.
 #[test]
 fn a_bare_net_is_refused_without_simulate() {
-    let bare = run(&["net", "--nodes", "4"]);
+    let bare = run(&["net", "--nodes", "4", "--unsafe-admin"]);
     assert!(!bare.status.success(), "a bare `uvo net` exited zero");
-    assert!(stderr(&bare).contains("only --simulate"), "{}", stderr(&bare));
+    assert!(
+        stderr(&bare).contains("only --simulate"),
+        "{}",
+        stderr(&bare)
+    );
+}
+
+/// Safe mode is the default: the commands that write on-disk state or run the
+/// network prototype refuse without `--unsafe-admin`, naming the flag, and
+/// they leave no file behind; read-only commands are unaffected.
+#[test]
+fn safe_mode_refuses_gated_commands_and_names_the_flag() {
+    let net = run(&["net", "--simulate"]);
+    assert!(!net.status.success(), "a gated `net` exited zero");
+    assert!(stderr(&net).contains("safe mode"), "{}", stderr(&net));
+    assert!(stderr(&net).contains("--unsafe-admin"), "{}", stderr(&net));
+
+    let scratch = scratch_dir("gate");
+    let path = scratch.join("gated.audit");
+    let _ = std::fs::remove_file(&path);
+    let genesis = run(&["genesis", "--audit-log", &path.to_string_lossy()]);
+    assert!(!genesis.status.success(), "a gated audit log exited zero");
+    assert!(
+        stderr(&genesis).contains("safe mode"),
+        "{}",
+        stderr(&genesis)
+    );
+    assert!(
+        stderr(&genesis).contains("--unsafe-admin"),
+        "{}",
+        stderr(&genesis)
+    );
+    assert!(!path.exists(), "a gated run must not create the log");
+
+    let plain = run(&["genesis"]);
+    assert!(
+        plain.status.success(),
+        "the read-only genesis exited {:?}",
+        plain.status.code()
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// `uvo genesis --audit-log` records every applied transaction — the two
+/// refused ones leave no entry — and `uvo audit verify` accepts the log.
+#[test]
+fn genesis_writes_an_audit_log_that_verifies_through_the_cli() {
+    let scratch = scratch_dir("audit-e2e");
+    let path = scratch.join("genesis.audit");
+    let _ = std::fs::remove_file(&path);
+    let output = run(&[
+        "genesis",
+        "--audit-log",
+        &path.to_string_lossy(),
+        "--unsafe-admin",
+    ]);
+    assert!(
+        output.status.success(),
+        "genesis exited {:?}: {}",
+        output.status.code(),
+        stderr(&output)
+    );
+    assert!(
+        stdout(&output).contains("audit log: 11 entries"),
+        "{}",
+        stdout(&output)
+    );
+
+    let verified = run(&["audit", "verify", &path.to_string_lossy()]);
+    assert!(
+        verified.status.success(),
+        "verify exited {:?}: {}",
+        verified.status.code(),
+        stderr(&verified)
+    );
+    let text = stdout(&verified);
+    assert!(text.contains("audit verify: ok"), "{text}");
+    assert!(text.contains("entries = 11"), "{text}");
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// A tampered log is refused by `uvo audit verify` — non-zero, naming the
+/// first broken entry and the reason — and an unreadable path is an error.
+#[test]
+fn audit_verify_reports_the_first_break_and_exits_non_zero() {
+    let scratch = scratch_dir("audit-tamper");
+    let path = scratch.join("tampered.audit");
+    let _ = std::fs::remove_file(&path);
+    let output = run(&[
+        "genesis",
+        "--audit-log",
+        &path.to_string_lossy(),
+        "--unsafe-admin",
+    ]);
+    assert!(
+        output.status.success(),
+        "genesis exited {:?}",
+        output.status.code()
+    );
+
+    // Flip one byte of the first frame's stored hash (the entry's last field),
+    // which the chain must report as a hash mismatch at entry 0.
+    let mut bytes = std::fs::read(&path).expect("read the log");
+    let first_len = u32::from_be_bytes(bytes[..4].try_into().expect("4 bytes")) as usize;
+    bytes[4 + first_len - 1] ^= 0x01;
+    std::fs::write(&path, &bytes).expect("write the tamper");
+
+    let verdict = run(&["audit", "verify", &path.to_string_lossy()]);
+    assert!(!verdict.status.success(), "a tampered log verified");
+    let text = stdout(&verdict);
+    assert!(text.contains("audit verify: broken"), "{text}");
+    assert!(text.contains("entry = 0"), "{text}");
+    assert!(text.contains("hash mismatch"), "{text}");
+
+    let missing = run(&["audit", "verify", "no-such-audit-log"]);
+    assert!(!missing.status.success(), "a missing file exited zero");
+    assert!(stderr(&missing).contains("read"), "{}", stderr(&missing));
+    let _ = std::fs::remove_dir_all(&scratch);
 }

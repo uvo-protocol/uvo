@@ -4,16 +4,43 @@
 //! Everything here is real except the absence of a network: identities are HIDE
 //! device logs, every transaction is signed with the hybrid Ed25519 + ML-DSA-65
 //! scheme, and every signature is verified before the engine sees it.
+//!
+//! [`run_genesis`] takes an optional audit-log path: when it is given, every
+//! applied transaction is also appended, in order, to an append-only,
+//! hash-chained log ([`uvo_storage::audit_log`]), so the run can be
+//! re-verified after the fact with `uvo audit verify`. A failed append aborts
+//! the run rather than continue with an incomplete record.
 
+use clap::Args;
 use uvo_authority::{Mandate, Permission, Recipient};
 use uvo_execution::{apply, AuthReport, Rejection, RejectionCode};
 use uvo_hide::{Device, Identity};
 use uvo_state::State;
+use uvo_storage::audit_log::{AuditError, AuditKind, AuditLog};
 use uvo_transaction::{Output, SignerRef, Transaction, TxBody};
 use uvo_types::{
     AssetClassId, ChainId, DomainId, EntityId, Hash32, ObjectId, Quantity, TxId, UvoError,
 };
 use uvo_value::{derive_object_id, AssetClass};
+
+/// Arguments of the `genesis` subcommand.
+#[derive(Args)]
+pub struct GenesisArgs {
+    /// Write an append-only audit log of every applied transaction to this
+    /// path. Writing on-disk state is gated: this needs `--unsafe-admin`.
+    #[arg(long)]
+    pub audit_log: Option<String>,
+}
+
+/// Why a submission did not produce an applied transaction.
+#[derive(Debug)]
+enum SubmitError {
+    /// The signature check or the engine refused the transaction.
+    Refused(Rejection),
+    /// The transaction applied, but the audit log could not record it: the run
+    /// stops rather than continue with an incomplete record.
+    Audit(AuditError),
+}
 
 /// A small harness that keeps the state and signs transactions for us.
 struct World {
@@ -21,21 +48,30 @@ struct World {
     domain: DomainId,
     chain: ChainId,
     clock: u64,
+    audit: Option<AuditLog>,
 }
 
 impl World {
-    fn new(domain: DomainId, chain: ChainId) -> World {
+    fn new(domain: DomainId, chain: ChainId, audit: Option<AuditLog>) -> World {
         World {
             state: State::new(domain),
             domain,
             chain,
             clock: 0,
+            audit,
         }
     }
 
     /// Build a transaction, sign it with each device, verify every signature,
-    /// then apply it. Returns the transaction id on acceptance.
-    fn submit(&mut self, body: TxBody, signers: &[(EntityId, &Device)]) -> Result<TxId, Rejection> {
+    /// then apply it. On acceptance the transaction is appended to the audit
+    /// log (one entry per applied transaction) when the run has one open.
+    /// Returns the transaction id on acceptance.
+    fn submit(
+        &mut self,
+        label: &str,
+        body: TxBody,
+        signers: &[(EntityId, &Device)],
+    ) -> Result<TxId, SubmitError> {
         self.clock += 1;
         let tx = Transaction {
             domain: self.domain,
@@ -57,17 +93,31 @@ impl World {
         let mut auth = AuthReport::new();
         for (identity, device) in signers {
             let signature = uvo_hide::sign_tx(*device, tx_id.to_hash());
-            uvo_hide::verify_tx(&device.verifying().to_bytes(), tx_id.to_hash(), &signature.bytes).map_err(
-                |error| Rejection {
+            uvo_hide::verify_tx(
+                &device.verifying().to_bytes(),
+                tx_id.to_hash(),
+                &signature.bytes,
+            )
+            .map_err(|error| {
+                SubmitError::Refused(Rejection {
                     code: RejectionCode::SignatureMissing,
                     detail: error.to_string(),
-                },
-            )?;
+                })
+            })?;
             auth.mark_verified(*identity, device.id());
         }
 
-        let next = apply(&self.state, &tx, &auth)?;
+        let next = apply(&self.state, &tx, &auth).map_err(SubmitError::Refused)?;
         self.state = next;
+        if let Some(audit) = self.audit.as_mut() {
+            audit
+                .append(
+                    AuditKind::Transaction,
+                    &uvo_format::to_canonical(&tx),
+                    label,
+                )
+                .map_err(SubmitError::Audit)?;
+        }
         Ok(tx_id)
     }
 }
@@ -119,12 +169,18 @@ fn conservation_holds(
         && total == Quantity::new(1000)
 }
 
-/// Run the scenario and return a human-readable report.
-pub fn run_genesis() -> Result<String, String> {
+/// Run the scenario and return a human-readable report. When `audit_log`
+/// names a path, a fresh log is created there and every applied transaction
+/// is appended to it, in order, as it is applied.
+pub fn run_genesis(audit_log: Option<&str>) -> Result<String, String> {
     let mut out = String::new();
     let domain = DomainId::from_hash(uvo_crypto::sha256(b"UVO/genesis/domain"));
     let chain = ChainId::from_hash(uvo_crypto::sha256(b"UVO/genesis/chain"));
-    let mut world = World::new(domain, chain);
+    let audit = match audit_log {
+        Some(path) => Some(AuditLog::create(path).map_err(|error| format!("audit log: {error}"))?),
+        None => None,
+    };
+    let mut world = World::new(domain, chain, audit);
 
     out.push_str("UVO Genesis - local deterministic economic run\n");
     out.push_str("=============================================\n");
@@ -158,28 +214,42 @@ pub fn run_genesis() -> Result<String, String> {
     let provider_id = identity_of(&provider);
 
     let mut step_index = 0;
-    let record =
-        |out: &mut String, label: &str, result: &Result<TxId, Rejection>, index: &mut u32| {
-            *index += 1;
-            step(out, *index, label);
-            match result {
-                Ok(id) => verdict(out, true, &format!("tx {}", &id.to_hex()[..16])),
-                Err(rejection) => verdict(
+    let record = |out: &mut String,
+                  label: &str,
+                  result: &Result<TxId, SubmitError>,
+                  index: &mut u32|
+     -> Result<(), String> {
+        *index += 1;
+        step(out, *index, label);
+        match result {
+            Ok(id) => {
+                verdict(out, true, &format!("tx {}", &id.to_hex()[..16]));
+                Ok(())
+            }
+            Err(SubmitError::Refused(rejection)) => {
+                verdict(
                     out,
                     false,
                     &format!("{}: {}", rejection.code, rejection.detail),
-                ),
+                );
+                Ok(())
             }
-        };
+            Err(SubmitError::Audit(error)) => Err(format!(
+                "the audit log failed after an applied transaction: {error}"
+            )),
+        }
+    };
 
     // Register the identities in the economic state (HIDE log -> snapshot).
     let r = world.submit(
+        "bind identity 'emitter'",
         bind_body(emitter_id, emitter.root(), &[&emitter.founder], false),
         &[(emitter_id, &emitter.founder)],
     );
-    record(&mut out, "bind identity 'emitter'", &r, &mut step_index);
+    record(&mut out, "bind identity 'emitter'", &r, &mut step_index)?;
 
     let r = world.submit(
+        "bind identity 'alice' (two devices)",
         bind_body(alice_id, alice.root(), &[&alice_p, &alice_s], false),
         &[(alice_id, &alice_p)],
     );
@@ -188,25 +258,28 @@ pub fn run_genesis() -> Result<String, String> {
         "bind identity 'alice' (two devices)",
         &r,
         &mut step_index,
-    );
+    )?;
 
     let r = world.submit(
+        "bind identity 'bob'",
         bind_body(bob_id, bob.root(), &[&bob.founder], false),
         &[(bob_id, &bob.founder)],
     );
-    record(&mut out, "bind identity 'bob'", &r, &mut step_index);
+    record(&mut out, "bind identity 'bob'", &r, &mut step_index)?;
 
     let r = world.submit(
+        "bind identity 'agent'",
         bind_body(agent_id, agent.root(), &[&agent.founder], false),
         &[(agent_id, &agent.founder)],
     );
-    record(&mut out, "bind identity 'agent'", &r, &mut step_index);
+    record(&mut out, "bind identity 'agent'", &r, &mut step_index)?;
 
     let r = world.submit(
+        "bind identity 'provider'",
         bind_body(provider_id, provider.root(), &[&provider.founder], false),
         &[(provider_id, &provider.founder)],
     );
-    record(&mut out, "bind identity 'provider'", &r, &mut step_index);
+    record(&mut out, "bind identity 'provider'", &r, &mut step_index)?;
 
     // --- asset class (a governance action, not a transaction) -------------
     let asset = AssetClass::new("TEST", 0, Some(emitter_id), domain);
@@ -225,6 +298,7 @@ pub fn run_genesis() -> Result<String, String> {
 
     // --- issue 1000 to Alice ----------------------------------------------
     let r = world.submit(
+        "emit: issuer creates 1000 TEST for alice",
         TxBody::Issue {
             asset: asset_id,
             to: alice_id,
@@ -238,11 +312,12 @@ pub fn run_genesis() -> Result<String, String> {
         "emit: issuer creates 1000 TEST for alice",
         &r,
         &mut step_index,
-    );
+    )?;
     let o1: ObjectId = derive_object_id(asset_id, Quantity::new(1000), alice_id, issue_id, 0);
 
     // --- transfer 300 to Bob ----------------------------------------------
     let r = world.submit(
+        "transfer: alice sends 300 to bob (change 700)",
         TxBody::Transfer {
             inputs: vec![o1],
             outputs: vec![
@@ -265,13 +340,14 @@ pub fn run_genesis() -> Result<String, String> {
         "transfer: alice sends 300 to bob (change 700)",
         &r,
         &mut step_index,
-    );
+    )?;
     let _o_bob: ObjectId = derive_object_id(asset_id, Quantity::new(300), bob_id, transfer_id, 0);
     let o_alice: ObjectId =
         derive_object_id(asset_id, Quantity::new(700), alice_id, transfer_id, 1);
 
     // --- revoke Alice's second device -------------------------------------
     let r = world.submit(
+        "revoke device 'alice-tablet'",
         bind_body(alice_id, alice.root(), &[&alice_p], false),
         &[(alice_id, &alice_p)],
     );
@@ -280,10 +356,11 @@ pub fn run_genesis() -> Result<String, String> {
         "revoke device 'alice-tablet'",
         &r,
         &mut step_index,
-    );
+    )?;
 
     // --- the revoked device tries to spend --------------------------------
     let r = world.submit(
+        "revoked device tries to spend (must be refused)",
         TxBody::Transfer {
             inputs: vec![o_alice],
             outputs: vec![Output {
@@ -299,7 +376,7 @@ pub fn run_genesis() -> Result<String, String> {
         "revoked device tries to spend (must be refused)",
         &r,
         &mut step_index,
-    );
+    )?;
 
     // --- delegate "max 50" to the agent -----------------------------------
     let mandate = Mandate {
@@ -319,6 +396,7 @@ pub fn run_genesis() -> Result<String, String> {
     }
     .with_id();
     let r = world.submit(
+        "alice delegates 'max 50 TEST' to the agent",
         TxBody::Delegate {
             mandate: mandate.clone(),
         },
@@ -329,10 +407,11 @@ pub fn run_genesis() -> Result<String, String> {
         "alice delegates 'max 50 TEST' to the agent",
         &r,
         &mut step_index,
-    );
+    )?;
 
     // --- the agent pays the compute provider 40 ---------------------------
     let r = world.submit(
+        "agent pays provider 40 within the mandate",
         TxBody::Transfer {
             inputs: vec![o_alice],
             outputs: vec![
@@ -354,10 +433,11 @@ pub fn run_genesis() -> Result<String, String> {
         "agent pays provider 40 within the mandate",
         &r,
         &mut step_index,
-    );
+    )?;
 
     // --- double-spend attempt ---------------------------------------------
     let r = world.submit(
+        "replay the spent 1000 object (double-spend, must be refused)",
         TxBody::Transfer {
             inputs: vec![o1],
             outputs: vec![Output {
@@ -373,10 +453,11 @@ pub fn run_genesis() -> Result<String, String> {
         "replay the spent 1000 object (double-spend, must be refused)",
         &r,
         &mut step_index,
-    );
+    )?;
 
     // --- recover Alice's identity onto a new device -----------------------
     let r = world.submit(
+        "recover alice's identity onto a new device",
         bind_body(alice_id, alice.root(), &[&alice_new], true),
         &[(alice_id, &alice_new)],
     );
@@ -385,7 +466,7 @@ pub fn run_genesis() -> Result<String, String> {
         "recover alice's identity onto a new device",
         &r,
         &mut step_index,
-    );
+    )?;
 
     // --- conservation -----------------------------------------------------
     let alice_balance = world.state.balance_of(alice_id, asset_id);
@@ -420,6 +501,13 @@ pub fn run_genesis() -> Result<String, String> {
     if !ok {
         return Err("conservation or expected balances did not hold".to_owned());
     }
+    if let Some(log) = world.audit.as_ref() {
+        out.push_str(&format!(
+            "audit log: {} entries, head {}\n",
+            log.count(),
+            log.head().to_hex()
+        ));
+    }
     Ok(out)
 }
 
@@ -429,7 +517,7 @@ mod tests {
 
     #[test]
     fn genesis_holds() {
-        let report = run_genesis().expect("genesis runs");
+        let report = run_genesis(None).expect("genesis runs");
         assert!(report.contains("660 + 300 + 40 = 1000"));
         assert!(report.contains("GENESIS OK"));
         // The steps are numbered from 1, in order, and the asset registration is
@@ -524,7 +612,7 @@ mod tests {
     fn world_submit_numbers_signs_and_applies_each_transaction() {
         let domain = DomainId::from_hash(uvo_crypto::sha256(b"test/genesis/domain"));
         let chain = ChainId::from_hash(uvo_crypto::sha256(b"test/genesis/chain"));
-        let mut world = World::new(domain, chain);
+        let mut world = World::new(domain, chain, None);
         let alice = Identity::create("submit-alice").expect("identity");
         let alice_id = identity_of(&alice);
         let body = bind_body(alice_id, alice.root(), &[&alice.founder], false);
@@ -543,11 +631,51 @@ mod tests {
         .id();
 
         let returned = world
-            .submit(body, &[(alice_id, &alice.founder)])
+            .submit("test bind", body, &[(alice_id, &alice.founder)])
             .expect("the first bind is accepted");
-        assert_eq!(returned, expected, "the returned id is the real transaction id");
+        assert_eq!(
+            returned, expected,
+            "the returned id is the real transaction id"
+        );
         assert_ne!(returned, TxId::ZERO);
         // The counter advanced, so the transaction really was number one.
         assert_eq!(world.clock, 1);
+    }
+
+    /// `World::submit` appends exactly one audit entry per APPLIED transaction:
+    /// an accepted bind leaves one entry, and a refused transaction — a
+    /// transfer of an object that does not exist — takes none.
+    #[test]
+    fn world_submit_records_one_audit_entry_per_applied_transaction() {
+        let domain = DomainId::from_hash(uvo_crypto::sha256(b"test/genesis/audit/domain"));
+        let chain = ChainId::from_hash(uvo_crypto::sha256(b"test/genesis/audit/chain"));
+        let mut world = World::new(domain, chain, Some(AuditLog::new()));
+        let alice = Identity::create("audit-alice").expect("identity");
+        let alice_id = identity_of(&alice);
+        let bind = bind_body(alice_id, alice.root(), &[&alice.founder], false);
+        world
+            .submit("test bind", bind, &[(alice_id, &alice.founder)])
+            .expect("the bind is accepted");
+        let log = world.audit.as_ref().expect("the log is open");
+        assert_eq!(log.count(), 1);
+        assert_eq!(log.verify().expect("the log verifies").entries, 1);
+
+        let refused = world.submit(
+            "transfer of an object that does not exist",
+            TxBody::Transfer {
+                inputs: vec![ObjectId::from_bytes([9u8; 32])],
+                outputs: vec![Output {
+                    to: alice_id,
+                    amount: Quantity::new(1),
+                }],
+                memo: None,
+            },
+            &[(alice_id, &alice.founder)],
+        );
+        match refused {
+            Err(SubmitError::Refused(_)) => {}
+            other => panic!("an unknown object must be refused, got {other:?}"),
+        }
+        assert_eq!(world.audit.as_ref().expect("the log is open").count(), 1);
     }
 }

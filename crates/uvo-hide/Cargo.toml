@@ -13,5 +13,30 @@ uvo-crypto.workspace = true
 hide-identity.workspace = true
 hide-sign.workspace = true
 
-[lints]
-workspace = true
+[target.'cfg(windows)'.dependencies]
+# The Data Protection API: `CryptProtectData` / `CryptUnprotectData` live in
+# crypt32, `LocalFree` in kernel32. windows-sys is already in the workspace
+# lock (an indirect dependency); this crate uses its audited declarations
+# instead of hand-writing the FFI signatures. Windows-only, so no other target
+# builds it.
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# This crate cannot use `workspace = true`: Cargo refuses to combine it with a
+# per-crate override, and this crate needs one. `src/keystore.rs` calls the
+# Windows Data Protection API through windows-sys, which is FFI and therefore
+# `unsafe` at the two call sites; the workspace level is `forbid`, which no
+# inner attribute can relax. Here `unsafe_code` is `deny`, so the single
+# `#[allow(unsafe_code)]` module in `src/keystore.rs` is the only place the
+# lint can be relaxed, it is grep-able, and every other lint below mirrors the
+# workspace table in the root `Cargo.toml` exactly. If the workspace table
+# changes, this one must move with it.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
+
+[lints.clippy]
+all = "warn"

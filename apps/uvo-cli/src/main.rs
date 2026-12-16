@@ -11,10 +11,19 @@
 //!   with `--file <dir>`, or the whole `conformance/` corpus with no argument. It
 //!   is also the adapter the differential harness drives, so an independent
 //!   implementation can be checked against the same frozen bytes.
+//!
+//! A cross-cutting rule: the CLI runs in **safe mode by default**. The
+//! commands that write on-disk state (`genesis --audit-log`) or run the
+//! network prototype (`net`) refuse without the global `--unsafe-admin` flag,
+//! naming it and what it unlocks; read-only commands (`genesis` without a
+//! log, `conformance`, `state`, `simulate`, `escrow`, `audit verify`) are
+//! unaffected.
 
 #![forbid(unsafe_code)]
 
+mod audit;
 mod conformance;
+mod escrow;
 mod genesis;
 mod simulate;
 
@@ -22,8 +31,16 @@ use clap::{Args, Parser, Subcommand};
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "uvo", version, about = "UVO — Universal Value Object reference CLI")]
+#[command(
+    name = "uvo",
+    version,
+    about = "UVO — Universal Value Object reference CLI"
+)]
 struct Cli {
+    /// Lift the safe-mode gate: administrative actions that write on-disk
+    /// state or run the network prototype refuse without this flag.
+    #[arg(long, global = true)]
+    unsafe_admin: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -31,7 +48,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Run the Genesis experiment end to end and print the conservation proof.
-    Genesis,
+    Genesis(genesis::GenesisArgs),
     /// Conformance runners used by the differential harness.
     Conformance {
         #[command(subcommand)]
@@ -42,8 +59,13 @@ enum Command {
         #[command(subcommand)]
         what: StateCommand,
     },
+    /// Verify an append-only audit log written by the CLI.
+    Audit(audit::AuditArgs),
     /// Run the deterministic economic simulator (UVO-0018).
     Simulate(simulate::SimulateArgs),
+    /// Demonstrate the escrow protocol (UVO-0012) end to end and print its
+    /// deterministic digest.
+    Escrow(escrow::EscrowArgs),
     /// Run the loopback-only multi-writer ordering prototype (UVO-0008).
     ///
     /// NOT a network: an in-process, deterministic simulator of a quorum round
@@ -92,19 +114,42 @@ enum StateCommand {
     },
 }
 
+/// The one flag that lifts the safe-mode gate.
+const UNSAFE_ADMIN_FLAG: &str = "--unsafe-admin";
+
+/// The refusal a gated (administrative) action gets in safe mode: it names
+/// the action and the exact flag that unlocks it.
+fn safe_mode_refusal(action: &str) -> String {
+    format!("safe mode: {action} is gated; rerun with {UNSAFE_ADMIN_FLAG} to unlock it")
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match cli.command {
-        Command::Genesis => match genesis::run_genesis() {
-            Ok(report) => {
-                print!("{report}");
-                ExitCode::SUCCESS
+    let Cli {
+        unsafe_admin,
+        command,
+    } = Cli::parse();
+    match command {
+        Command::Genesis(args) => {
+            if let Some(path) = args.audit_log.as_deref() {
+                if !unsafe_admin {
+                    eprintln!(
+                        "{}",
+                        safe_mode_refusal(&format!("writing an audit log ({path}) to disk"))
+                    );
+                    return ExitCode::FAILURE;
+                }
             }
-            Err(error) => {
-                eprintln!("genesis failed: {error}");
-                ExitCode::FAILURE
+            match genesis::run_genesis(args.audit_log.as_deref()) {
+                Ok(report) => {
+                    print!("{report}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("genesis failed: {error}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
         Command::Conformance { what } => match what {
             ConformanceCommand::Run { file } => {
                 let outcome = match &file {
@@ -141,6 +186,20 @@ fn main() -> ExitCode {
                 }
             },
         },
+        Command::Audit(args) => match audit::run_audit(&args) {
+            Ok(verdict) => {
+                print!("{}", verdict.report);
+                if verdict.passed {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            }
+            Err(error) => {
+                eprintln!("audit failed: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Simulate(args) => match simulate::run_simulate(&args) {
             Ok(report) => {
                 print!("{report}");
@@ -151,8 +210,24 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Command::Escrow(args) => match escrow::run_escrow(&args) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("escrow failed: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Net(args) => {
-            if !args.simulate {
+            if !unsafe_admin {
+                eprintln!(
+                    "{}",
+                    safe_mode_refusal("running the network prototype (`net`)")
+                );
+                ExitCode::FAILURE
+            } else if !args.simulate {
                 eprintln!("net: only --simulate is available in this prototype");
                 ExitCode::FAILURE
             } else {
@@ -172,9 +247,11 @@ fn main() -> ExitCode {
         }
         Command::State { what } => match what {
             StateCommand::Commitment { file } => {
-                match std::fs::read(&file).map_err(|error| error.to_string()).and_then(|bytes| {
-                    uvo_state::State::from_bytes(&bytes).map_err(|error| error.to_string())
-                }) {
+                match std::fs::read(&file)
+                    .map_err(|error| error.to_string())
+                    .and_then(|bytes| {
+                        uvo_state::State::from_bytes(&bytes).map_err(|error| error.to_string())
+                    }) {
                     Ok(state) => {
                         println!("{}", state.commitment().to_hex());
                         ExitCode::SUCCESS
