@@ -60,6 +60,20 @@
 #     RUNNER, the thing that builds the fixtures the refusal tests assert against.
 #     Measured with it in the scope: 264 mutants, and all 24 of the extra ones
 #     survived -- killing them would have meant writing tests for the test runner.
+#
+# The 2026-12-16 wire round added the TCP carrier and the driver:
+#
+#   * `crates/uvo-transport/src/stream.rs` -- the socket, the length bound and
+#     the NR-5 challenge-response over a byte stream. `tests/stream.rs` pins the
+#     handshake order, the deadline, the oversized announcement and the typed
+#     refusal of non-canonical bytes on the wire.
+#   * `crates/uvo-net/src/wire.rs` -- the chained driver (block / signed vote /
+#     certificate, view change, quorum refusal). `tests/wire.rs` and
+#     `tests/wire_process.rs` pin the agreement, the frozen report digest, the
+#     silent-leader view change, the no-quorum refusal and the process carrier.
+#   * Its `src/bin/wire-node.rs` is deliberately NOT named, for the same reason
+#     as `net-refusals.rs`: it is the process HARNESS the process test drives
+#     (argument parsing and the stdout/stderr contract), not protocol logic.
 examine_globs = [
   "crates/uvo-execution/src/lib.rs",
   "crates/uvo-types/src/lib.rs",
@@ -93,6 +107,8 @@ examine_globs = [
   "crates/uvo-state/src/compaction.rs",
   "crates/uvo-net/src/cross_domain.rs",
   "crates/uvo-storage/src/audit_log.rs",
+  "crates/uvo-transport/src/stream.rs",
+  "crates/uvo-net/src/wire.rs",
 ]
 
 # Mutants that are PROVABLY EQUIVALENT -- changing the code cannot change any

@@ -62,7 +62,9 @@ fn an_envelope_from_a_non_device_signer_verifies() {
     let other = SigningIdentity::from_bytes(&[12u8; 32]).expect("valid seed");
     let other_signer = WrappedSigner { inner: other };
     assert!(
-        envelope.verify(&other_signer.verifying().to_bytes()).is_err(),
+        envelope
+            .verify(&other_signer.verifying().to_bytes())
+            .is_err(),
         "another signer's key must not verify this envelope"
     );
 }

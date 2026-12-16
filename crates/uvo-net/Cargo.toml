@@ -16,6 +16,8 @@ uvo-value.workspace = true
 uvo-transaction.workspace = true
 uvo-execution.workspace = true
 uvo-state.workspace = true
+uvo-transport.workspace = true
+uvo-hotstuff.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
@@ -23,6 +25,11 @@ uvo-types.workspace = true
 uvo-format.workspace = true
 uvo-execution.workspace = true
 uvo-hide.workspace = true
+uvo-value.workspace = true
+uvo-transaction.workspace = true
+uvo-state.workspace = true
+uvo-transport.workspace = true
+uvo-crypto.workspace = true
 
 [lints]
 workspace = true

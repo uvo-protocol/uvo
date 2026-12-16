@@ -1,0 +1,181 @@
+//! The TCP carrier, behaviourally: a real socket under the canonical frame.
+//!
+//! Every test here binds or dials a loopback socket (there is no mock): what is
+//! pinned is that two peers complete the NR-5 mutual challenge–response over a
+//! real connection, that a canonical frame crosses it and decodes, that a
+//! silent peer surfaces as a deadline rather than a hang, and that the bounds
+//! and refusals hold on the socket exactly as they hold in memory.
+
+use std::io::Write;
+use std::net::TcpStream;
+use std::thread;
+
+use uvo_hide::Device;
+use uvo_transport::auth::{Authenticator, NodeId};
+use uvo_transport::derive_identity_root;
+use uvo_transport::frame;
+use uvo_transport::refusal::Refusal;
+use uvo_transport::stream::{mutual_handshake, Connection, HandshakeError, LinkError, Listener};
+
+/// A deterministic device from one byte.
+fn device(seed: u8) -> Device {
+    Device::from_seed(&[seed; 32]).expect("device from a fixed seed")
+}
+
+/// The stand-in identity root for a device (the same derivation the crate uses).
+fn root_of(device: &Device) -> NodeId {
+    NodeId::from_hash(derive_identity_root(&device.verifying().to_bytes()))
+}
+
+/// Two peers over one real connection authenticate mutually, and a canonical
+/// application frame crosses the same connection after it.
+#[test]
+fn two_peers_authenticate_mutually_over_a_socket_and_a_frame_crosses() {
+    let listener = Listener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+
+    let acceptor = thread::spawn(move || {
+        let mut connection = listener.accept().expect("accept");
+        connection.set_deadline_ms(5_000).expect("deadline");
+        let mut authenticator = Authenticator::new();
+        let device_b = device(2);
+        let root_b = root_of(&device_b);
+        let peer = mutual_handshake(
+            &mut connection,
+            &mut authenticator,
+            &device_b,
+            root_b,
+            false,
+            [7u8; 32],
+        )
+        .expect("acceptor handshake");
+        let bytes = connection.recv_bytes().expect("frame bytes");
+        let message = frame::decode::<String>(&bytes).expect("a canonical string frame");
+        (peer.id, message)
+    });
+
+    let mut connection = Connection::connect(&addr).expect("connect");
+    connection.set_deadline_ms(5_000).expect("deadline");
+    let mut authenticator = Authenticator::new();
+    let device_a = device(1);
+    let root_a = root_of(&device_a);
+    let peer = mutual_handshake(
+        &mut connection,
+        &mut authenticator,
+        &device_a,
+        root_a,
+        true,
+        [9u8; 32],
+    )
+    .expect("dialer handshake");
+
+    // The dialer authenticated the acceptor's root, and vice versa.
+    assert_eq!(peer.id, root_of(&device(2)));
+
+    let encoded = frame::encode(&String::from("hello over tcp"));
+    connection.send_frame(&encoded).expect("send frame");
+
+    let (acceptor_saw, message) = acceptor.join().expect("acceptor thread");
+    assert_eq!(acceptor_saw, root_a);
+    assert_eq!(message, "hello over tcp");
+}
+
+/// A connected peer that sends nothing produces a deadline, not a hang.
+#[test]
+fn a_silent_peer_surfaces_as_a_deadline() {
+    let listener = Listener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let keeper = thread::spawn(move || {
+        let _connection = listener.accept().expect("accept");
+        thread::sleep(std::time::Duration::from_millis(1_500));
+    });
+
+    let mut connection = Connection::connect(&addr).expect("connect");
+    connection.set_deadline_ms(200).expect("deadline");
+    match connection.recv_bytes() {
+        Err(LinkError::Timeout) => {}
+        other => panic!("a silent peer must be a deadline, got {other:?}"),
+    }
+    keeper.join().expect("keeper thread");
+}
+
+/// An announced length past the frame bound is refused before any buffer of
+/// that size exists, and the refusal names the announced size.
+#[test]
+fn an_oversized_announcement_is_refused_by_the_bound() {
+    let listener = Listener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+
+    let mut raw = TcpStream::connect(&addr).expect("raw connect");
+    // Announce u32::MAX bytes and send nothing: the receiver must refuse on the
+    // announcement alone.
+    raw.write_all(&u32::MAX.to_be_bytes()).expect("write length");
+    raw.flush().expect("flush");
+
+    let mut connection = listener.accept().expect("accept");
+    connection.set_deadline_ms(5_000).expect("deadline");
+    match connection.recv_bytes() {
+        Err(LinkError::Oversized { found }) => assert_eq!(found, u32::MAX as usize),
+        other => panic!("an oversized announcement must be refused, got {other:?}"),
+    }
+}
+
+/// Bytes that are not one canonical value are refused by the scanner with the
+/// same typed rows the in-memory tests pin: the socket changes nothing.
+#[test]
+fn non_canonical_bytes_on_the_wire_are_refused_by_the_scanner() {
+    let listener = Listener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+
+    let mut raw = TcpStream::connect(&addr).expect("raw connect");
+    // A one-byte argument encoding the value 0: non-shortest form (R-4).
+    raw.write_all(&2u32.to_be_bytes()).expect("write length");
+    raw.write_all(&[0x18, 0x00]).expect("write body");
+    raw.flush().expect("flush");
+
+    let mut connection = listener.accept().expect("accept");
+    connection.set_deadline_ms(5_000).expect("deadline");
+    let bytes = connection.recv_bytes().expect("the two bytes arrive");
+    match frame::decode::<u64>(&bytes) {
+        Err(Refusal::R5CodecRefused { reason, .. }) => {
+            assert_eq!(reason, "non-shortest integer encoding")
+        }
+        other => panic!("a non-shortest integer must be R-5, got {other:?}"),
+    }
+}
+
+/// A peer that opens the handshake with something that is not a challenge is
+/// refused as a handshake failure, and the client can see which side failed.
+#[test]
+fn a_peer_that_does_not_open_with_a_challenge_is_refused() {
+    let listener = Listener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+
+    let impostor = thread::spawn(move || {
+        let mut connection = listener.accept().expect("accept");
+        // A canonical frame, but of the wrong type: the handshake decoder must
+        // refuse it rather than proceed.
+        let encoded = frame::encode(&String::from("not a challenge"));
+        connection.send_frame(&encoded).expect("send wrong frame");
+        // Keep the connection open until the client has read and refused.
+        thread::sleep(std::time::Duration::from_millis(500));
+    });
+
+    let mut connection = Connection::connect(&addr).expect("connect");
+    connection.set_deadline_ms(5_000).expect("deadline");
+    let mut authenticator = Authenticator::new();
+    let device_a = device(1);
+    let root_a = root_of(&device_a);
+    match mutual_handshake(
+        &mut connection,
+        &mut authenticator,
+        &device_a,
+        root_a,
+        false,
+        [3u8; 32],
+    ) {
+        Err(HandshakeError::Refused(_)) => {}
+        other => panic!("a wrong opening frame must be refused, got {other:?}"),
+    }
+    impostor.join().expect("impostor thread");
+}

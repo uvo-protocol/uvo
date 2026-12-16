@@ -30,16 +30,16 @@ use crate::NetError;
 
 /// A seeded SplitMix64 PRNG. Determinism, not security: the only entropy the
 /// simulator accepts is its seed.
-struct NetRng {
+pub(crate) struct NetRng {
     state: u64,
 }
 
 impl NetRng {
-    fn new(seed: u64) -> NetRng {
+    pub(crate) fn new(seed: u64) -> NetRng {
         NetRng { state: seed }
     }
 
-    fn next_u64(&mut self) -> u64 {
+    pub(crate) fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -48,7 +48,7 @@ impl NetRng {
     }
 
     /// Draw 32 bytes: four 64-bit words in big-endian order.
-    fn seed32(&mut self) -> [u8; 32] {
+    pub(crate) fn seed32(&mut self) -> [u8; 32] {
         let mut out = [0u8; 32];
         for chunk in out.chunks_mut(8) {
             chunk.copy_from_slice(&self.next_u64().to_be_bytes());
@@ -58,25 +58,39 @@ impl NetRng {
 }
 
 /// The economic identity with index `n`, as the simulator's fixed world names it.
-fn entity(n: u8) -> EntityId {
+pub(crate) fn entity(n: u8) -> EntityId {
     EntityId::from_bytes([n; 32])
 }
 
 /// The single device the simulator trusts for identity index `n`, derived from
 /// the index so the whole world is a function of the index alone.
-fn device(n: u8) -> DeviceId {
+pub(crate) fn device(n: u8) -> DeviceId {
     DeviceId::from_bytes([n.wrapping_add(200); 32])
 }
 
 /// A synthetic HIDE log root for an identity, derived from its id (a stand-in
 /// for the log this prototype does not build).
-fn identity_root(id: EntityId) -> Hash32 {
+pub(crate) fn identity_root(id: EntityId) -> Hash32 {
     uvo_crypto::tagged_hash(b"UVO/1.0 net identity root", &[id.as_bytes()])
 }
 
 /// The fixed chain (ledger instance) every modelled transaction belongs to.
-fn chain() -> ChainId {
+pub(crate) fn chain() -> ChainId {
     ChainId::from_bytes([1u8; 32])
+}
+
+/// The domain every `uvo-net` world belongs to: a domain-separated constant, so
+/// the simulator and the wire driver observe the same world for the same seed.
+pub(crate) fn world_domain() -> DomainId {
+    DomainId::from_hash(uvo_crypto::tagged_hash(b"UVO/1.0 net domain", &[]))
+}
+
+/// The pieces of the deterministic world the wire driver shares with the
+/// simulator, so both build byte-identical nodes from one seed.
+pub(crate) mod fixture {
+    pub(crate) use super::{
+        apply_batch, chain, device, entity, initial_state, world_domain, NetRng,
+    };
 }
 
 /// The validator set and the crash faults the simulator models.
@@ -158,7 +172,7 @@ impl Node {
 /// Build the fixed economic world every node starts from: `identities` known
 /// identities (index `1..=identities`), each with one trusted device, and one
 /// asset class `NET` issued by identity `1`.
-fn initial_state(domain: DomainId, identities: usize) -> State {
+pub(crate) fn initial_state(domain: DomainId, identities: usize) -> State {
     let mut state = State::new(domain);
     for index in 1..=identities {
         let id = entity(index as u8);
@@ -178,7 +192,7 @@ fn initial_state(domain: DomainId, identities: usize) -> State {
 /// The auth report the simulator uses: every declared signer is treated as
 /// signature-verified. That models the engine's own split (signature *validity*
 /// is the caller's job); the envelope signatures are verified for real.
-fn auth_for(batch: &[Transaction]) -> AuthReport {
+pub(crate) fn auth_for(batch: &[Transaction]) -> AuthReport {
     let mut auth = AuthReport::new();
     for tx in batch {
         for signer in &tx.signers {
@@ -189,7 +203,7 @@ fn auth_for(batch: &[Transaction]) -> AuthReport {
 }
 
 /// Apply a batch in order with the pure transition; stop at the first rejection.
-fn apply_batch(state: &State, batch: &[Transaction]) -> Result<State, RejectionCode> {
+pub(crate) fn apply_batch(state: &State, batch: &[Transaction]) -> Result<State, RejectionCode> {
     let mut next = state.clone();
     for tx in batch {
         let auth = auth_for(std::slice::from_ref(tx));
@@ -251,7 +265,7 @@ impl Sim {
             });
         }
         let mut rng = NetRng::new(seed);
-        let domain = DomainId::from_hash(uvo_crypto::tagged_hash(b"UVO/1.0 net domain", &[]));
+        let domain = world_domain();
         let issuer = entity(1);
         let issuer_device = device(1);
         let asset = AssetClass::derive_id("NET", 0, Some(issuer), domain);
@@ -585,8 +599,10 @@ impl Sim {
                 }
                 match received.body.payload {
                     Payload::Propose { batch } => batch,
-                    Payload::Vote { .. } => {
-                        return Err(NetError::Transport("a proposal carried a vote"));
+                    _ => {
+                        return Err(NetError::Transport(
+                            "a proposal carried something other than a batch",
+                        ));
                     }
                 }
             };
@@ -620,8 +636,10 @@ impl Sim {
                 Payload::Vote { commitment } => {
                     votes.entry(commitment).or_default().push(sender);
                 }
-                Payload::Propose { .. } => {
-                    return Err(NetError::Transport("a vote carried a proposal"));
+                _ => {
+                    return Err(NetError::Transport(
+                        "a vote carried something other than a commitment",
+                    ));
                 }
             }
         }

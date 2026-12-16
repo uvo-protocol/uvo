@@ -70,45 +70,75 @@ below is a "TODO" — these are facts about the current state.
 
 ## Consensus, network, settlement
 
-- **No consensus.** There is no conflict resolution between peers; the reference
-  implementation is a single-writer local engine. A **loopback-only, in-process
-  prototype of one ordering round** now exists (`crates/uvo-net`): a fixed leader
-  proposes a batch, a quorum of `2f + 1` of `3f + 1` nodes sign the *same*
-  `State::commitment`, a silent leader triggers a view change, and an equivocating
-  leader is detected as a split view (agreement is never reported for that round)
-  (GD-0012). The protocol for the network layer is now **named** - **HotStuff**
-  (chained BFT), with the **direct 3-chain** commit rule and the threshold
-  `f = floor((n - 1) / 3)` (**GD-0019**) - and its commit rule is modelled
-  (`crates/uvo-hotstuff`, `formal/tla/UvoHotstuff.tla`); but **no consensus
-  protocol runs**: nothing is deployed, no validator set is operated, and
-  `uvo-execution::apply` stays the only transition function.
-- **No network.** No deployed P2P transport, no dynamic discovery, no
-  synchronisation protocol over a wire, no partition protection beyond a model. A
-  **conforming-peer foundation** now exists as `crates/uvo-transport` - peer
+- **A named consensus protocol now runs over real sockets, and still nothing is
+  deployed.** The reference implementation is a single-writer local engine, and no
+  validator set is operated - but the named protocol's driver is no longer only a
+  model. `crates/uvo-net/src/wire.rs` (GD-0023) runs chained **HotStuff** over
+  loopback TCP: the round's leader applies the round's batch and broadcasts a
+  **block** (parent, payload = the applied state's commitment, height); every
+  follower checks parent and height against **its own** head, applies the batch
+  and returns a **signed block vote**; the leader collects signed votes to the
+  quorum (`2f + 1` of `3f + 1`), appends **its own signed vote**, and broadcasts
+  the certificate as the **signed votes themselves**, which every receiver
+  re-verifies (signature and sender binding), counts for distinctness and refuses
+  below the quorum; `uvo-hotstuff`'s **direct 3-chain** rule then commits. A
+  silent leader costs a **view**, and a round that exhausts one full leader
+  rotation **refuses** instead of stalling; with two members of four silent no
+  certificate can form and nothing commits (measured: `tests/wire.rs`). The same
+  plan runs as four **processes** (`src/bin/wire-node.rs`) and lands on the same
+  state as the in-process run (`tests/wire_process.rs`), and the agreed outcome is
+  pinned by a report digest identical across repeated runs - the wall clock is a
+  liveness bound only (NR-19), never an input to a transition. The earlier
+  loopback prototype of one ordering round (`Sim`, GD-0012) and the commit-rule
+  models (`formal/tla/UvoHotstuff.tla`) remain. What is still absent: a
+  **deployment**, an operated validator set, dynamic **discovery** (every member
+  is handed the fixed list), **synchronisation over the wire** (NR-13..NR-16 stay
+  in-process), pipelining, and a Byzantine campaign over the wire (equivocation,
+  reordering and long-run liveness stay the model's territory).
+- **A socket now exists, and still no network is deployed.** No host outside
+  `127.0.0.1` is ever dialled, no node runs as a service, no dynamic discovery
+  exists, and no synchronisation protocol is carried over a wire. What exists:
+  `crates/uvo-transport` is a **conforming-peer foundation** - peer
   authentication (NR-1..NR-8), canonical framing (NR-9..NR-12), synchronisation
-  (NR-13..NR-16), a **static** peer list and the typed refusals R-1..R-11 - and the
-  commit rule is now **named** (HotStuff; GD-0019) with a deterministic in-process
-  model (`crates/uvo-hotstuff`) and two bounded TLA+ models
-  (`formal/tla/UvoHotstuff.tla`, `formal/tla/UvoPartition.tla`). It is a
-  foundation, not a conforming peer: it binds no socket outside its tests, is
-  never deployed, discovers no peer beyond a static list and protects against no
-  partition outside the model. `apps/uvo-node` is a local, unauthenticated
+  (NR-13..NR-16), a **static** peer list and the typed refusals R-1..R-11 - and
+  `crates/uvo-transport/src/stream.rs` (GD-0023) now **binds a real TCP socket
+  over loopback**: `Listener::bind` / `Connection::connect` carry the canonical
+  frame behind a four-byte length that is bounded **before** any buffer is
+  allocated, and the NR-5 mutual challenge-response runs over that byte stream in
+  the fixed order `challenge(dialer)`, `response(acceptor)`,
+  `challenge(acceptor)`, `response(dialer)`, so no application byte is read
+  before both directions are authenticated. A link failure is a `LinkError`,
+  never a `Refusal`: a peer that sends a malformed, non-canonical, oversized or
+  unauthenticated frame is refused by the **same typed rows** as an in-memory
+  peer. The commit rule's driver runs over those sockets (GD-0023, the bullet
+  above). What is **not** there: a deployment, TLS, the NR-8 transport key
+  exchange (the stream is authenticated, **not encrypted**), discovery beyond the
+  fixed list, a membership change, and partition protection beyond the model
+  (`formal/tla/UvoPartition.tla`). `apps/uvo-node` is a local, unauthenticated
   wrapper over the CLI — a service that binds loopback HTTP, **not** a network
   node (see `apps/uvo-node/README.md`).
-- **No cross-domain finality proofs.** The interoperability specification
-  describes per-domain finality and cross-domain duplication prevention, and the
-  replay binding to `(domain, chain, entrypoint)` **is** implemented (the domain
-  and chain are fields 1 and 2 of the hashed transaction body, the instruction is
-  the body in field 5; `Transaction::id`, `crates/uvo-transaction/src/lib.rs`).
-  A **prototype** of the finality *proof* now exists in-process, single-machine
-  (`crates/uvo-net/src/cross_domain.rs`, GD-0022): the proof shape, every
-  refusal row of UVO-0015 section 3 reachable without a network, a duplication
-  guard keyed by the source object id, and the specification's worked example
-  reproduced byte-for-byte. What is **not** there: a transport, a signature (the
-  shape carries none and the spec forbids accepting a relayer's), verification
-  without reading the source's committed state, and the cross-domain move
-  instruction - the registry token stays **`not built`**, and the networked
-  version is WP-7.
+- **The finality proof crosses a socket; what still does not exist is the move.**
+  The interoperability specification describes per-domain finality and
+  cross-domain duplication prevention, and the replay binding to
+  `(domain, chain, entrypoint)` **is** implemented (the domain and chain are
+  fields 1 and 2 of the hashed transaction body, the instruction is the body in
+  field 5; `Transaction::id`, `crates/uvo-transaction/src/lib.rs`). A
+  **prototype** of the finality *proof* exists (`crates/uvo-net/src/cross_domain.rs`,
+  GD-0022): the proof shape, every refusal row of UVO-0015 section 3 reachable
+  without a network, a duplication guard keyed by the source object id, and the
+  specification's worked example reproduced byte-for-byte — and since GD-0023 it
+  crosses a **real connection**: the relayer sends the proof **and the source's
+  applied log**, the destination **re-executes the log** to rebuild the committed
+  head itself (it never trusts the relayer's state bytes), imports **once**,
+  refuses the second claim as a `Duplicate`, and refuses a log with the consuming
+  transaction stripped (`tests/wire_cross_domain.rs`). The registry token is
+  **`partial`**, not `implemented`, because of what is still absent: a
+  **signature** (the shape carries none and the spec forbids accepting a
+  relayer's), verification **without reading the source's committed state** (the
+  destination replays the log; there is no inclusion proof against a published
+  head, no light client), and the cross-domain **move instruction** that would
+  settle value in another domain - that is WP-7, and level 6's "atomic exchange
+  is complete" stays unmet.
 - **Atomic local exchange is built, and so is escrow with a conditional release;
   cross-domain escrow is not.** Two independent principals can swap value
   atomically **inside one domain** (`EXCHANGE`/`SWAP`, `TxBody::Exchange`, kind

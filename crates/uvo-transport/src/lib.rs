@@ -30,10 +30,12 @@
 //!
 //! ## What it does NOT do — read this before citing the crate
 //!
-//! * **It is not a network.** Nothing binds a socket, spawns a thread or reads a
-//!   clock. The peer speaks through an in-process seam; a real transport (QUIC, a
-//!   hybrid key exchange, a message for "send me your state") is not built
-//!   (UVO-0008 §9).
+//! * **It is not a network.** [`stream`] binds a real loopback socket and runs
+//!   the NR-5 handshake over it, but there is no discovery service, no NAT
+//!   traversal, no TLS, no membership and no deployment; a hybrid key exchange
+//!   (NR-8) and a message for "send me your state" remain not built (UVO-0008
+//!   §9). The only clock in the crate is the socket read deadline in [`stream`],
+//!   a liveness bound rather than a protocol input (NR-19).
 //! * **Node identity is a stand-in.** A [`NodeId`] is a 32-byte value derived
 //!   from a device's verifying key ([`auth::derive_identity_root`]), **not** a
 //!   HIDE identity log root; the log UVO-0008 §8 specifies is not built here.
@@ -58,6 +60,7 @@ pub mod discovery;
 pub mod frame;
 pub mod peer;
 pub mod refusal;
+pub mod stream;
 pub mod sync;
 
 pub use auth::{
@@ -68,4 +71,5 @@ pub use discovery::{PeerDirectory, PeerRecord, SignedDirectory};
 pub use frame::{encode, Frame, MAX_FRAME_BYTES, MAX_FRAME_DEPTH, MAX_FRAME_ITEMS};
 pub use peer::{loopback_handshake, Peer};
 pub use refusal::{Bound, Refusal, SuiteDefect};
+pub use stream::{mutual_handshake, Connection, HandshakeError, LinkError, Listener};
 pub use sync::{accept_snapshot, agrees_on, replay_log};

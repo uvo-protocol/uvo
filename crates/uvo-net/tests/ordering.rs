@@ -52,7 +52,9 @@ fn an_equivocating_leader_is_detected_as_a_split_view() {
     let (to_alice, _) = sim.issue(alice(), 1_000, 1);
     let (to_bob, _) = sim.issue(bob(), 1_000, 1);
 
-    let error = sim.run_equivocating_round(vec![to_alice], vec![to_bob]).unwrap_err();
+    let error = sim
+        .run_equivocating_round(vec![to_alice], vec![to_bob])
+        .unwrap_err();
     match error {
         NetError::SplitView {
             round,
@@ -113,7 +115,11 @@ fn a_silent_leader_triggers_a_view_change() {
     let (issue, _) = sim.issue(alice(), 1_000, 1);
     let commit = sim.run_round(vec![issue]).unwrap();
 
-    assert!(commit.view >= 1, "the round must have changed view, got {}", commit.view);
+    assert!(
+        commit.view >= 1,
+        "the round must have changed view, got {}",
+        commit.view
+    );
     // Three honest nodes remain, which is exactly the quorum of `2f + 1`.
     assert_eq!(commit.signers.len(), 3);
     assert_eq!(sim.ticks(), 1, "one view timed out");
@@ -138,7 +144,11 @@ fn a_silent_node_does_not_stop_the_honest_quorum() {
     let (issue, _) = sim.issue(alice(), 1_000, 1);
     let commit = sim.run_round(vec![issue]).unwrap();
     assert_eq!(commit.view, 0, "no view change was needed");
-    assert_eq!(commit.signers.len(), 3, "the three honest nodes form the quorum");
+    assert_eq!(
+        commit.signers.len(),
+        3,
+        "the three honest nodes form the quorum"
+    );
 }
 
 /// The same seed produces the same trace digest; a different seed does not.
@@ -154,7 +164,11 @@ fn the_simulator_is_deterministic_for_a_seed() {
     };
 
     let first = run(7);
-    assert_eq!(first, run(7), "the same seed must yield the same trace digest");
+    assert_eq!(
+        first,
+        run(7),
+        "the same seed must yield the same trace digest"
+    );
     assert_ne!(first, run(8), "a different seed changes the trace");
     // The digest is frozen: a change to the simulator shows up here.
     assert_eq!(

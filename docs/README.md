@@ -86,6 +86,13 @@ Start here, then follow the path that matches what you need.
   ranked ideas each marked CODEABLE-NOW or BLOCKED and on whom, and the fix plan. Section
   10 records what moved the day after and where the list stands. Read-only audit: it ran
   none of the heavy commands, so a "green" it reports is the repository's own claim.
+- `status/2026-12-16-wire-transport-and-driver.md` — the wire round (GD-0023): the TCP
+  carrier over loopback, the chained-HotStuff driver over it (blocks, signed votes,
+  certificates carrying the signed votes, view change, refusal without a quorum), the
+  process-per-member binary, the cross-domain proof crossing a socket, and the Kani codec
+  verdicts — with the command that verifies each claim, the frozen digest and the list of
+  what deliberately stayed unbuilt (deployment, discovery, synchronisation over a wire,
+  TLS / NR-8, a Byzantine campaign).
 
 ## For someone joining the project
 

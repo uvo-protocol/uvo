@@ -74,7 +74,7 @@
     },
     {
       "id": "UVO-0007",
-      "title": "Finality and conflict resolution (local finality built; consensus not)",
+      "title": "Finality and conflict resolution (local finality built; a bounded consensus driver now runs over loopback)",
       "file": "consensus/finality.md",
       "status": "specified",
       "build": "partial"
@@ -88,10 +88,10 @@
     },
     {
       "id": "UVO-0008",
-      "title": "Network foundation (specified; not built)",
+      "title": "Network foundation (specified; a loopback carrier and the protocol driver are built; no discovery, no deployment)",
       "file": "consensus/network.md",
       "status": "specified",
-      "build": "not built"
+      "build": "partial"
     },
     {
       "id": "UVO-0012",
@@ -105,7 +105,7 @@
       "title": "Per-domain finality proofs, cross-domain duplication prevention",
       "file": "interoperability/cross-domain-finality.md",
       "status": "specified",
-      "build": "not built"
+      "build": "partial"
     },
     {
       "id": "UVO-0011",

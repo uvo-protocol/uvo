@@ -77,12 +77,19 @@ the component is in scope, not that it currently holds the property. The propert
 - **HIDE's internals beyond the pinned interface.** UVO consumes HIDE version `0.10.0` through
   `crates/uvo-hide` and adds no primitive; the identity-log, key-agreement and container internals are
   HIDE's surface and are named as unaudited in `docs/limitations.md`.
-- **The loopback ordering prototype `crates/uvo-net`.** It is an in-process, non-deployed model of one
-  ordering round that binds no socket outside its own tests (GD-0012, UVO-0008); it is not a consensus
-  protocol and not part of the deployed surface.
-- **Anything requiring a deployed network.** There is no P2P transport, no consensus, no cross-domain
-  finality proof and no operator service; each of these layers is specified and not built
-  (`docs/limitations.md` "Consensus, network, settlement"; `docs/trust-model.md`).
+- **The ordering prototype `crates/uvo-net`, its loopback carrier and its driver.** Since GD-0023 a real
+  TCP socket over **loopback** exists (`crates/uvo-transport/src/stream.rs`) and the named protocol's
+  driver runs over it (`crates/uvo-net/src/wire.rs`); both are non-deployed, bind no host outside
+  `127.0.0.1`, carry no operated validator set, and are not part of any deployed surface. The stream is
+  authenticated (NR-5) and **not encrypted**, and the transport key exchange (NR-8) is not built - so
+  this code is **outside this engagement's scope**, and its inclusion would need its own scope: the
+  socket's length bound, the handshake's message ordering and the driver's vote/certificate parsing.
+- **Anything requiring a deployed network.** There is no deployment, no **discovery** beyond the fixed
+  member list, no synchronisation over a wire, no **cross-domain move** and no operator service; each of
+  these layers is specified and not built (`docs/limitations.md` "Consensus, network, settlement";
+  `docs/trust-model.md`). The finality **proof** exists and crosses a socket, but verification reads the
+  source's committed state (a replayed log) rather than checking an inclusion proof, so it too is
+  outside a scope that names a deployed, discovering peer.
 
 ## Threat claims the audit is asked to test
 

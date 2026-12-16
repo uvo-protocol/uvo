@@ -1133,8 +1133,10 @@ dependencies = [
  "uvo-execution",
  "uvo-format",
  "uvo-hide",
+ "uvo-hotstuff",
  "uvo-state",
  "uvo-transaction",
+ "uvo-transport",
  "uvo-types",
  "uvo-value",
 ]

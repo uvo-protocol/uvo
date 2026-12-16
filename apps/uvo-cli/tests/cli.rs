@@ -304,9 +304,54 @@ fn a_bare_net_is_refused_without_simulate() {
     let bare = run(&["net", "--nodes", "4", "--unsafe-admin"]);
     assert!(!bare.status.success(), "a bare `uvo net` exited zero");
     assert!(
-        stderr(&bare).contains("only --simulate"),
+        stderr(&bare).contains("pass --simulate or --tcp"),
         "{}",
         stderr(&bare)
+    );
+}
+
+/// `uvo net --tcp` runs the wire driver over real loopback sockets and prints
+/// the agreed state, frozen byte for byte. This is the same plan the
+/// `uvo-net` wire test runs; the digest is the one frozen there.
+#[test]
+fn net_tcp_runs_the_wire_driver_and_prints_the_frozen_state() {
+    let wire = run(&[
+        "net",
+        "--tcp",
+        "--nodes",
+        "4",
+        "--seed",
+        "7",
+        "--transfers",
+        "2",
+        "--deadline-ms",
+        "4000",
+        "--unsafe-admin",
+    ]);
+    assert!(wire.status.success(), "{:?}", wire.status.code());
+    assert_eq!(
+        stdout(&wire),
+        concat!(
+            "net-wire: nodes=4 seed=7 transfers=2\n",
+            "state = 1e87443c23ecd6b7e23465ec54af458b39ca47b0534bbb6e3fcd578c076b7643\n",
+            "tip = 9ebe82874114542b6c304380f54d77f5ff7896ebc49dcabb9e0b856ecd60dd55\n",
+            "committed = 2\n",
+            "report_digest = ef7706e13a932db740df241d6e186b8af999c69c4204493d9e841c0ff4d21ac7\n",
+        ),
+        "{}",
+        stderr(&wire)
+    );
+}
+
+/// Both modes at once is ambiguous and refused rather than silently preferred.
+#[test]
+fn net_refuses_both_modes_at_once() {
+    let both = run(&["net", "--simulate", "--tcp", "--unsafe-admin"]);
+    assert!(!both.status.success(), "`net --simulate --tcp` exited zero");
+    assert!(
+        stderr(&both).contains("exactly one of --simulate or --tcp"),
+        "{}",
+        stderr(&both)
     );
 }
 

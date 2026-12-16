@@ -34,6 +34,37 @@
 //! harnesses above split the tractable parts out and prove them outright
 //! instead of waiting on the combined one.
 //!
+//! **Measured 2026-12-16, second pass — the explosion was in UNWINDING, not in
+//! solving.** The full-transcript read of the three budget-exhausted runs shows
+//! every one of them died inside CBMC's unwind/symex phase building the
+//! recursive `drop_glue` of `CborValue` (and, for the no-panic harness, the
+//! recursive decoder), never reaching the solver. The three small `probe_*`
+//! harnesses below are the honest response: `probe_tiny_concrete_codec_cases`
+//! has no symbolic input at all (every branch constant-folds),
+//! `probe_roundtrip_small_u64_bounded_heads` quantifies over `u64 <= 300` with
+//! no recursive type in the call graph, and `probe_no_panic_two_byte_inputs`
+//! runs the no-panic property over every input of length <= 2 through the typed
+//! decode entry points. The recursive `CborValue` paths are deliberately absent
+//! from every `probe_*` harness: the transcript of `probe_tiny_concrete_codec_cases`
+//! (fully concrete inputs, 300 s budget) shows CBMC still building the
+//! recursive drop glue, so those paths stay with the property suite. Each
+//! harness states its bound literally; a green run is a proof OF THAT BOUND.
+//! The wider harnesses also gained explicit unwind bounds derived from the
+//! transcripts (rejects: 6, bignum boundary: 24).
+//!
+//! **Measured 2026-12-16, third pass (run 5).** Three harnesses verify
+//! outright: `codec_roundtrip_bignum_boundary` (14 s),
+//! `probe_roundtrip_small_u64_bounded_heads` (82 s) and
+//! `probe_no_panic_two_byte_inputs` (3 m 41 s). `probe_tiny_concrete_codec_cases`
+//! came back FAILED with **one** failing check: an unwinding assertion inside
+//! the built-in `memcmp` (`unwinding assertion loop 0`), reached because the
+//! harness compares 32-byte arrays — the bound must cover the built-in's
+//! byte loop, not just the outer harness, so its unwind was raised from 10 to
+//! 48 (a bound lesson, not a codec defect: no property assertion failed).
+//! `decoder_rejects_non_canonical_constructed_cases` still exhausted its 300 s
+//! budget with no failure reported; it is re-run alone with a larger budget
+//! before any claim is made about it.
+//!
 //! None of these files is a mutation target: they are proof-only code, so they
 //! must not be added to any `.cargo/mutants.toml` scope.
 
@@ -209,6 +240,7 @@ fn decoder_never_panics_on_arbitrary_bytes() {
 /// non-canonical construction per rule the crate documents. Each assertion
 /// fails if the decoder accepts that construction.
 #[kani::proof]
+#[kani::unwind(6)]
 fn decoder_rejects_non_canonical_constructed_cases() {
     // Trailing bytes after a complete value.
     kani::assert(
@@ -293,9 +325,11 @@ fn codec_roundtrip_up_to_u64() {
     );
 }
 
-/// One concrete bignum boundary value through both codecs: `Quantity` (the
-/// crate's `u128`-shaped type) and the generic value codec. No symbolic field,
-/// so this is a fast proof of exactly this value.
+/// One concrete bignum boundary value through the `Quantity` codec (the crate's
+/// `u128`-shaped type). No symbolic field, and no `CborValue`: the recursive
+/// enum's drop glue dominates CBMC's unwind phase even on fully concrete
+/// inputs (measured 2026-12-16), so the generic value codec stays out of this
+/// harness and is covered by the property suite instead.
 fn check_one_bignum_value(value: u128) {
     let quantity = Quantity::new(value);
     let bytes = to_canonical(&quantity);
@@ -311,25 +345,126 @@ fn check_one_bignum_value(value: u128) {
         to_canonical(&back) == bytes,
         "bignum quantity re-encoding changed the bytes",
     );
-
-    let generic = CborValue::Uint(value);
-    let generic_bytes = to_canonical(&generic);
-    let Ok(generic_back) = from_canonical::<CborValue>(&generic_bytes) else {
-        kani::assert(false, "canonical generic bytes did not decode");
-        return;
-    };
-    kani::assert(
-        generic_back == generic,
-        "bignum value round-trip changed the value",
-    );
 }
 
 /// The tag‑2 bignum path, on three **concrete** boundary values: the smallest
 /// bignum (`u64::MAX + 1`), `2^127`, and `u128::MAX`.
 #[kani::proof]
-#[kani::unwind(40)]
+#[kani::unwind(24)]
 fn codec_roundtrip_bignum_boundary() {
     check_one_bignum_value(u64::MAX as u128 + 1);
     check_one_bignum_value(1u128 << 127);
     check_one_bignum_value(u128::MAX);
+}
+
+/// H1 — exact concrete codec cases with **no** symbolic input, so every branch
+/// constant-folds and CBMC has nothing to unwind or solve. Proves the encoder
+/// and decoder agree on the exact boundary values named below.
+#[kani::proof]
+#[kani::unwind(48)]
+fn probe_tiny_concrete_codec_cases() {
+    // The 0..=23 / 24 (one-byte argument) / 255 (two-byte argument) head
+    // boundaries through the `Quantity` codec.
+    for value in [0u128, 1, 23, 24, 255, 256, u64::MAX as u128] {
+        let quantity = Quantity::new(value);
+        let bytes = to_canonical(&quantity);
+        let Ok(back) = from_canonical::<Quantity>(&bytes) else {
+            kani::assert(false, "concrete quantity bytes did not decode");
+            continue;
+        };
+        kani::assert(
+            back == quantity,
+            "concrete quantity round-trip changed the value",
+        );
+        kani::assert(
+            to_canonical(&back) == bytes,
+            "concrete quantity re-encoding changed the bytes",
+        );
+    }
+
+    // The exact canonical bytes at each integer-head boundary, through the
+    // typed codecs only (`CborValue` is a recursive enum whose drop glue
+    // dominates CBMC's unwind phase even on concrete inputs — measured
+    // 2026-12-16 — so it is deliberately out of every harness).
+    kani::assert(to_canonical(&0u64) == [0x00], "0 must encode as 0x00");
+    kani::assert(to_canonical(&23u64) == [0x17], "23 must encode as 0x17");
+    kani::assert(
+        to_canonical(&24u64) == [0x18, 0x18],
+        "24 needs a one-byte head",
+    );
+    kani::assert(
+        to_canonical(&255u64) == [0x18, 0xff],
+        "255 needs a one-byte head",
+    );
+    kani::assert(
+        to_canonical(&256u64) == [0x19, 0x01, 0x00],
+        "256 needs two bytes",
+    );
+    kani::assert(
+        to_canonical(&65536u64) == [0x1a, 0x00, 0x01, 0x00, 0x00],
+        "65536 needs four bytes",
+    );
+    kani::assert(
+        to_canonical(&u64::MAX) == [0x1b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+        "u64::MAX needs eight bytes",
+    );
+    kani::assert(
+        to_canonical(&String::from("a")) == [0x61, 0x61],
+        "a one-byte text string must be 0x61 0x61",
+    );
+    kani::assert(
+        to_canonical(&Hash32::from_bytes([0u8; 32]))
+            == [
+                0x58, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0,
+            ],
+        "a 32-byte string must carry the 0x58 0x20 length head",
+    );
+}
+
+/// H2 — the plain integer heads for `u64 <= 300` through the typed `Quantity`
+/// codec: every head width up to the two-byte argument is quantified over, and
+/// the call graph contains **no** recursive type, so CBMC has no recursive
+/// `drop_glue` to unwind.
+#[kani::proof]
+#[kani::unwind(6)]
+fn probe_roundtrip_small_u64_bounded_heads() {
+    let value: u64 = kani::any();
+    kani::assume(value <= 300);
+
+    let quantity = Quantity::new(value as u128);
+    let bytes = to_canonical(&quantity);
+    let Ok(back) = from_canonical::<Quantity>(&bytes) else {
+        kani::assert(false, "canonical quantity bytes did not decode");
+        return;
+    };
+    kani::assert(back == quantity, "quantity round-trip changed the value");
+    kani::assert(
+        to_canonical(&back) == bytes,
+        "quantity re-encoding changed the bytes",
+    );
+}
+
+/// H3 — the no-panic property over **every** input of length <= 2, through the
+/// public TYPED decode entry points. The two-byte bound keeps every consuming
+/// loop within a depth CBMC can unwind, and the recursive `CborValue` /
+/// `decode_value` entry points are deliberately absent: their recursive drop
+/// glue dominates CBMC even on concrete inputs (measured 2026-12-16), so they
+/// are covered by the property suite rather than claimed here. All outcomes are
+/// acceptable; a panic is not.
+#[kani::proof]
+#[kani::unwind(6)]
+fn probe_no_panic_two_byte_inputs() {
+    let len: usize = kani::any();
+    kani::assume(len <= 2);
+    let (b0, b1): (u8, u8) = (kani::any(), kani::any());
+    let backing: [u8; 2] = [b0, b1];
+    let input: &[u8] = &backing[..len];
+
+    let _ = from_canonical::<u64>(input);
+    let _ = from_canonical::<Quantity>(input);
+    let _ = from_canonical::<String>(input);
+    let _ = from_canonical::<Hash32>(input);
+    let _ = from_canonical::<Vec<u64>>(input);
+    let _ = from_canonical::<Option<bool>>(input);
 }

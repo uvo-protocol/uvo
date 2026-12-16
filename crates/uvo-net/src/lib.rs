@@ -64,6 +64,7 @@ mod cross_domain;
 mod envelope;
 mod sim;
 mod transport;
+mod wire;
 
 pub use cross_domain::{
     Credit, CrossDomainRefusal, Destination, FinalityProof, FinalityRule, GuardScope, SourceView,
@@ -71,6 +72,7 @@ pub use cross_domain::{
 pub use envelope::{Envelope, EnvelopeBody, NodeId, Payload};
 pub use sim::{Commit, Config, Report, Sim};
 pub use transport::{LoopbackTransport, Transport};
+pub use wire::{run_member, run_plan, MemberOutcome, WireError, WirePlan, WireReport};
 
 use uvo_execution::RejectionCode;
 

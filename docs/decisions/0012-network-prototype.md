@@ -21,6 +21,13 @@ a view change after its logical-tick timeout (`view_timeout`, one tick by
 default), and an equivocating leader is detected as a split view
 (`NetError::SplitView`), for which **agreement is never reported**.
 
+**Superseded in part by GD-0023** (2026-12-16): the carrier and the driver it
+lacked now exist in the repository - a real TCP socket over loopback
+(`crates/uvo-transport/src/stream.rs`) with the named protocol's driver over it
+(`crates/uvo-net/src/wire.rs`) - while everything this record decided about
+**deployment** still stands: no public validator set, no host outside `127.0.0.1`,
+nothing operated, and `uvo-execution::apply` remains the only transition function.
+
 It **binds no socket outside its own tests, runs no public validator set and is
 never deployed**. `uvo-execution::apply` stays the only transition function, and
 the `genesis` path is unchanged.

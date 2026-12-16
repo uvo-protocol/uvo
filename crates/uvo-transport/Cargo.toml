@@ -1,6 +1,6 @@
 [package]
 name = "uvo-transport"
-description = "UVO-0008 conforming-peer foundation: the typed refusals R-1..R-11, canonical framing, mutual HIDE-hybrid peer authentication, log replay and snapshot synchronisation, and static peer discovery. A foundation, not a network — nothing here binds a socket."
+description = "UVO-0008 conforming-peer foundation: the typed refusals R-1..R-11, canonical framing, mutual HIDE-hybrid peer authentication over a real TCP socket or in memory, log replay and snapshot synchronisation, and static peer discovery. A foundation, not a deployment."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

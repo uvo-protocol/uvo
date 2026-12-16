@@ -99,6 +99,38 @@ pub enum Payload {
         /// The `State::commitment` the voting node reached.
         commitment: Hash32,
     },
+    /// A leader's proposal of a **chained block**: the direct-3-chain rule's
+    /// unit, linking a parent block to the batch that extends it.
+    Block {
+        /// The digest of the parent block ([`Hash32::ZERO`] for the genesis
+        /// block's children).
+        parent: Hash32,
+        /// The block's height (the genesis block is 0).
+        height: u64,
+        /// The transactions the block orders.
+        batch: Vec<Transaction>,
+    },
+    /// A node's signed vote for one block digest: the vote a quorum certificate
+    /// is assembled from.
+    BlockVote {
+        /// The digest of the block voted for.
+        block: Hash32,
+        /// The block's height.
+        height: u64,
+    },
+    /// A leader's broadcast quorum certificate: the **signed votes themselves**
+    /// (not a claim), so every receiver re-verifies each signature, counts
+    /// distinct voters and refuses a certificate that does not reach the
+    /// quorum. This is where the wire binds what the `uvo-hotstuff` model
+    /// deliberately leaves opaque (voter digests).
+    Certificate {
+        /// The digest of the certified block.
+        block: Hash32,
+        /// The certified block's height.
+        height: u64,
+        /// The signed `BlockVote` envelopes that form the certificate.
+        votes: Vec<Envelope>,
+    },
 }
 
 impl Encode for Payload {
@@ -108,11 +140,47 @@ impl Encode for Payload {
         match self {
             Payload::Propose { .. } => encoder.uint(0),
             Payload::Vote { .. } => encoder.uint(1),
+            Payload::Block { .. } => encoder.uint(2),
+            Payload::BlockVote { .. } => encoder.uint(3),
+            Payload::Certificate { .. } => encoder.uint(4),
         }
         encoder.uint(2);
         match self {
             Payload::Propose { batch } => batch.encode(encoder),
             Payload::Vote { commitment } => commitment.encode(encoder),
+            Payload::Block {
+                parent,
+                height,
+                batch,
+            } => {
+                encoder.map(3);
+                encoder.uint(1);
+                parent.encode(encoder);
+                encoder.uint(2);
+                encoder.uint(*height);
+                encoder.uint(3);
+                batch.encode(encoder);
+            }
+            Payload::BlockVote { block, height } => {
+                encoder.map(2);
+                encoder.uint(1);
+                block.encode(encoder);
+                encoder.uint(2);
+                encoder.uint(*height);
+            }
+            Payload::Certificate {
+                block,
+                height,
+                votes,
+            } => {
+                encoder.map(3);
+                encoder.uint(1);
+                block.encode(encoder);
+                encoder.uint(2);
+                encoder.uint(*height);
+                encoder.uint(3);
+                votes.encode(encoder);
+            }
         }
     }
 }
@@ -135,6 +203,73 @@ impl Decode for Payload {
                         1 => Payload::Vote {
                             commitment: Hash32::decode(decoder)?,
                         },
+                        2 => {
+                            let len = decoder.map()?;
+                            let mut inner = MapReader::begin(decoder, len)?;
+                            let mut parent = None;
+                            let mut height = None;
+                            let mut batch = None;
+                            while let Some(key) = inner.key(decoder)? {
+                                match key {
+                                    1 => parent = Some(Hash32::decode(decoder)?),
+                                    2 => height = Some(decoder.uint()?),
+                                    3 => batch = Some(Vec::<Transaction>::decode(decoder)?),
+                                    _ => return Err(UvoError::Malformed("unknown Block field")),
+                                }
+                            }
+                            inner.finish()?;
+                            Payload::Block {
+                                parent: parent.ok_or(UvoError::MissingField("Block.parent"))?,
+                                height: height.ok_or(UvoError::MissingField("Block.height"))?,
+                                batch: batch.ok_or(UvoError::MissingField("Block.batch"))?,
+                            }
+                        }
+                        3 => {
+                            let len = decoder.map()?;
+                            let mut inner = MapReader::begin(decoder, len)?;
+                            let mut block = None;
+                            let mut height = None;
+                            while let Some(key) = inner.key(decoder)? {
+                                match key {
+                                    1 => block = Some(Hash32::decode(decoder)?),
+                                    2 => height = Some(decoder.uint()?),
+                                    _ => {
+                                        return Err(UvoError::Malformed("unknown BlockVote field"))
+                                    }
+                                }
+                            }
+                            inner.finish()?;
+                            Payload::BlockVote {
+                                block: block.ok_or(UvoError::MissingField("BlockVote.block"))?,
+                                height: height.ok_or(UvoError::MissingField("BlockVote.height"))?,
+                            }
+                        }
+                        4 => {
+                            let len = decoder.map()?;
+                            let mut inner = MapReader::begin(decoder, len)?;
+                            let mut block = None;
+                            let mut height = None;
+                            let mut votes = None;
+                            while let Some(key) = inner.key(decoder)? {
+                                match key {
+                                    1 => block = Some(Hash32::decode(decoder)?),
+                                    2 => height = Some(decoder.uint()?),
+                                    3 => votes = Some(Vec::<Envelope>::decode(decoder)?),
+                                    _ => {
+                                        return Err(UvoError::Malformed(
+                                            "unknown Certificate field",
+                                        ))
+                                    }
+                                }
+                            }
+                            inner.finish()?;
+                            Payload::Certificate {
+                                block: block.ok_or(UvoError::MissingField("Certificate.block"))?,
+                                height: height
+                                    .ok_or(UvoError::MissingField("Certificate.height"))?,
+                                votes: votes.ok_or(UvoError::MissingField("Certificate.votes"))?,
+                            }
+                        }
                         _ => return Err(UvoError::Malformed("unknown Payload kind")),
                     });
                 }

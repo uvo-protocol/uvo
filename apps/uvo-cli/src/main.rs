@@ -68,23 +68,37 @@ enum Command {
     Escrow(escrow::EscrowArgs),
     /// Run the loopback-only multi-writer ordering prototype (UVO-0008).
     ///
-    /// NOT a network: an in-process, deterministic simulator of a quorum round
-    /// with a view change and equivocation detection. Nothing is deployed.
+    /// Two carriers, neither a deployment: `--simulate` is the in-process,
+    /// deterministic simulator of a quorum round with a view change and
+    /// equivocation detection; `--tcp` runs the chained driver over real
+    /// loopback TCP connections, with blocks, signed votes and certificates on
+    /// the wire. Both are gated behind `--unsafe-admin`.
     Net(NetArgs),
 }
 
 /// Arguments of the `net` subcommand.
 #[derive(Args)]
 struct NetArgs {
-    /// Run the deterministic in-process simulation (the only mode today).
+    /// Run the deterministic in-process simulation.
     #[arg(long)]
     simulate: bool,
+    /// Run the wire driver: every node a thread, every link a loopback TCP
+    /// connection, blocks and signed votes and certificates on the wire.
+    #[arg(long)]
+    tcp: bool,
     /// The number of validator nodes.
     #[arg(long, default_value_t = 4)]
     nodes: usize,
     /// The PRNG seed.
     #[arg(long, default_value_t = 7)]
     seed: u64,
+    /// Tick `net --tcp`: transfers after the initial issue (one per round).
+    #[arg(long, default_value_t = 2)]
+    transfers: usize,
+    /// Tick `net --tcp`: the per-view deadline in milliseconds (the liveness
+    /// bound; no state transition reads it).
+    #[arg(long, default_value_t = 2000)]
+    deadline_ms: u64,
 }
 
 #[derive(Subcommand)]
@@ -227,10 +241,34 @@ fn main() -> ExitCode {
                     safe_mode_refusal("running the network prototype (`net`)")
                 );
                 ExitCode::FAILURE
-            } else if !args.simulate {
-                eprintln!("net: only --simulate is available in this prototype");
+            } else if args.simulate && args.tcp {
+                eprintln!("net: pass exactly one of --simulate or --tcp");
                 ExitCode::FAILURE
-            } else {
+            } else if args.tcp {
+                let plan = uvo_net::WirePlan::honest(
+                    args.seed,
+                    args.nodes,
+                    args.transfers,
+                    args.deadline_ms,
+                );
+                match uvo_net::run_plan(&plan) {
+                    Ok(report) => {
+                        println!(
+                            "net-wire: nodes={} seed={} transfers={}",
+                            args.nodes, args.seed, args.transfers
+                        );
+                        println!("state = {}", report.commitments()[0].to_hex());
+                        println!("tip = {}", report.tips[0].1.to_hex());
+                        println!("committed = {}", report.committed_logs()[0].len());
+                        println!("report_digest = {}", report.digest().to_hex());
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => {
+                        eprintln!("net failed: {error}");
+                        ExitCode::FAILURE
+                    }
+                }
+            } else if args.simulate {
                 match uvo_net::Sim::demo(args.seed, args.nodes) {
                     Ok(report) => {
                         println!("net-prototype: nodes={} seed={}", args.nodes, args.seed);
@@ -243,6 +281,9 @@ fn main() -> ExitCode {
                         ExitCode::FAILURE
                     }
                 }
+            } else {
+                eprintln!("net: pass --simulate or --tcp");
+                ExitCode::FAILURE
             }
         }
         Command::State { what } => match what {

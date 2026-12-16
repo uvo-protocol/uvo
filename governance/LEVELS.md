@@ -52,8 +52,8 @@ finish line rather than "unfinished".
 | 2 | Specification Ready | **Met** |
 | 3 | Prototype Ready | **Met** — the local Genesis engine (`cargo test --workspace`, `cargo run -p uvo-cli -- genesis`) |
 | 4 | Research Ready | **Met** |
-| 5 | Distributed Ready | **Not met** — outside the Genesis finish line (needs a network) |
-| 6 | Interoperability Ready | **Not met** — outside the Genesis finish line (needs cross-domain finality) |
+| 5 | Distributed Ready | **Not met** — outside the Genesis finish line; the named protocol now runs over real loopback sockets, but discovery, synchronisation over the wire and a deployment do not exist |
+| 6 | Interoperability Ready | **Not met** — outside the Genesis finish line; the proof and its duplicate guard cross a socket, but there is no inclusion-proof verification and no cross-domain move |
 | 7 | Security Ready | **Not met** — outside the Genesis finish line (needs a third-party audit + a machine-checked proof) |
 | 8 | Economic Ready | **Not met** — outside the Genesis finish line (needs a monetary policy chosen with counsel) |
 | 9 | Legal Ready | **Not met** — outside the Genesis finish line (needs trademark clearance + a governance body) |
@@ -140,10 +140,31 @@ is `specified` (a rule is written, not implemented); `crates/uvo-net` is a
 loopback-only, in-process prototype of one ordering round, in which a quorum signs
 the same state commitment and equivocation is detected (GD-0012).
 
-**Why not met.** `docs/limitations.md` ("Consensus, network, settlement"): "No
-consensus… No network. No P2P transport, no discovery, no synchronisation, no
-partition protection." The repository's own `apps/uvo-node` is a **local** service
-and is explicitly **not** a network node.
+**Evidence (2026-12-16).** The protocol is **named and driven**: chained HotStuff
+(**GD-0019**) runs over **real loopback TCP sockets** — blocks, signed block votes
+and certificates that carry the signed votes themselves — with a quorum
+`2f + 1` of `3f + 1` (`f = floor((n - 1) / 3)`), the **direct 3-chain** commit rule
+(`crates/uvo-hotstuff`) as the conflict resolution rule, a **view change** past a
+silent leader, and a **refusal** when no quorum forms (`crates/uvo-net/src/wire.rs`,
+**GD-0023**). Node identities are HIDE devices and every link completes the NR-5
+mutual challenge-response before one application byte (`crates/uvo-transport/src/stream.rs`).
+Measured: four threads and four **processes** agree on one state, one tip and one
+commit log, with the same report digest (`cargo test -p uvo-net`). The two linked
+levels below stay open, and `spec/consensus/network.md` is now `build: partial`
+instead of `not built`.
+
+**Why not met.** One criterion item is absent and one is only modelled.
+**Discovery**: every member is handed the fixed member list — no dynamic discovery
+exists, and a peer outside the fixed set is refused by the driver, not found.
+**Synchronisation over a wire**: NR-13..NR-16 stay in-process; a member that falls
+behind is not caught up over a socket, and **no membership change** exists.
+**Partition protection** beyond the model is still a model
+(`formal/tla/UvoPartition.tla`): the driver survives a silent member and refuses
+without a quorum, but no long-run liveness or reordering campaign has been run over
+the wire. And **nothing is deployed**: loopback only, no operated validator set,
+which is what this level's column ultimately asks for. The repository's own
+`apps/uvo-node` remains a **local** service and is explicitly **not** a network
+node.
 
 ## 6. Interoperability Ready — Not met
 
@@ -155,16 +176,25 @@ prevention are implemented and tested, and atomic exchange is complete.
 (`EXCHANGE`/`SWAP`, `TxBody::Exchange`, kind 10, GD-0006;
 `crates/uvo-execution/src/lib.rs` `apply_exchange`), but no escrow, no conditional
 transfer and no settlement into an external rail exist (`docs/limitations.md`);
-`spec/interoperability/cross-domain-finality.md` = `not built`.
+`spec/interoperability/cross-domain-finality.md` = `partial` since **GD-0023**.
 
-**Why not met.** The replay binding to `(domain, chain, entrypoint)` **is**
-implemented (`Transaction::id`, `crates/uvo-transaction/src/lib.rs` — the domain,
-chain and instruction are fields 1, 2 and 5 of the hashed body) and the atomic
-*local* exchange is built, but the finality **proof** between two independent
-domains is not, and escrow / conditional transfer are OUT because they depend on
-that proof (`docs/limitations.md`). Something implemented is not the whole
-criterion. This level is **outside the Genesis finish line** — it needs a network
-and consensus.
+**Why the first clause is now met, and the level is still not.** The replay binding
+to `(domain, chain, entrypoint)` **is** implemented (`Transaction::id`,
+`crates/uvo-transaction/src/lib.rs` — the domain, chain and instruction are fields
+1, 2 and 5 of the hashed body); the finality **proof** (UVO-0015 §4) and the
+duplication guard now cross a **real connection**: the relayer sends the proof and
+the source's applied log, the destination re-executes the log to rebuild the
+committed head itself, imports **once**, refuses the second claim as a `Duplicate`
+and refuses a log with the consuming transaction stripped
+(`crates/uvo-net/tests/wire_cross_domain.rs`, GD-0023). What keeps the level unmet
+is the rest of the criterion and the third clause: verification still **reads the
+source's committed state** (the log is replayed; there is no inclusion proof
+against a published head and no light client), there is **no cross-domain move
+instruction** — the settlement into another domain does not exist as an
+instruction, a rail or a profile — so **"atomic exchange is complete"** is false:
+the atomic *local* exchange (`EXCHANGE`/`SWAP`, GD-0006) and the escrow protocol
+(GD-0013) exist, and cross-domain escrow does **not**. This level remains
+**outside the Genesis finish line**.
 
 ## 7. Security Ready — Not met
 

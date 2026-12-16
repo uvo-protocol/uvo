@@ -88,6 +88,10 @@ export default defineConfig({
               label: "GD-0022 - Wave B's prototypes and operator surface: what exists, and the claims each one does not carry",
               slug: 'decisions/0022-wave-b-prototypes-and-operator-surface',
             },
+            {
+              label: "GD-0023 - The wire exists: a loopback TCP transport and the named protocol's driver over it",
+              slug: 'decisions/0023-wire-transport-and-driver',
+            },
           ],
         },
         { label: 'Programmes', slug: 'programmes' },

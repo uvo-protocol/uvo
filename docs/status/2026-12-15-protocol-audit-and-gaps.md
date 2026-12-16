@@ -156,10 +156,13 @@ Verified by read unless marked otherwise.
    *verifiers* exist in HIDE; nobody operates a log. "A log without a witness is
    a promise, not a proof."
 5. **No consensus, no network, no cross-domain finality.** `crates/uvo-transport`
-   is a conforming-peer *foundation* (binds no socket outside its tests);
-   `crates/uvo-net` is a loopback one-round prototype; `crates/uvo-hotstuff` is
-   an in-process model of the commit rule. Everything the interop spec (UVO-0015)
-   requires is unbuilt.
+   is a conforming-peer *foundation*; `crates/uvo-net` is a loopback one-round
+   prototype; `crates/uvo-hotstuff` is an in-process model of the commit rule.
+   **[Corrected 2026-12-16, fourth pass, GD-0023: the foundation now binds a real
+   socket over loopback and the named protocol's driver runs over it, and the
+   cross-domain proof crosses a socket too - but nothing is deployed, no discovery
+   or synchronisation over a wire exists, no value moves between domains, and the
+   section-4 rows and `docs/limitations.md` carry the corrected wording.]**
 6. **No clock.** `Transaction.timestamp` is caller-supplied; the engine cannot
    tell good time from bad. Expiry (INV-16) and lock/lease/loan terms are only as
    trustworthy as the field. This is a documented design property, not a defect,
@@ -215,10 +218,10 @@ in each document header. Nineteen registry entries; 13 are `build: implemented`,
 | UVO-0005 | instruction set (sixteen) | `uvo-transaction`, `uvo-execution` | `encoding-bodies.json` + 10 scenarios | code; **`Unlock`/`RevokeMandate` not in the runner**; `SETTLE` reserved |
 | UVO-0005b | determinism | `uvo-execution::apply` | `scenario_apply` fuzz; determinism tests | code + test |
 | UVO-0010 | economic domains | `uvo-execution` domain gate | domain tests; scenario ops | code + test; cross-domain unbuilt |
-| UVO-0007 | finality / conflict | `uvo-storage` (local finality); `uvo-net`, `uvo-hotstuff` (models) | `uvo-net/tests/ordering.rs`; `UvoOrdering.tla`, `UvoHotstuff.tla` | local only; consensus **not built** |
-| UVO-0008 | network foundation | `uvo-transport` (foundation) | `crates/uvo-transport/vectors/net-refusals.json`; refusal tests | foundation + vector; peer **not built** |
+| UVO-0007 | finality / conflict | `uvo-storage` (local finality); `uvo-hotstuff`, `uvo-net::wire` (the 3-chain rule, driven) | `uvo-net/tests/ordering.rs`, `tests/wire.rs`, `tests/wire_process.rs`; `UvoOrdering.tla`, `UvoHotstuff.tla` | local + a driver over real loopback sockets (GD-0023); **not deployed**; `build: partial` |
+| UVO-0008 | network foundation | `uvo-transport` (foundation + `stream` socket), `uvo-net::wire` | `crates/uvo-transport/vectors/net-refusals.json`; `tests/stream.rs`, `tests/wire.rs`, `tests/wire_process.rs` | foundation + socket + driver; **no discovery, no synchronisation over a wire, no deployment** (GD-0023); `build: partial` |
 | UVO-0012 | exchange, escrow, settlement | `uvo-execution::apply_exchange`; `uvo-escrow` | `exchange` scenario; `uvo-escrow/tests/escrow.rs` | exchange vectorised; **escrow not in corpus**; external rail absent |
-| UVO-0015 | cross-domain finality | none | none | **neither code nor vector** |
+| UVO-0015 | cross-domain finality | `uvo-net::cross_domain` | `uvo-net/tests/cross_domain.rs`, `tests/wire_cross_domain.rs` | code + tests, and the proof and its log cross a real socket (GD-0023); **no frozen vector, no inclusion proof, no move**; `build: partial` |
 | UVO-0011 | monetary models | substrate only (`uvo-value`/`state`/`execution`) | none | policy **unchosen by decision** (`GD-0016`) |
 | UVO-0018 | economic simulation | `uvo-sim` | `uvo-sim/tests/simulation.rs` | code + test |
 | UVO-0018b | accounting profile | `uvo-accounting` | `uvo-accounting/tests/journal.rs` | code + test |
@@ -509,6 +512,25 @@ closed in this repository** - items 3, 4, 5, 11 and 12 in Wave A, items 6, 8, 9,
 10, 13 and 15 in Wave B - and the remainder is blocked outside this repository
 with a named owner. What follows in this paragraph is the state as first written;
 the entries below it record what landed after.
+
+**Fourth pass, 2026-12-16 (GD-0023): the network column moved from "modelled" to
+"runs over a real socket", and nothing was deployed.** `crates/uvo-transport/src/stream.rs`
+binds a TCP socket over **loopback** and runs the NR-5 mutual challenge-response
+over it; `crates/uvo-net/src/wire.rs` runs chained **HotStuff** over those sockets
+- blocks, signed block votes, certificates carrying the signed votes themselves,
+a view change past a silent leader and a refusal when no quorum forms - with
+`uvo-hotstuff`'s direct 3-chain rule committing. It is also measured across
+carriers: four threads and four **processes** agree on one state, one tip and one
+commit log with the same report digest (`cargo test -p uvo-net`), and the CLI
+carries a `uvo net --tcp` mode with frozen stdout. That corrects two rows of
+section 4 below (UVO-0007 and UVO-0008: `partial`, driven, still not deployed) and
+item 5 of section 3 (`crates/uvo-transport` now binds a socket; discovery,
+synchronisation over a wire and deployment still do not exist), and it moves the
+cross-domain row from "neither code nor vector" to code + wire test (UVO-0015:
+`partial`; verification replays the source's log, so there is still no inclusion
+proof and no cross-domain move). Levels 5 and 6 remain **Not met** for exactly
+those missing halves, and `docs/limitations.md` says so in the same commit
+(`docs/status/2026-12-16-wire-transport-and-driver.md`).
 
 Nothing else in items 3-14 had been implemented in THIS repository at that first
 pass, with one exception recorded in its own entry below (item 12's README half).
