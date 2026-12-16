@@ -79,6 +79,13 @@ Start here, then follow the path that matches what you need.
   pre-push hook, the separate mutation workflow, and what the mutation record carries. Each
   row states what the piece protects **and** what it does not do, because a hook nobody
   enabled looks identical to a hook that never fires.
+- `status/2026-12-15-protocol-audit-and-gaps.md` — the full protocol audit: what is solid,
+  what is thin, the spec-to-code-to-vector coverage per document, which of INV-01..INV-20
+  are one-sided, what is proven against what is claimed by formal/fuzz/mutation/independent
+  implementations, the ranked attacks a serious external reviewer would make, fourteen
+  ranked ideas each marked CODEABLE-NOW or BLOCKED and on whom, and the fix plan. Section
+  10 records what moved the day after and where the list stands. Read-only audit: it ran
+  none of the heavy commands, so a "green" it reports is the repository's own claim.
 
 ## For someone joining the project
 
