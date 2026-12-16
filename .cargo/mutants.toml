@@ -169,6 +169,12 @@ examine_globs = [
 # in functions compiled everywhere and pinned by tests in
 # crates/uvo-storage/src/lib.rs, so what is excluded is platform plumbing, not a
 # rule. This is a coverage gap, stated as one; it is not "equivalent code".
+#
+# The keystore's platform split (`crates/uvo-hide/src/keystore.rs`) is the
+# second instance of the same class, excluded for the same reason: on the
+# platform this gate runs, one half of the split is not compiled at all, and
+# every rule the excluded variants implement is ALSO implemented and pinned on
+# the compiled half (or by the shared round-trip tests).
 exclude_re = [
   'in probe_input',
   'replace probe_input -> ProbeInput with',
@@ -183,6 +189,39 @@ exclude_re = [
   '^crates/uvo-transport/src/frame\.rs:67:9: replace Frame::is_empty -> bool with false',
   '^crates/uvo-transport/src/frame\.rs:224:9: delete match arm 1 in scan_item',
   '^crates/uvo-transport/src/frame\.rs:406:22: replace \+ with \*',
+  # The keystore's platform split (`crates/uvo-hide/src/keystore.rs`): the
+  # Windows build the gate runs compiles `protection_kind`, `seal`, `unseal`
+  # and `check_store_permissions` from the `#[cfg(windows)]` block only; the
+  # `#[cfg(unix)]` variants are not compiled here at all, so no test can
+  # execute them and a mutant inside one always survives. The unix variants are
+  # exercised by their `#[cfg(unix)]` twins in
+  # `crates/uvo-hide/tests/keystore_signer.rs` (owner-only mode, widened-mode
+  # refusal) and by the shared seal/unseal/round-trip tests on Linux in CI, but
+  # this config is shared and the local gate cannot see them. What the
+  # functions DECIDE -- the store format, the refusal taxonomy, the seal
+  # round-trip -- is pinned on both platforms by tests both builds share, and
+  # the Windows `protection_kind -> with 0` is caught. This is a coverage gap,
+  # stated as one.
+  '^crates/uvo-hide/src/keystore\.rs:195:5: replace protection_kind -> u8 with',
+  '^crates/uvo-hide/src/keystore\.rs:211:5: replace seal ->',
+  '^crates/uvo-hide/src/keystore\.rs:226:5: replace unseal ->',
+  '^crates/uvo-hide/src/keystore\.rs:292:5: replace check_store_permissions ->',
+  '^crates/uvo-hide/src/keystore\.rs:296:(38|46): replace',
+  # The Windows `protection_kind` returns its own constant (`KIND_DPAPI` IS 1),
+  # so `with 1` is the same function; `with 0` is a difference and is caught by
+  # the on-disk kind assertion in `keystore_signer.rs`.
+  '^crates/uvo-hide/src/keystore\.rs:189:5: replace protection_kind -> u8 with 1',
+  # `CompactPlan::keep_all` returns exactly `Default::default()` for the
+  # struct's single field (`BTreeSet::new()`): the same value, not a weakened
+  # rule.
+  '^crates/uvo-state/src/compaction\.rs:137:9: replace CompactPlan::keep_all -> CompactPlan with Default::default\(\)',
+  # Inside `if entry.seq != expected_seq`, `>` and `>=` classify the same two
+  # cases (greater -> MissingEntry, smaller -> Reorder); no value can make the
+  # two operators differ under that guard.
+  '^crates/uvo-storage/src/audit_log\.rs:423:39: replace > with >=',
+  # `AuditKind` has exactly one variant and `code()` returns the constant 1
+  # for it, so `with 1` is the same function.
+  '^crates/uvo-storage/src/audit_log\.rs:81:9: replace AuditKind::code -> u64 with 1',
 ]
 
 # Write the generated report under /target/, which the repository already

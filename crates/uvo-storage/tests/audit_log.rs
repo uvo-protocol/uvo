@@ -416,6 +416,110 @@ fn a_truncated_frame_is_reported_as_malformed_at_that_entry() {
         }) => {}
         other => panic!("a cut body must be malformed at entry 1, got {other:?}"),
     }
+
+    // The header PRESENT and the body absent: remaining bytes equal exactly
+    // the header length. The header is read (its length names a non-empty
+    // body that is not there), so the break is a truncated FRAME, not a
+    // truncated header; only the message separates the two, so it is pinned.
+    match verify_bytes(&bytes[..second_start]) {
+        Err(Break {
+            seq: 1,
+            reason: BreakReason::Malformed(message),
+        }) => assert_eq!(message, "truncated frame"),
+        other => panic!("a frame cut after its header must be a truncated frame, got {other:?}"),
+    }
+}
+
+/// The log reports what it holds: an in-memory log has no path and counts its
+/// entries from zero; a file-backed log names the file it was created at.
+#[test]
+fn the_log_reports_its_own_count_and_path() {
+    let mut log = AuditLog::new();
+    assert_eq!(log.count(), 0, "a fresh log holds no entries");
+    assert!(log.path().is_none(), "an in-memory log has no file");
+    log.append(AuditKind::Transaction, b"a", "first")
+        .expect("append");
+    assert_eq!(log.count(), 1);
+    log.append(AuditKind::Transaction, b"b", "second")
+        .expect("append");
+    assert_eq!(log.count(), 2);
+
+    let dir = scratch("count-and-path");
+    let path = dir.join("audit.log");
+    let _ = std::fs::remove_file(&path);
+    let file_log = AuditLog::create(&path).expect("create");
+    assert_eq!(
+        file_log.path(),
+        Some(path.as_path()),
+        "the file-backed log names the file it was created at"
+    );
+}
+
+/// A create whose PARENT directory is missing fails as an I/O error, not as
+/// "a log is already there": the two name different operator actions, and
+/// only the error kind separates them.
+#[test]
+fn create_with_a_missing_parent_is_an_io_error_not_an_existing_log() {
+    let dir = scratch("missing-parent");
+    let path = dir.join("no-such-directory").join("audit.log");
+    let _ = std::fs::remove_dir_all(dir.join("no-such-directory"));
+    match AuditLog::create(&path) {
+        Err(AuditError::Io { .. }) => {}
+        other => panic!("a missing parent must be an I/O error, got {other:?}"),
+    }
+}
+
+/// The Display impls render the operator-visible text: a formatter replaced by
+/// "write nothing" passes every variant-matching test, so the exact wording an
+/// operator reads is pinned here.
+#[test]
+fn the_display_impls_render_their_text() {
+    let path = PathBuf::from("some/log.bin");
+    assert_eq!(
+        format!("{}", AuditError::Exists { path: path.clone() }),
+        "the audit log already exists: some/log.bin"
+    );
+    assert_eq!(
+        format!("{}", AuditError::Io { op: "append the audit entry" }),
+        "cannot append the audit entry"
+    );
+
+    assert_eq!(
+        format!("{}", BreakReason::Malformed("truncated frame".to_owned())),
+        "malformed frame: truncated frame"
+    );
+    assert_eq!(
+        format!(
+            "{}",
+            BreakReason::MissingEntry {
+                expected: 1,
+                found: 3
+            }
+        ),
+        "missing entry: expected sequence 1, found 3"
+    );
+    assert_eq!(
+        format!(
+            "{}",
+            BreakReason::Reorder {
+                expected: 2,
+                found: 0
+            }
+        ),
+        "reordered entries: expected sequence 2, found 0"
+    );
+
+    let break_at = Break {
+        seq: 7,
+        reason: BreakReason::Reorder {
+            expected: 2,
+            found: 0,
+        },
+    };
+    assert_eq!(
+        format!("{break_at}"),
+        "entry 7: reordered entries: expected sequence 2, found 0"
+    );
 }
 
 /// A kind number outside the registry is refused by the decoder rather than

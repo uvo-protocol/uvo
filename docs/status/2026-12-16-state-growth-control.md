@@ -250,3 +250,9 @@ refuses its replay. **Not** implemented, because it requires changing what the e
   not proven, per `docs/invariants-status.md`. The mutation re-measurement for the new module is
   scheduled with the wave-B re-run; `crates/uvo-state/src/compaction.rs` must be added to
   `.cargo/mutants.toml`'s `examine_globs` for that round.
+   **Later the same day:** the module IS in `examine_globs` and the wave's one
+   re-measurement ran over it. Its three survivors are closed: `keep_all` as
+   `Default::default()` is provably equivalent (excluded with that reason), and
+   the missing negative half of `is_spent` plus `Snapshot::verify` on a tampered
+   pair are now pinned by tests in `crates/uvo-state/tests/compaction.rs`. The
+   recorded run is transcribed in `docs/mutation-testing.md`.

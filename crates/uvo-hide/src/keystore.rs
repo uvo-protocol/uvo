@@ -435,6 +435,21 @@ mod dpapi {
         }
         Ok(plaintext)
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::wide_nul;
+
+        /// The description is handed to DPAPI as a `*const u16` C string, so it
+        /// MUST be NUL-terminated: an unterminated buffer is read past its end
+        /// by the API. This pins the terminator; nothing else observes the
+        /// description (DPAPI stores it as a label and never returns it).
+        #[test]
+        fn the_description_is_nul_terminated() {
+            assert_eq!(wide_nul("ab"), vec![0x61, 0x62, 0x00]);
+            assert_eq!(wide_nul(""), vec![0x00]);
+        }
+    }
 }
 
 #[cfg(test)]

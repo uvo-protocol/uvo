@@ -148,10 +148,14 @@ fn creating_over_an_existing_key_is_refused_and_changes_nothing() {
 #[test]
 fn an_absent_or_alien_store_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
-    assert!(
-        KeystoreSigner::open(dir.path()).is_err(),
-        "an empty directory holds no device key"
-    );
+    // An empty directory: the store file is absent, which is the SPECIFIC
+    // refusal `NotFound`, not the generic "could not be read" (the two name
+    // different operator actions, and only this assertion separates them).
+    match KeystoreSigner::open(dir.path()) {
+        Err(uvo_types::UvoError::NotFound(_)) => {}
+        Err(other) => panic!("an absent store must be NotFound, got {other:?}"),
+        Ok(_) => panic!("an empty directory must not open a device key"),
+    }
 
     let store = dir.path().join(KEY_FILE_NAME);
     fs::write(&store, b"this is not a UVO key store").expect("write alien store");

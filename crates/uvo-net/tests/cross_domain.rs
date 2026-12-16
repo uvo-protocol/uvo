@@ -10,7 +10,7 @@ use uvo_net::{
     CrossDomainRefusal, Destination, FinalityProof, FinalityRule, GuardScope, SourceView,
 };
 use uvo_state::{IdentitySnapshot, State};
-use uvo_transaction::{Output, SignerRef, Transaction, TxBody};
+use uvo_transaction::{Leg, Output, SignerRef, Transaction, TxBody};
 use uvo_types::{
     AssetClassId, ChainId, DeviceId, DomainId, EntityId, Hash32, ObjectId, Quantity, TxId,
 };
@@ -257,6 +257,21 @@ fn a_valid_import_is_accepted_and_writes_the_guard() {
         "the guard holds the source object id"
     );
     assert_eq!(guard.len(), 1);
+    // The negative halves of every accessor: a scope with nothing in it is
+    // empty with len 0, an object nobody guarded is reported as neither
+    // guarded nor known, and the credited entry reads back field for field
+    // through `get` (the same values the returned credit carries).
+    assert!(GuardScope::new().is_empty());
+    assert_eq!(GuardScope::new().len(), 0);
+    assert!(!guard.is_guarded(&source.fresh));
+    assert!(guard.get(&source.fresh).is_none());
+    let recorded = guard
+        .get(&source.first)
+        .expect("the credited entry is readable");
+    assert_eq!(recorded.source_object, source.first);
+    assert_eq!(recorded.consuming_tx, source.consume_first);
+    assert_eq!(recorded.seq, 3);
+    assert!(!guard.is_empty());
 }
 
 /// The largest historical loss class: a second claim naming the same source
@@ -588,4 +603,189 @@ fn the_prototype_is_deterministic_for_the_same_inputs() {
         CrossDomainRefusal::Duplicate { object, .. } => assert_eq!(object, first.first),
         other => panic!("expected a Duplicate refusal, got {other:?}"),
     }
+}
+
+/// A presented log of the RIGHT length but naming a transaction the state
+/// never applied is refused: the length check alone cannot see it, so the
+/// per-entry rule (every id unique AND applied) is the check that refuses.
+/// Under the `|| -> &&` mutant a swapped-in stranger would pass the loop and
+/// the length comparison would agree, so this is the case that separates them.
+#[test]
+fn a_same_length_log_naming_a_stranger_transaction_is_refused() {
+    let source = source_scenario();
+    let proof = view(&source).prove(source.first).unwrap();
+    let mut swapped = source.log.clone();
+    // Same length; one position now names a transaction that was never
+    // applied. The proof's own consuming transaction is left untouched, so
+    // every OTHER check would pass and only the history rule can refuse.
+    swapped[3] = transfer_tx(source.fresh, 7, 99);
+    let swapped_view = SourceView {
+        log: &swapped,
+        ..view(&source)
+    };
+    match swapped_view.verify(&proof).unwrap_err() {
+        CrossDomainRefusal::HistoryMismatch { applied, recorded } => {
+            assert_eq!(applied, 5);
+            assert_eq!(recorded, 5);
+        }
+        other => panic!("expected a HistoryMismatch refusal, got {other:?}"),
+    }
+}
+
+/// An EXCHANGE consumes the inputs of BOTH legs: an object spent by either leg
+/// alone is a finality-provable consumption, and the proof for it is accepted.
+/// The mirror must read both legs; under an `|| -> &&` (or the deleted arm) an
+/// object in one leg only would be reported as consumed by no transaction.
+#[test]
+fn an_exchange_leg_consumes_its_own_inputs() {
+    let domain = domain_a();
+    let mut state = State::new(domain);
+    state.identities.insert(issuer(), snapshot(1));
+    state.identities.insert(alice(), snapshot(2));
+    state.identities.insert(bob(), snapshot(3));
+    let class = AssetClass::new("UVO", 0, Some(issuer()), domain);
+    let asset = class.id;
+    state.register_asset(class);
+
+    let mut log = Vec::new();
+
+    let alice_issue = issue_tx(asset, 10, alice(), 1);
+    let alice_object = derive_object_id(asset, Quantity::new(10), alice(), alice_issue.id(), 0);
+    apply_ok(&mut state, &alice_issue);
+    log.push(alice_issue);
+
+    let bob_issue = issue_tx(asset, 20, bob(), 2);
+    let bob_object = derive_object_id(asset, Quantity::new(20), bob(), bob_issue.id(), 0);
+    apply_ok(&mut state, &bob_issue);
+    log.push(bob_issue);
+
+    let stale_head = state.commitment();
+
+    // One exchange: alice's object is consumed by leg A only, bob's by leg B
+    // only, and each leg conserves its own amount.
+    let exchange = Transaction {
+        domain,
+        chain: chain_a(),
+        timestamp: 3,
+        nonce: 3,
+        body: TxBody::Exchange {
+            leg_a: Leg {
+                inputs: vec![alice_object],
+                outputs: vec![Output {
+                    to: bob(),
+                    amount: Quantity::new(10),
+                }],
+            },
+            leg_b: Leg {
+                inputs: vec![bob_object],
+                outputs: vec![Output {
+                    to: alice(),
+                    amount: Quantity::new(20),
+                }],
+            },
+        },
+        signers: vec![
+            SignerRef {
+                identity: alice(),
+                device: device_of(2),
+            },
+            SignerRef {
+                identity: bob(),
+                device: device_of(3),
+            },
+        ],
+    };
+    let exchange_id = exchange.id();
+    apply_ok(&mut state, &exchange);
+    log.push(exchange);
+
+    let source = Source {
+        state,
+        log,
+        first: alice_object,
+        fresh: bob_object,
+        consume_first: exchange_id,
+        consume_second: exchange_id,
+        stale_head,
+    };
+
+    // Each object is provable through the leg that consumed it.
+    for object in [alice_object, bob_object] {
+        let view = view(&source);
+        let proof = view
+            .prove(object)
+            .expect("an exchange-consumed object is finality-provable");
+        assert_eq!(proof.consuming_tx, exchange_id);
+        assert_eq!(proof.seq, 3, "the exchange is at position 3");
+        let mut guard = GuardScope::new();
+        let mut destination = Destination::new(domain_b(), &mut guard);
+        destination
+            .import(&proof, &view)
+            .expect("the exchange proof is accepted");
+        assert!(guard.is_guarded(&object));
+    }
+}
+
+/// A CONSUME spends the objects it names (into the null holder): a proof for
+/// one is emitted and accepted. Under the deleted `Burn | Consume | Redeem`
+/// arm a consumed object would look like one no committed transaction
+/// consumes, and no proof could be emitted for it.
+#[test]
+fn a_consume_instruction_consumes_its_objects() {
+    let domain = domain_a();
+    let mut state = State::new(domain);
+    state.identities.insert(issuer(), snapshot(1));
+    state.identities.insert(alice(), snapshot(2));
+    let class = AssetClass::new("UVO", 0, Some(issuer()), domain);
+    let asset = class.id;
+    state.register_asset(class);
+
+    let mut log = Vec::new();
+
+    let issue = issue_tx(asset, 10, alice(), 1);
+    let object = derive_object_id(asset, Quantity::new(10), alice(), issue.id(), 0);
+    apply_ok(&mut state, &issue);
+    log.push(issue);
+
+    let stale_head = state.commitment();
+
+    let consume = Transaction {
+        domain,
+        chain: chain_a(),
+        timestamp: 2,
+        nonce: 2,
+        body: TxBody::Consume {
+            objects: vec![object],
+        },
+        signers: vec![SignerRef {
+            identity: alice(),
+            device: device_of(2),
+        }],
+    };
+    let consume_id = consume.id();
+    apply_ok(&mut state, &consume);
+    log.push(consume);
+
+    let source = Source {
+        state,
+        log,
+        first: object,
+        fresh: object,
+        consume_first: consume_id,
+        consume_second: consume_id,
+        stale_head,
+    };
+
+    let view = view(&source);
+    let proof = view
+        .prove(object)
+        .expect("a consumed object is finality-provable");
+    assert_eq!(proof.consuming_tx, consume_id);
+    assert_eq!(proof.seq, 2);
+    let mut guard = GuardScope::new();
+    let mut destination = Destination::new(domain_b(), &mut guard);
+    destination
+        .import(&proof, &view)
+        .expect("the consume proof is accepted");
+    assert!(guard.is_guarded(&object));
 }

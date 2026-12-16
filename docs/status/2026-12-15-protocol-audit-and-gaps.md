@@ -504,11 +504,16 @@ moved since, and where each ranked item stands, so a reader does not mistake the
 list above for the current queue.
 
 **Added 2026-12-16, second pass: items 1 and 2 are now implemented here, and item
-12 is half done.** What follows in this paragraph is the state as first written;
+12 is half done.** **Third pass, later the same day: every codeable item is now
+closed in this repository** - items 3, 4, 5, 11 and 12 in Wave A, items 6, 8, 9,
+10, 13 and 15 in Wave B - and the remainder is blocked outside this repository
+with a named owner. What follows in this paragraph is the state as first written;
 the entries below it record what landed after.
 
-Nothing else in items 3-14 has been implemented in THIS repository, with one
-exception recorded in its own entry below (item 12's README half). The work that
+Nothing else in items 3-14 had been implemented in THIS repository at that first
+pass, with one exception recorded in its own entry below (item 12's README half).
+The later passes are the Wave A and Wave B paragraphs near the end of this
+section. The work that
 landed in the meantime is in the sibling implementation repository
 (`E:\gh\uvocash`, the private-cash programme's own tree), which is the subject of
 section 4 rather than of this audit's coverage: the wire size budgets are now
@@ -638,17 +643,36 @@ Idea 12's gate exists as `scripts/check-crate-count.mjs`, runs in `verify.mjs` a
 in CI, and carries the two `AGENTS.md` statements as explicit pending entries that
 fail once stale. Idea 16 put the decision records and the threat/trust models on
 the site as 22 mirror pages, bodies byte-identical to their sources. Idea 5's Kani
-harnesses were NOT authored: `cargo kani` is not installed on this machine, so a
-harness could not be run even once, and an unrunnable artifact is not a verified
-deliverable - it stays open with that stated reason.
+harnesses WERE authored and RUN: `cargo kani` 0.68.0 (CBMC 6.11) was installed
+in WSL, five bounded harnesses over the codec were executed under explicit
+wall-clock budgets, and every one of the three attempted reached its bound
+without a verdict - the measured intractability IS the outcome of this pass, and
+`docs/status/2026-12-16-kani-codec-proofs.md` records each harness, its bound,
+its transcript size and the two concrete routes that would close it. The item
+stays open with that sharper reason, and no codec property is claimed proven by
+Kani: the proptest suite, the frozen vectors and the mutation gate remain the
+codec's evidence.
 
-**Wave B - adds mutants, so it is followed by one re-measurement.** Idea 6 (the
-device-backed `DeviceSigner` behind the existing seam), idea 8 (the `TimeSource`
-seam and its policy - the authority choice stays OWNER), idea 9 (commitment-
-preserving state-growth control), idea 10 (the single-machine cross-domain
-finality prototype), idea 13 (`uvo escrow` with a frozen digest) and idea 15 (the
-append-only audit log and safe-mode). Batching them and measuring once is the point
-of the split.
+**Wave B - DONE, and measured ONCE for exactly the reason the split existed.**
+Idea 6 (the device-backed `DeviceSigner` behind the existing seam, `GD-0022`),
+idea 8 (the `TimeSource` seam and its clock policy - the authority choice stays
+OWNER, `GD-0020`), idea 9 (commitment-preserving state-growth control, `GD-0021`),
+idea 10 (the single-machine cross-domain finality prototype, `GD-0022`), idea 13
+(`uvo escrow` with a frozen digest) and idea 15 (the append-only audit log and
+the safe-mode gate, `GD-0022`) are all in the tree with their own tests and
+status notes under `docs/status/2026-12-16-*`. The six modules the wave added
+joined `.cargo/mutants.toml`, so the scope grew from 26 to 32 files and the
+recorded measurement was re-run, once, over the widened scope. That first pass
+reported 38 survivors, and they were worth the run: each is now either killed by
+a test added for exactly it (a store refusal variant, three `Display` texts, the
+negative half of four accessors, the encoder/decoder arms that make an EXCHANGE
+and a CONSUME count as consumption, two read-error kinds that only `NotFound`
+separated) or excluded in `.cargo/mutants.toml` with its stated reason (three
+provably equivalent forms, and the Unix-only halves of the keystore's platform
+split that the gate's Windows build never compiles - a coverage gap, named as
+one). The numbers that stand are the re-run's: recorded in
+`docs/mutation-latest.json` and transcribed into `docs/mutation-testing.md`,
+where the scope, the run time and the exclusions are stated together.
 
 **Blocked outside this repository, each with its owning row already written.**
 The cryptographic audit and the hardware key (OWN-5, `GD-0017`), the operated

@@ -210,3 +210,11 @@ pre-existing code in other crates).
   store or the conformance harness, and no repo-wide mutation re-measurement was run
   (one re-measurement happens later, after all wave-B work — add
   `crates/uvo-net/src/cross_domain.rs` to the mutation scope).
+  **Later the same day:** the path IS in the scope (32 files) and the wave's one
+  re-measurement ran over it. Its survivors — the `consumes` mirror's EXCHANGE
+  arm and its `Burn | Consume | Redeem` arm, the `|| -> &&` inside it, four
+  accessor negatives and the same-length-log case — are now killed by the tests
+  named in this same file (`an_exchange_leg_consumes_its_own_inputs`,
+  `a_consume_instruction_consumes_its_objects`,
+  `a_same_length_log_naming_a_stranger_transaction_is_refused`, and the extended
+  import test), and the recorded run is transcribed in `docs/mutation-testing.md`.

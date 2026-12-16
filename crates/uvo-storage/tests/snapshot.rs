@@ -250,3 +250,47 @@ fn an_applied_id_without_its_transaction_is_kept() {
     let plan = plan_from_log(&state, std::slice::from_ref(&spend));
     assert!(plan.is_droppable(&spend.id()));
 }
+
+/// Only `NotFound` means "no snapshot has been written": a path that EXISTS
+/// but cannot be read is a read error, and an unreadable anchor is a read
+/// error too, not a missing one. A directory where the file belongs produces
+/// a non-`NotFound` error on every platform, and the file names are the
+/// documented ones (`snapshot.cbor`, `snapshot.anchor`).
+#[test]
+fn an_unreadable_snapshot_or_anchor_is_a_read_error_not_an_absent_one() {
+    // No file at all: the documented `Ok(None)`.
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    assert!(
+        store.load_snapshot().unwrap().is_none(),
+        "an empty store has no snapshot"
+    );
+
+    // The snapshot path exists as a DIRECTORY: the read fails with a kind
+    // that is not NotFound and must be reported as a read error.
+    std::fs::create_dir(dir.path().join("snapshot.cbor")).unwrap();
+    match store.load_snapshot() {
+        Err(StorageError::Codec(uvo_types::UvoError::Malformed(message))) => {
+            assert_eq!(message, "cannot read the snapshot");
+        }
+        other => panic!("an unreadable snapshot must be a read error, got {other:?}"),
+    }
+
+    // A stored pair whose anchor is now unreadable: the pair is incomplete in
+    // a way that is NOT "the anchor was never written".
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let (state, spend) = fixture();
+    store.append_tx(&spend).unwrap();
+    let plan = store.compact_plan(&state).unwrap();
+    let snapshot = Snapshot::take(&state, &plan);
+    store.save_snapshot(&snapshot).unwrap();
+    std::fs::remove_file(dir.path().join("snapshot.anchor")).unwrap();
+    std::fs::create_dir(dir.path().join("snapshot.anchor")).unwrap();
+    match store.load_snapshot() {
+        Err(StorageError::Codec(uvo_types::UvoError::Malformed(message))) => {
+            assert_eq!(message, "cannot read the snapshot anchor");
+        }
+        other => panic!("an unreadable anchor must be a read error, got {other:?}"),
+    }
+}

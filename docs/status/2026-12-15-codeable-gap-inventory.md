@@ -25,8 +25,10 @@ whole delegation chain (`uvo-authority::verify_delegation_chain_unsigned`; the
 limitations bullet says so). **A7** and **A8** were fixed in the text where they
 lived. **A10** stays open (cross-store conflicting-branch detection), as do the B
 and C rows - except the B row that said Kani is absent: Kani 0.68 now runs in
-this machine's WSL distro and the codec harnesses are executed there
-(`docs/status/2026-12-16-kani-codec-proofs.md`).
+this machine's WSL distro, the codec harnesses were authored and executed
+there, and the measured outcome - no bounded attempt reached a verdict - is
+recorded with each harness, its bound and its transcript size in
+`docs/status/2026-12-16-kani-codec-proofs.md`.
 
 ## A - codeable now, ranked by value
 
@@ -45,7 +47,12 @@ this machine's WSL distro and the codec harnesses are executed there
 
 ## B - environment-gated (no code change closes these here)
 
-- Kani harness for the byte parser (G-F2): Kani is absent on this machine; install/setup is an environment act.
+- Kani harness for the byte parser (G-F2): **corrected by the addendum above** —
+  Kani 0.68 runs in this machine's WSL distro, the codec harnesses were authored
+  and executed there, and every bounded attempt exhausted its budget without a
+  verdict (the measured outcome, with each harness, bound and transcript size, is
+  `docs/status/2026-12-16-kani-codec-proofs.md`). What is still an environment
+  act is a budget this machine does not have, or smaller bounds — not the install.
 - `tla2tools.jar` + Java 11+ for TLC: present here via cache and installed in CI; not a code gap.
 - Hardware-backed key (GD-0017, condition 2 of WP-8): the codeable seam (`DeviceSigner` in `crates/uvo-hide/src/lib.rs`) is delivered; a device-backed implementation needs a secure element / cloud HSM (external hardware).
 - Production fuzz / property campaign at a production bar (G-T3/G-Z1): continuous infrastructure, not a one-round code change.

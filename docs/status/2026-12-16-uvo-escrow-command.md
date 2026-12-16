@@ -126,4 +126,9 @@ and the default scenario is executed twice per run to show the bytes do not move
 * `apps/uvo-cli/src/main.rs` (minimal wiring: module, `Escrow` subcommand, arm)
 * `apps/uvo-cli/Cargo.toml` + root `Cargo.toml` (the `uvo-escrow` dependency
   edge; it was in `Cargo.lock` as a member but depended on by nothing)
+
+**Later the same day:** `apps/uvo-cli/src/escrow.rs` IS in `examine_globs`
+(the scope stands at 32 files), and the CLI slice — the documented pre-push
+check — was re-measured over the grown CLI: **154 mutants**, up from 106 before
+the wave. The numbers are transcribed in `docs/mutation-testing.md`.
 * `conformance/README.md` (the escrow sentence, corrected + extended as quoted above)

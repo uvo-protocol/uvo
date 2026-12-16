@@ -897,6 +897,19 @@ fn inv02_a_respend_of_a_spent_object_is_refused_by_the_tombstone_after_compactio
         snapshot.compacted.is_spent(&f.obj1),
         "the tombstone is in the representation"
     );
+    // The negative half: an id no spend ever touched is NOT a tombstone. The
+    // derived id below names no object the fixture created (output index 7).
+    let stranger = derive_object_id(
+        asset().id,
+        Quantity(1),
+        holder_id(),
+        f.transfer_of_obj1.id(),
+        7,
+    );
+    assert!(
+        !snapshot.compacted.is_spent(&stranger),
+        "only spent objects leave tombstones"
+    );
 
     let replay = apply(&restored, &f.transfer_of_obj1, &report);
     match &replay {
@@ -1116,6 +1129,16 @@ fn the_anchor_verifies_before_and_after_compaction() {
         }
         other => panic!("expected a compacted mismatch, got {other:?}"),
     }
+    // The same refusal through the entry point callers use: `Snapshot::verify`
+    // must not answer Ok for a tampered pair.
+    let tampered_pair = Snapshot {
+        anchor: reloaded.anchor.clone(),
+        compacted: tampered.clone(),
+    };
+    assert!(
+        tampered_pair.verify().is_err(),
+        "a tampered pair must not verify through Snapshot::verify"
+    );
 
     // A tampered anchor: the source commitment is replaced, so the anchor no
     // longer describes the state it claims to.

@@ -158,6 +158,15 @@ first CI run on Linux is what will turn them green (or red).
 | `Cargo.lock` | two dependency edges inside the existing `uvo-hide` entry (`windows-sys`, `tempfile`) — **no new package, no version change**. The lock also carries a sibling's unrelated `uvo-escrow` edge; that hunk is not from this round |
 | `docs/status/2026-12-16-keystore-device-signer.md` | this file |
 
+**Later the same day:** the path IS in `.cargo/mutants.toml`'s `examine_globs`
+(the scope stands at 32 files) and the wave's one re-measurement ran over it.
+It reported 15 survivors in this module, and every one of them is now either
+killed by a test (`NotFound` on an absent store, the NUL terminator of the
+DPAPI description) or excluded in the config with its stated reason — the
+Unix-only halves of the platform split, which this gate's Windows build never
+compiles (a coverage gap, named as one), plus one provably equivalent constant.
+The recorded run is transcribed in `docs/mutation-testing.md`.
+
 ## 7. What this round does not claim
 
 * It does not meet, or move, condition (2) of `docs/audit-scope.md`: no hardware

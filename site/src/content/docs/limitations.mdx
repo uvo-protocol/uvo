@@ -197,8 +197,8 @@ is a "TODO" — these are facts about the current state.**
   bounded run count. Neither replaces an audit.
 - **Mutation testing covers the workspace and the three out-of-workspace
   surfaces, at 100 %.** A `cargo mutants` run over `.cargo/mutants.toml` reports
-  **no survivors out of 1468 mutants generated across the 26 workspace files**
-  (1269 caught, 197 unviable -- the tool's "replace the body with `Default`"
+  **no survivors out of 1762 mutants generated across the 32 workspace files**
+  (1505 caught, 257 unviable -- the tool's "replace the body with `Default`"
   mutator applied where the return type has no `Default`), measured **2026-12-16**,
   and the three surfaces
   that are their own cargo workspaces likewise report none:
