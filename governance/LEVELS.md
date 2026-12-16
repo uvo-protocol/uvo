@@ -135,10 +135,12 @@ trust models are written.
 discovery, synchronisation and partition protection exist, and a conflict
 resolution rule is specified **and** implemented.
 
-**Evidence.** `spec/consensus/network.md` is `not built`; `spec/consensus/finality.md`
-is `specified` (a rule is written, not implemented); `crates/uvo-net` is a
-loopback-only, in-process prototype of one ordering round, in which a quorum signs
-the same state commitment and equivocation is detected (GD-0012).
+**Evidence (as first written, 2026-12-15).** `spec/consensus/network.md` was then
+`not built`; `spec/consensus/finality.md` is `specified` (a rule is written, not
+implemented); `crates/uvo-net` was a loopback-only, in-process prototype of one
+ordering round, in which a quorum signs the same state commitment and equivocation
+is detected (GD-0012). **Since GD-0023 (2026-12-16) the two rows below replace
+this paragraph.**
 
 **Evidence (2026-12-16).** The protocol is **named and driven**: chained HotStuff
 (**GD-0019**) runs over **real loopback TCP sockets** — blocks, signed block votes
@@ -149,8 +151,9 @@ silent leader, and a **refusal** when no quorum forms (`crates/uvo-net/src/wire.
 **GD-0023**). Node identities are HIDE devices and every link completes the NR-5
 mutual challenge-response before one application byte (`crates/uvo-transport/src/stream.rs`).
 Measured: four threads and four **processes** agree on one state, one tip and one
-commit log, with the same report digest (`cargo test -p uvo-net`). The two linked
-levels below stay open, and `spec/consensus/network.md` is now `build: partial`
+commit log — the in-process runs pinned by one report digest across repeated
+runs, the process runs asserted equal to the in-process state, tip and commit log
+(`cargo test -p uvo-net`). `spec/consensus/network.md` is now `build: partial`
 instead of `not built`.
 
 **Why not met.** One criterion item is absent and one is only modelled.

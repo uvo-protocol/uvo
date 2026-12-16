@@ -1056,3 +1056,159 @@ fn broadcast(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One envelope a member signs, naming whatever sender the test asks for.
+    fn vote_from(signer: &Member, sender: EnvelopeId) -> Envelope {
+        Envelope::sign(
+            EnvelopeBody {
+                sender,
+                round: 1,
+                view: 0,
+                payload: Payload::BlockVote {
+                    block: Hash32::ZERO,
+                    height: 1,
+                },
+            },
+            &signer.device(),
+        )
+    }
+
+    #[test]
+    fn the_honest_envelope_verifies_and_a_forged_sender_does_not() {
+        let zero = member(7, 0);
+        let one = member(7, 1);
+        let honest = vote_from(&zero, zero.envelope_id);
+        assert!(verify_from(&honest, &zero).is_ok());
+
+        // Signed by member 1, but the body names member 0: the signature is
+        // valid under member 1's key, so only the sender binding refuses it.
+        let forged = vote_from(&one, zero.envelope_id);
+        assert!(matches!(
+            verify_from(&forged, &one),
+            Err(WireError::Protocol(_))
+        ));
+
+        // Signed by member 0 and naming member 0, verified against member 1's
+        // key: the signature itself refuses it.
+        assert!(verify_from(&honest, &one).is_err());
+    }
+
+    #[test]
+    fn remaining_of_is_none_once_the_deadline_has_passed() {
+        assert!(remaining_of(Instant::now(), Duration::from_secs(60)).is_some());
+        let past = Instant::now() - Duration::from_millis(50);
+        assert!(remaining_of(past, Duration::from_millis(10)).is_none());
+    }
+
+    /// A digest no node inserted reports height 0, and every refusal says
+    /// something: the CLI prints these strings, so an empty one is a defect.
+    #[test]
+    fn an_unknown_digest_has_height_zero_and_every_refusal_reads() {
+        let store = ChainStore::new(ValidatorSet::new(4).expect("four validators"));
+        assert_eq!(block_height(&store, Hash32::ZERO), 0);
+
+        let refusals = [
+            WireError::Protocol("the driver refused this"),
+            WireError::Link(LinkError::Closed),
+            WireError::Link(LinkError::Timeout),
+            WireError::Link(LinkError::Oversized { found: 7 }),
+            WireError::Link(LinkError::Io { op: "accept" }),
+        ];
+        for refusal in refusals {
+            let text = refusal.to_string();
+            assert!(!text.is_empty(), "a refusal with no message");
+            assert!(
+                text.contains("failed") || text.contains("refused"),
+                "a refusal that does not say what happened: {text}"
+            );
+        }
+        let refused = WireError::Net(NetError::TooFewNodes { nodes: 3 });
+        assert!(refused.to_string().contains("too few nodes"));
+    }
+
+    #[test]
+    fn the_world_is_a_function_of_the_seed() {
+        let again = member(7, 0);
+        let zero = member(7, 0);
+        assert_eq!(zero.envelope_id, again.envelope_id);
+        let ids: Vec<EnvelopeId> = (0..4).map(|i| member(7, i).envelope_id).collect();
+        let distinct: BTreeSet<EnvelopeId> = ids.iter().copied().collect();
+        assert_eq!(distinct.len(), ids.len(), "one seed, four distinct members");
+        assert_ne!(member(8, 0).envelope_id, zero.envelope_id);
+    }
+
+    #[test]
+    fn commit_new_appends_each_root_once() {
+        let set = ValidatorSet::new(4).expect("four validators");
+        let mut store = ChainStore::new(set);
+        let genesis = store.insert_block(Block::new(Hash32::ZERO, Hash32::ZERO, 0));
+        for voter in 0..4 {
+            store.record_vote(voter, genesis).expect("a genesis vote");
+        }
+        store.certify(genesis).expect("the genesis certifies");
+
+        let mut parent = genesis;
+        for height in 1..=2u64 {
+            let block = Block::new(parent, Hash32::ZERO, height);
+            let digest = store.insert_block(block);
+            for voter in 0..4 {
+                store.record_vote(voter, digest).expect("a vote");
+            }
+            store.certify(digest).expect("the block certifies");
+            parent = digest;
+        }
+
+        let mut log: Vec<Hash32> = Vec::new();
+        commit_new(&store, &mut log);
+        assert_eq!(log, vec![genesis], "the 3-chain commits exactly the root");
+        commit_new(&store, &mut log);
+        assert_eq!(log.len(), 1, "a second pass appends nothing");
+    }
+
+    #[test]
+    fn validate_refuses_a_plan_outside_its_bounds() {
+        // The largest plan the driver accepts: 199 is the greatest `3f + 1`
+        // under the 200-member ceiling, so an off-by-one at the ceiling is
+        // caught from both sides.
+        let largest = WirePlan {
+            nodes: 199,
+            ..WirePlan::honest(7, 4, 0, 10)
+        };
+        assert!(validate(&largest).is_ok(), "199 members are a valid plan");
+
+        // 200 passes the ceiling and fails the arithmetic, so the two bounds
+        // are told apart by different errors.
+        let not_three_f_plus_one = WirePlan {
+            nodes: 200,
+            ..WirePlan::honest(7, 4, 0, 10)
+        };
+        assert!(matches!(
+            validate(&not_three_f_plus_one),
+            Err(WireError::Protocol(_))
+        ));
+
+        let too_many = WirePlan {
+            nodes: 201,
+            ..WirePlan::honest(7, 4, 0, 10)
+        };
+        assert!(matches!(
+            validate(&too_many),
+            Err(WireError::Net(NetError::TooManyNodes { nodes: 201 }))
+        ));
+
+        let mut bad_silent = WirePlan::honest(7, 4, 0, 10);
+        bad_silent.silent = vec![4];
+        assert!(matches!(validate(&bad_silent), Err(WireError::Protocol(_))));
+
+        let mut not_three_f_plus_one = WirePlan::honest(7, 5, 0, 10);
+        not_three_f_plus_one.silent = Vec::new();
+        assert!(matches!(
+            validate(&not_three_f_plus_one),
+            Err(WireError::Protocol(_))
+        ));
+    }
+}

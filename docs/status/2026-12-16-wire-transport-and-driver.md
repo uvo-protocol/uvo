@@ -52,7 +52,7 @@ repeated runs and across the two carriers (threads and processes).
 | `probe_tiny_concrete_codec_cases` | **VERIFICATION SUCCESSFUL** | 35 s (run 6, after the unwind fix) |
 | `probe_roundtrip_small_u64_bounded_heads` | **VERIFICATION SUCCESSFUL** | 1 m 22 s |
 | `probe_no_panic_two_byte_inputs` | **VERIFICATION SUCCESSFUL** | 3 m 41 s |
-| `decoder_rejects_non_canonical_constructed_cases` | see the run-6 log | 1800 s budget |
+| `decoder_rejects_non_canonical_constructed_cases` | **VERIFICATION SUCCESSFUL** | 4 m 28 s (run 8, after its map witnesses moved off `decode_value::<CborValue>`) |
 
 Two measured bound lessons from run 5, both recorded in the module header: (1) the tight harnesses
 verify, and the reason the earlier runs never reached a verdict was CBMC **unwinding** the

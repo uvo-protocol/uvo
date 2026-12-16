@@ -109,7 +109,8 @@ fn an_oversized_announcement_is_refused_by_the_bound() {
     let mut raw = TcpStream::connect(&addr).expect("raw connect");
     // Announce u32::MAX bytes and send nothing: the receiver must refuse on the
     // announcement alone.
-    raw.write_all(&u32::MAX.to_be_bytes()).expect("write length");
+    raw.write_all(&u32::MAX.to_be_bytes())
+        .expect("write length");
     raw.flush().expect("flush");
 
     let mut connection = listener.accept().expect("accept");

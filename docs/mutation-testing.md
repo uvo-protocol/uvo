@@ -26,14 +26,18 @@ Then, from the repository root:
 
     # Raw run. --timeout is a per-mutant wall-clock bound, in seconds; which
     # files are mutated comes from .cargo/mutants.toml.
-    cargo mutants --workspace --timeout 120
+    cargo mutants --workspace --timeout 300
 
     # The gate wrapper: same run, then FAILS if any mutant survived.
     node scripts/check-mutants.mjs
 
-The wrapper adds `--workspace` and `--timeout 120` when you do not pass them,
+The wrapper adds `--workspace` and `--timeout 300` when you do not pass them,
 forwards everything else to cargo-mutants, and exits `1` if any mutant survived,
-`0` if all were caught, `2` if the run produced no report. `--workspace` is not
+`0` if all were caught, `2` if the run produced no report. **The bound also covers
+the unmutated baseline**, which is one `cargo test --workspace`: it was raised
+from 120 s to 300 s in the wire round (GD-0023), when that suite began carrying
+real loopback sockets and a process-per-member test and 115 s of measured test
+time left 120 s a coin toss; 300 s keeps a hanging mutant bounded. `--workspace` is not
 decoration: the scope spans several packages, and a single `-p` would mutate only
 one of them while the gate still reported success. It is a **blocking gate**: the
 `mutation` job runs it on every push, so a pull request that leaves a mutant alive
@@ -104,6 +108,16 @@ run, record it and let the guard tell you which statement is still behind:
   `uvo-net`'s `cross_domain.rs` and `uvo-storage`'s `audit_log.rs` -- each pinned
   by the tests its own round added (the wave's per-feature status notes under
   `docs/status/` name them).
+  The wire round (2026-12-16, GD-0023) added the two files the network layer
+  gained: `uvo-transport/src/stream.rs` (the socket, the length bound and the
+  NR-5 challenge-response over a byte stream, pinned by
+  `crates/uvo-transport/tests/stream.rs`) and `uvo-net/src/wire.rs` (the chained
+  driver: block/vote/certificate handling, the quorum and its refusal, the view
+  change and the commit bookkeeping, pinned by `tests/wire.rs`,
+  `tests/wire_process.rs` and the CLI's `net --tcp` test). Its
+  `src/bin/wire-node.rs` is deliberately NOT named, for the same reason as
+  `net-refusals.rs`: it is the process harness the process test drives, not
+  protocol logic.
 - `test_package` is **deliberately NOT set**. It runs ONE package's tests for
   EVERY mutant, which is wrong the moment the scope spans more than one crate;
   with it unset, cargo-mutants runs the tests of the package each mutant belongs

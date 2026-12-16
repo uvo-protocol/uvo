@@ -68,6 +68,8 @@
 //! None of these files is a mutation target: they are proof-only code, so they
 //! must not be added to any `.cargo/mutants.toml` scope.
 
+use std::collections::BTreeMap;
+
 use crate::{decode_value, from_canonical, to_canonical, CborValue};
 use uvo_types::{Hash32, Quantity};
 
@@ -236,11 +238,22 @@ fn decoder_never_panics_on_arbitrary_bytes() {
     let _ = from_canonical::<CborValue>(input);
 }
 
-/// The decoder's rejection obligations, on constructed witnesses — one
-/// non-canonical construction per rule the crate documents. Each assertion
-/// fails if the decoder accepts that construction.
+/// The typed decoders' rejection obligations, on constructed witnesses — one
+/// non-canonical construction per rule a typed decode path enforces. Each
+/// assertion fails if the decoder accepts that construction.
+///
+/// Measured 2026-12-17: this harness carried its map witnesses through
+/// `decode_value::<CborValue>` and never reached a verdict — 300 s, 900 s and
+/// 1800 s budgets all expired inside CBMC's unwinding of the recursive
+/// `drop_glue::<CborValue>` (the transcript ends in
+/// `Unwinding recursion ... <(CborValue, CborValue) ...>`), even at
+/// `#[kani::unwind(4)]`. The witnesses below therefore go through the **typed**
+/// map decoder, which enforces the same rule (`BTreeMap`'s `Decode` compares
+/// raw key bytes and refuses a non-ascending key) without materialising a
+/// recursive value. The `CborValue` path keeps its coverage in the proptest
+/// suite and the frozen rejection vectors.
 #[kani::proof]
-#[kani::unwind(6)]
+#[kani::unwind(4)]
 fn decoder_rejects_non_canonical_constructed_cases() {
     // Trailing bytes after a complete value.
     kani::assert(
@@ -248,7 +261,7 @@ fn decoder_rejects_non_canonical_constructed_cases() {
         "trailing byte after a u64 was accepted",
     );
     kani::assert(
-        decode_value(&[0xf6, 0xf6]).is_err(),
+        from_canonical::<Option<bool>>(&[0xf6, 0xf6]).is_err(),
         "trailing byte after null was accepted",
     );
 
@@ -271,14 +284,14 @@ fn decoder_rejects_non_canonical_constructed_cases() {
         "u32::MAX encoded with an eight-byte argument was accepted",
     );
 
-    // Map keys not strictly ascending: {2: null, 1: null} (descending) and
-    // {1: null, 1: null} (repeated).
+    // Map keys not strictly ascending: {2: 1, 1: 0} (descending) and
+    // {1: 0, 1: 1} (repeated).
     kani::assert(
-        decode_value(&[0xa2, 0x02, 0xf6, 0x01, 0xf6]).is_err(),
+        from_canonical::<BTreeMap<u64, u64>>(&[0xa2, 0x02, 0x01, 0x01, 0x00]).is_err(),
         "a map with descending keys was accepted",
     );
     kani::assert(
-        decode_value(&[0xa2, 0x01, 0xf6, 0x01, 0xf6]).is_err(),
+        from_canonical::<BTreeMap<u64, u64>>(&[0xa2, 0x01, 0x00, 0x01, 0x01]).is_err(),
         "a map with repeated keys was accepted",
     );
 }

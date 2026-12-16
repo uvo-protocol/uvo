@@ -13,7 +13,14 @@
 //   --workspace        (mutate every package the configured globs select; this
 //                      is what makes a multi-crate scope work -- a single `-p`
 //                      would mutate only one package)
-//   --timeout 120      (per-mutant wall-clock bound)
+//   --timeout 300      (per-mutant wall-clock bound, which is ALSO the bound on
+//                      the unmutated baseline run: the baseline executes the
+//                      whole workspace suite once, and since the wire round
+//                      (GD-0023) that suite carries real sockets and
+//                      process-per-member tests -- measured 115 s of test time
+//                      on an idle machine, so 120 s was no longer a bound, it
+//                      was a coin toss. 300 s keeps a hanging mutant bounded
+//                      while letting the baseline finish under load.)
 // Everything else on the command line is forwarded to cargo-mutants verbatim,
 // so a run can be narrowed, e.g.:
 //   node scripts/check-mutants.mjs -F "replace trusted -> bool with true"
@@ -41,7 +48,7 @@ const hasFlag = (...names) =>
 
 const args = [];
 if (!hasFlag("-p", "--package", "--workspace")) args.push("--workspace");
-if (!hasFlag("-t", "--timeout")) args.push("--timeout", "120");
+  if (!hasFlag("-t", "--timeout")) args.push("--timeout", "300");
 args.push(...userArgs);
 
 console.log(`check-mutants: cargo mutants ${args.join(" ")}\n`);

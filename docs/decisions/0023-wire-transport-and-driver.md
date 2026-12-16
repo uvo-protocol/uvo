@@ -15,7 +15,9 @@
   `../../.cargo/mutants.toml`, `../../spec/registry.json`, `../../spec/consensus/network.md`,
   `../../spec/interoperability/cross-domain-finality.md`, `../../docs/limitations.md` and its
   site mirror, `../../governance/LEVELS.md`, `../../docs/README.md`, `../../docs/audit-scope.md`,
-  and the status note `../../docs/status/2026-12-16-wire-transport-and-driver.md`
+  `../../crates/uvo-format/src/kani_proofs.rs` and
+  `../../docs/status/2026-12-16-kani-codec-proofs.md` (the same round's Kani bound work), and the
+  status note `../../docs/status/2026-12-16-wire-transport-and-driver.md`
 
 ## Decision
 

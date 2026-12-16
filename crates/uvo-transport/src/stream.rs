@@ -366,3 +366,39 @@ pub fn mutual_handshake(
         Ok(peer)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every link failure and every handshake failure says what happened: a
+    /// driver that prints these strings must not print an empty line, and the
+    /// bound has to appear in the words a reader sees.
+    #[test]
+    fn every_failure_reads_and_the_bound_is_named() {
+        let link = LinkError::Oversized { found: 4096 };
+        let text = link.to_string();
+        assert!(
+            text.contains("4096"),
+            "the announced size is missing: {text}"
+        );
+        assert!(
+            text.contains(&MAX_FRAME_BYTES.to_string()),
+            "the bound is missing: {text}"
+        );
+
+        for failure in [
+            LinkError::Closed,
+            LinkError::Timeout,
+            LinkError::Io { op: "accept" },
+        ] {
+            assert!(!failure.to_string().is_empty());
+        }
+
+        let handshake = HandshakeError::Link(LinkError::Closed);
+        assert!(handshake.to_string().contains("closed"));
+        let refused = HandshakeError::Refused(Refusal::R1Unauthenticated { claimed: None });
+        let text = refused.to_string();
+        assert!(text.contains("R-1"), "a refusal names its row: {text}");
+    }
+}

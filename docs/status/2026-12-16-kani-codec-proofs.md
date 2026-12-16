@@ -68,3 +68,76 @@ the transcript.
 `.copilot-tmp/kani/` (per-harness `.txt` transcripts and `.time.txt` stats,
 `r3-` prefixed for the run this note records) — git-ignored scratch, not
 committed; the committed artifact is the harness set and this note.
+
+## Update, 2026-12-16/17 — the bounds were shrunk, and every harness now
+verifies
+
+Route (2) of the two the note named ("shrink the bounds until one completes")
+was taken. The harness set stayed five, the bounds moved, and **all five
+harnesses now return a verdict: `VERIFICATION:- SUCCESSFUL`**, each on the bound
+its own attribute states:
+
+| Harness | Verdict | Time | What changed |
+| --- | --- | --- | --- |
+| `codec_roundtrip_bignum_boundary` | SUCCESSFUL | 14 s | explicit `#[kani::unwind(24)]` (was unbounded) |
+| `probe_tiny_concrete_codec_cases` | SUCCESSFUL | 35 s | `#[kani::unwind(48)]` — the first attempt failed on the `memcmp` byte loop (see below) |
+| `probe_roundtrip_small_u64_bounded_heads` | SUCCESSFUL | 1 m 22 s | new harness: `u64 <= 300`, no recursive type in the call graph |
+| `probe_no_panic_two_byte_inputs` | SUCCESSFUL | 3 m 41 s | new harness: every input of length ≤ 2 through the typed decode entry points |
+| `decoder_rejects_non_canonical_constructed_cases` | SUCCESSFUL | 4 m 28 s | its map witnesses moved off `decode_value::<CborValue>` (see below) |
+
+### The two bound lessons, measured
+
+1. **CBMC was UNWINDING, not solving.** The full transcripts of the runs that
+   had exhausted their budgets end mid-
+   `Unwinding recursion std::ptr::drop_glue::<CborValue>` — the recursive
+   `CborValue` drop glue. That is why every `probe_*` harness keeps the
+   recursive enum out of its call graph, and why the tight harnesses verify in
+   seconds to minutes where an unbounded one never finished.
+2. **A bound must cover a BUILT-IN's loop too.** With `#[kani::unwind(10)]`,
+   `probe_tiny_concrete_codec_cases` came back `FAILED` with **one** failing
+   check — `unwinding assertion loop 0` inside `<builtin-library-memcmp>`,
+   reached by comparing 32-byte arrays — and **no property assertion failed**.
+   Raising the harness's unwind to 48 (the length of the compared arrays plus
+   the loop's own step) turned it green. A green run at a stated unwind is a
+   proof of that bound; an unwinding failure is a statement about the bound,
+   not about the codec.
+
+### The reject harness: what its witnesses now go through, and why that is not
+a weakening
+
+`decoder_rejects_non_canonical_constructed_cases` carried its map witnesses
+through `decode_value::<CborValue>`, and three budgets (300 s, 900 s at
+`unwind(4)`, 1800 s at `unwind(6)`) all expired inside the recursive drop of the
+decoded map — the transcript's own lines name it
+(`Unwinding recursion ... <(CborValue, CborValue) ...>`). The witnesses now go
+through the **typed** map decoder:
+
+    from_canonical::<BTreeMap<u64, u64>>(&[0xa2, 0x02, 0x01, 0x01, 0x00])  // {2:1, 1:0}
+    from_canonical::<BTreeMap<u64, u64>>(&[0xa2, 0x01, 0x00, 0x01, 0x01])  // {1:0, 1:1}
+
+which enforces the same rule in `BTreeMap`'s own `Decode` (it compares the raw
+key bytes and refuses a non-ascending key) without materialising a recursive
+value. **Non-vacuity is pinned elsewhere in the same commit's tree**: the frozen
+vector `descending-map-keys` (`a202000100`) lives in
+`conformance/vectors/rejections.json`, and
+`crates/uvo-format/tests/mutation_coverage.rs` asserts the exact
+`NonCanonical("map keys are not strictly ascending")` for the same witness
+family through the same typed entry point. The `CborValue` path itself keeps its
+coverage in the proptest suite and the frozen rejection vectors; what changed is
+which entry point the Kani harness drives.
+
+### What this does and does not establish
+
+- **Establishes:** every one of the five harnesses proves its stated bound —
+  the tag-2 bignum boundary values, the concrete head boundaries and exact
+  bytes, `u64 <= 300` round trips, the no-panic property over every input of
+  length ≤ 2 through the typed entry points, and the constructed rejection
+  witnesses (all concrete, so the proof is of exactly those constructions).
+- **Does not establish:** anything outside those bounds. `CborValue`'s
+  recursive shape, the unrestricted `u128` field and the full-transcript
+  `decoder_never_panics_on_arbitrary_bytes` (length ≤ 6, unwind 12) remain
+  outside a verdict, and the proptest suite, the frozen vectors and the
+  mutation gate remain the codec's wider evidence — none of it replaced or
+  weakened here. The audit's item 5 therefore moves from "attempted, measured
+  intractable" to **"five bounded harnesses verify; wider shapes still
+  unproven"**.
