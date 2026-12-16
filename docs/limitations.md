@@ -183,9 +183,9 @@ below is a "TODO" — these are facts about the current state.
   a bounded run count. Neither replaces an audit.
 - **Mutation testing covers the workspace and the three out-of-workspace
   surfaces, at 100 %.** A `cargo mutants` run over `.cargo/mutants.toml` reports
-  **no survivors out of 1462 mutants generated across the 26 workspace files**
-  (1265 caught, 197 unviable -- the tool's "replace the body with `Default`"
-  mutator applied where the return type has no `Default`), measured **2026-12-15**,
+  **no survivors out of 1468 mutants generated across the 26 workspace files**
+  (1269 caught, 197 unviable -- the tool's "replace the body with `Default`"
+  mutator applied where the return type has no `Default`), measured **2026-12-16**,
   and the three surfaces
   that are their own cargo workspaces likewise report none:
   `benchmarks` (82), `sdk/wasm` (57) and `fuzz` (10)
@@ -220,6 +220,11 @@ below is a "TODO" — these are facts about the current state.
   `kinds: ["encoding", "rejections"]`); signature
   validity is modelled (a signer is "verified" unless marked otherwise), because
   re-implementing ML-DSA-65 is out of scope for a conformance reference.
+  The corpus still models it, but the reference is no longer only modelled: the
+  frozen KAT in `crates/uvo-crypto/tests/signature_kat.rs` verifies a real hybrid
+  signature through the path `uvo-hide` registers, and its placement there rather
+  than in the corpus is itself deliberate - a corpus file is fed to every
+  implementation, and three of the four could not replay it.
 
 ## Legal and naming
 
@@ -272,6 +277,12 @@ For balance, the things that **are** demonstrated by a command:
 - the engine is deterministic and conserves quantity;
 - the Genesis scenario runs end to end with real hybrid signatures and prints
   `660 + 300 + 40 = 1000`;
+- the hybrid signature path is pinned by a frozen KAT: a fixed test seed, the
+  verifying key it derives, a message, the transaction context and the signature
+  bytes, verified through the verifier `uvo-hide` registers and re-signed by the
+  deterministic signer (`cargo test -p uvo-crypto --test signature_kat`), with
+  four negative cases proving the message, the context, either half of the
+  signature and the public key are each load-bearing;
 - three independent implementations (JavaScript, Go, Python) agree on every frozen
   vector, and the three SDK harnesses on the `encoding` and `rejections` vectors
   (`node conformance/harness/run.mjs --require-complete`);

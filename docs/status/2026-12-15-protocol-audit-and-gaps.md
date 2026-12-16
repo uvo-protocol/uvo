@@ -503,7 +503,12 @@ audit's numbers are 2026-12-15 numbers and are not rewritten; what follows is wh
 moved since, and where each ranked item stands, so a reader does not mistake the
 list above for the current queue.
 
-Nothing in items 1-14 has been implemented in THIS repository. The work that
+**Added 2026-12-16, second pass: items 1 and 2 are now implemented here, and item
+12 is half done.** What follows in this paragraph is the state as first written;
+the entries below it record what landed after.
+
+Nothing else in items 3-14 has been implemented in THIS repository, with one
+exception recorded in its own entry below (item 12's README half). The work that
 landed in the meantime is in the sibling implementation repository
 (`E:\gh\uvocash`, the private-cash programme's own tree), which is the subject of
 section 4 rather than of this audit's coverage: the wire size budgets are now
@@ -519,16 +524,134 @@ surface replayed (the merchant service's off-ramp cases) is now replayed by two 
 them, each with a mutation or revert proof recorded. Those are the uvocash rows,
 not this list.
 
-So the ranked list above stands as written, and its first two entries remain the
-first two things to do here:
+### Item 1 - DONE, with one deliberate deviation from its letter
 
-1. Item 1, the frozen hybrid-signature KAT. This is the cheapest way to close the
-   audit's own headline criticism - that the conformance corpus models the
-   signature, identity and key layer away - and it needs no party outside the
-   repository.
-2. Item 2, the scenario runner and corpus for `Unlock`, `RevokeMandate` and the
-   escrow protocol, which is the one honest hole in the frozen set.
+`crates/uvo-crypto/tests/signature_kat.rs` freezes a public test seed, the
+verifying key it derives, a 32-byte message, the transaction context and the
+hybrid signature over them, and drives them through the verifier `uvo-hide`
+registers for suite 1, resolved through `uvo-crypto`'s registry. Six tests: the
+frozen signature verifies through the real path, the deterministic signer
+reproduces the frozen bytes, and four negatives prove the message, the context,
+either half of the signature and the public key are each load-bearing. The seed
+is public test material, and the file's header states its provenance (generated
+once with this repository's own `Device::from_seed` plus `Device::sign`).
 
-Items 3, 4 and 12 are also CODEABLE-NOW and independent of both; item 5's harness
-can be authored here while running it is blocked on Kani, and items 6, 7, 8, 9, 10,
-11 and 13 are codeable in the parts the list marks as such.
+The deviation: idea 1 asked for the values "in the conformance corpus". They are
+frozen in the crate test instead, because every file under `conformance/` is fed
+to each registered implementation, and the three independent ones model
+signatures rather than re-implementing ML-DSA-65 - so a corpus file could be
+replayed by one of the four and would have to be excused for the other three,
+which weakens what the corpus means. The reason is written in the KAT's own
+header. Measured: `cargo test --workspace` exits 0 with all six tests listed as
+passed.
+
+### Item 2 - DONE for `Unlock` and `RevokeMandate`; escrow deliberately deferred
+
+Two frozen scenarios, replayed by all four core implementations, with their
+refusals: `conformance/scenarios/unlock.json` (the owner opens its own lock; a
+stranger refused `NotLockOwner`; an unknown lock `LockNotFound`; a lease released
+by the lessee and never by the owner, INV-13; the same for a pledge; unlock-again
+`LockNotFound`) and `conformance/scenarios/revoke_mandate.json` (principal-only,
+the agent refused `NoAuthority`; `MandateMissing`; the delegated spend refused
+after revocation while the owner's own signature still lands; a repeat revoke
+accepted by the engine's idempotent path, which is its semantics as it stands,
+pinned here rather than assumed). The runner records the lock a `lock`, `lease`
+or `pledge` places and the mandate a `delegate` grants, so `unlock` and
+`revoke_mandate` name one by the op that made it or by an embedded id, and the
+three independent implementations grew the same two ops with their own
+derivations.
+
+Measured: the differential harness with `--require-complete` reports
+`CONFORMANCE OK` over 15 vector files (12 scenarios and 3 encoding/rejections
+files) and 8 registered implementations, each of the four core implementations
+passing 15/15. Together the scenarios now reach all sixteen instructions.
+
+Escrow is NOT in the slice, deliberately: `crates/uvo-escrow` composes engine
+instructions and adds none of its own, the CLI has no `escrow` command, so no
+scenario can drive its plan. `conformance/README.md` records that under what the
+vectors do not cover, and item 13 (a `uvo escrow` command) is what would make it
+drivable.
+
+### Item 12 - DONE: the README is corrected and the gate exists, with the AGENTS.md line as a pending entry
+
+The drift idea 12 names was real and measured: `README.md` said `11 crates` where
+`crates/` holds 17, and its layout tree listed two of the three independent
+implementations. Both corrected here. `AGENTS.md` carries the same two drifts and
+is trust surface (it needs an owner ticket), so it is NOT edited: the exact
+replacement text and the measurements are filed as
+`~/.copilot/rules/proposals/UVOAGENTSLAYOUTCOUNTS20261216.proposal.json`.
+
+The gate half is `scripts/check-crate-count.mjs`, a step of `scripts/verify.mjs`.
+It derives the crate count from `crates/` and the implementation count from
+`conformance/implementations/`, compares them with the prose, and carries the two
+`AGENTS.md` statements as EXPLICIT pending entries naming the proposal - an entry
+FAILS WHEN STALE, so the moment the owner applies the proposal the check refuses
+to pass until the exemption is deleted. That middle position is the honest one: a
+gate that tolerates a wrong line forever is not acceptable, and a gate that fails
+while the line cannot be fixed is not either. Its `--self-test` covers seven
+fixtures (README matching, README drifted, pending present, pending stale, a value
+that is neither, a statement gone, the derivation itself); one expectation was
+broken and observed failing before being restored, and the real run exits 0 with
+the two pending statements named in its output.
+
+### Item 14 - ALREADY DONE, verified against its own self-tests
+
+Idea 14 asked for two guard extensions: `check-mutation-doc.mjs` refusing when a
+scope file changed after the recorded sha, and `check-mutant-scope.mjs` requiring
+an entry for any crate the scope does not cover. Both were already implemented
+(the drift check carries its own measured example in a comment: `uvo-hide/src/lib.rs`
+changed in `258c0ab`, a commit after the recorded `4666f34`, and nothing had said
+so). Verified by running their fixtures: `check-mutation-doc.mjs --self-test`
+passes over three fixtures, one of which is "a changed scope file reported by
+name", and `check-mutant-scope.mjs --self-test` passes over nine, five of them for
+the scope config's own content. The two guards are also red RIGHT NOW for real
+reasons - the record still describes the pre-`Unlock` scope while the scope grew -
+which is the same drift they were written to refuse.
+
+### What remains, in the order the fix plan gives it
+
+The mutation scope grew with item 2 (the CLI runner it extended is in
+`examine_globs`), which is the scope guard doing its job, and the record is
+re-measured with it. Measured cost to plan around: `check-mutant-scope.mjs`
+compares the mutant list against the record's digest, so any change to a file under
+`examine_globs` invalidates the record and needs a full re-measurement - measured
+on this workstation on 2026-12-16 at `-j 8`: **27 minutes** with warm worker trees,
+**95 minutes** when all eight worker trees cold-build the CLI test binaries once
+and four other verification jobs run beside them. Tests (`crates/*/tests/**`,
+`apps/*/tests/**`), `scripts/**`, `formal/**`, `site/**` and docs are NOT in the
+scope, so work that only adds tests, guards, model or prose can be batched freely.
+That is what Wave A did.
+
+**Wave A - DONE in the same push, and the recorded measurement stayed true.** Idea
+3 (the coupled model negatives) is closed by reseeding the model so every probed
+guard trips its own invariant alone, proven by a 24-probe sweep whose raw log is
+committed beside the table (`formal/invariants/sweep-2026-12-16.txt`): 23 probes
+pass both halves, and the 24th - `inv12-transfer`, the replay guard - has its full
+half but its others half does not terminate (the removed guard makes TLC's state
+space grow without bound: 19 minutes, 38,677 distinct states, the queue still
+growing when stopped), which the table records as not established rather than
+clean. Idea 4 (the fork/reorg property) is `UvoFork.tla`, registered with the gate
+and verified by six checks. Idea 11's differential id-derivation test passes in
+`crates/uvo-execution/tests/` with its own mutation probe (one byte changed in the
+library's tag makes exactly the two asset-class tests fail, restored byte-exact).
+Idea 12's gate exists as `scripts/check-crate-count.mjs`, runs in `verify.mjs` and
+in CI, and carries the two `AGENTS.md` statements as explicit pending entries that
+fail once stale. Idea 16 put the decision records and the threat/trust models on
+the site as 22 mirror pages, bodies byte-identical to their sources. Idea 5's Kani
+harnesses were NOT authored: `cargo kani` is not installed on this machine, so a
+harness could not be run even once, and an unrunnable artifact is not a verified
+deliverable - it stays open with that stated reason.
+
+**Wave B - adds mutants, so it is followed by one re-measurement.** Idea 6 (the
+device-backed `DeviceSigner` behind the existing seam), idea 8 (the `TimeSource`
+seam and its policy - the authority choice stays OWNER), idea 9 (commitment-
+preserving state-growth control), idea 10 (the single-machine cross-domain
+finality prototype), idea 13 (`uvo escrow` with a frozen digest) and idea 15 (the
+append-only audit log and safe-mode). Batching them and measuring once is the point
+of the split.
+
+**Blocked outside this repository, each with its owning row already written.**
+The cryptographic audit and the hardware key (OWN-5, `GD-0017`), the operated
+transparency log and witness (OWN-6), a genuinely separate second author (OWNER),
+any monetary policy (OWN/counsel), and the clock authority choice (OWNER, after
+idea 8 makes it a decision rather than an assumption).

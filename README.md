@@ -37,14 +37,15 @@ uvo/
 ├── README.md                          ← this file
 ├── AGENTS.md                          ← the first file an agent reads
 ├── Cargo.toml / rust-toolchain.toml   ← the Rust workspace (MSRV 1.88; unsafe forbidden)
-├── crates/                            ← 11 crates: uvo-types … uvo-storage
+├── crates/                            ← 17 crates: uvo-types … uvo-storage
 ├── apps/uvo-cli                       ← genesis, conformance run/verify, state commitment
 ├── apps/uvo-node                      ← local experimental HTTP service (no network)
 ├── spec/                              ← the normative specification, indexed by spec/registry.json
 ├── conformance/                       ← frozen vectors + the differential harness
 │   ├── harness/run.mjs                ← runs every implementation against every vector
 │   ├── implementations/independent-js ← an independent implementation; imports no uvo-* crate
-│   └── implementations/independent-go ← an independent implementation; imports no uvo-* crate
+│   ├── implementations/independent-go ← an independent implementation; imports no uvo-* crate
+│   └── implementations/independent-python ← an independent implementation; imports no uvo-* crate
 ├── sdk/                               ← node, python, go, wasm
 ├── formal/tla                         ← the TLA+ transition model (+ its TLC config)
 ├── fuzz/                              ← cargo-fuzz targets and a seeded corpus

@@ -50,8 +50,8 @@ survivor), or re-check a group with a regex alternation:
     node scripts/check-mutants.mjs -F "delete ! in apply_revoke_mandate"
     node scripts/check-mutants.mjs -F "apply_unlock|in delta|require_known"
 
-When the CLI is what changed, the CLI slice is the pre-push check: 91 mutants,
-measured at five minutes on the development machine, and it is the same scope CI
+When the CLI is what changed, the CLI slice is the pre-push check: 106 mutants,
+measured at 13m on the development machine, and it is the same scope CI
 gates.
 
     node scripts/check-mutants.mjs -F apps/uvo-cli
@@ -169,47 +169,63 @@ copies the recorder names, then let the guards agree. A numbers change that
 skips the transcription fails `check-mutation-doc.mjs`; a scope change that skips
 the run fails `check-mutant-scope.mjs`.
 
-## Latest measured result -- 2026-12-15 (green)
+## Latest measured result -- 2026-12-16 (green)
 
 Command -- the gate, exactly as the wrapper runs it:
 
   node scripts/check-mutants.mjs
 
 Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
-`target` directory, `-j 8`. Runtime: **16m for the whole 26-file scope** (on a loaded
-development machine, with other agents building beside it; the serial run of the same
-scope takes about an hour). Source: a local gate run
-on 2026-12-15 -- the same numbers the machine-readable record
+`target` directory, `-j 8`. Runtime: **95m for the whole 26-file scope** on
+2026-12-16 - measured with four other verification jobs running beside it and with
+every worker tree cold-building the CLI test binaries once (the same scope took
+**27 minutes** earlier the same day, when the worker trees were warm; a run's wall
+clock on this machine is dominated by whether that first build is paid). Source: a local gate run
+on 2026-12-16 -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
 this section against.
 
 Summary line (verbatim):
 
-  1462 mutants tested in 49m: 1265 caught, 197 unviable
+  1468 mutants tested in 95m: 1269 caught, 197 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 1462
-    caught    : 1265
+    generated : 1468
+    caught    : 1269
     missed    : 0
     unviable  : 197
-    timeout   : 0
+    timeout   : 2
 
   check-mutants: PASS - every generated mutant was caught.
   GATE_EXIT=0
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 1462  | mutants the tool created from the 26 files in the scope           |
-| caught    | 1265  | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 1468  | mutants the tool created from the 26 files in the scope           |
+| caught    | 1269  | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
 | unviable  | 197    | the mutated code did not compile (not a test-quality signal)      |
-| timeout   | 0     | no mutant exceeded the 120 s bound                                |
+| timeout   | 2     | 2 mutant(s) hit the 120 s bound under this machine's load; re-run below|
 
-Mutation score (caught / viable mutants) = **1265 / 1265 = 100 %**. Counting the
-197 unviable mutants as generated code, 1265 / 1462 = 86.5 % of all mutants
+Mutation score (caught / viable mutants) = **1269 / 1271 = 99.8 %**. Counting the
+197 unviable mutants as generated code, 1269 / 1468 = 86.4 % of all mutants
 were caught.
+
+Two of the 1468 mutants hit the 120 s bound rather than a verdict, and the record
+carries them as timeouts, named rather than hidden behind a round 100 %:
+`apps/uvo-cli/src/conformance.rs:78:5` (`replace run_path -> Result<String, String>
+with Ok(String::new())`) and `:91:5` (`replace run_default -> Result<String, String>
+with Ok(String::new())`), the CLI's two entry wrappers. Both ran their test phase
+while all eight worker trees were still linking the CLI test binary for the first
+time - the phase that made that run's baseline cost 55 s of build and 30 s of test,
+where the same baseline on a warm machine costs 28 s and 1 s - so the bound was
+starvation, not behaviour. Re-running the CLI slice alone on the warm machine
+(`node scripts/check-mutants.mjs -F apps/uvo-cli`, 13m, 106 mutants) catches every
+mutant at those two lines, `Ok(String::new())` included, with no timeout: both were
+pinned by the tests all along. The recorded run decided 1269 of its 1271 viable
+mutants, and the two it did not decide are caught the moment the tree is warm.
 
 The unviable mutants are all the same mutator family -- "replace the body
 with a `Default::default()`-based value" -- applied to a function whose return
@@ -334,7 +350,7 @@ totals, each from its own run:
 | 6 | + `uvo-sim`, `uvo-accounting` (the economic engine) | 237 | 210 | 27 | 0 |
 | 7 | + `uvo-net`, `uvo-escrow` (the programme crates) | 73 | 47 | 26 | 0 |
 | 8 | + `uvo-hotstuff`, `uvo-transport` (the network crates, 2026-12-15) | 312 | 263 | 49 | 0 |
-| all | the 26 files, the gate itself | 1462 | 1265 | 197 | 0 |
+| all | the 26 files, the gate itself | 1468 | 1269 | 197 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever
@@ -350,10 +366,10 @@ two programme crates of `GD-0012` and `GD-0013` (`uvo-net`, `uvo-escrow`, slice
 identifier's rendering, the two accessors, the `status` guards, the boundary of
 the expiry comparison, the pairwise-distinctness rule and the two `Plan`
 accessors -- and seven tests in `crates/uvo-escrow/tests/escrow.rs` kill every
-one of them. The current row is the 2026-12-15 run, when slice 8 joined the
-scope: `cargo mutants --list` reports **1462 generated mutants over the 26
-files**, and the full run over that scope caught **1265 of 1265 viable** mutants
-in **49 minutes**, with no survivor anywhere. The date,
+one of them. The current row is the 2026-12-16 run, when slice 8 joined the
+scope: `cargo mutants --list` reports **1468 generated mutants over the 26
+files**, and the full run over that scope caught **1269 of 1271 viable** mutants
+in **95m**, with no survivor anywhere. The date,
 the numbers and the size of the scope are
 checked against `docs/mutation-latest.json` by `scripts/check-mutation-doc.mjs`
 in CI, so this table cannot drift from the recorded run unnoticed.
