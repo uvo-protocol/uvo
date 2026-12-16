@@ -1718,8 +1718,9 @@ mod tests {
         assert_eq!(verdict["passed"].as_bool(), Some(true), "{verdict}");
     }
 
-    /// Kills `replace match guard bytes.len() == 32 with true in run_scenario`:
-    /// an `attest` op whose digest is not 32 bytes must be REPORTED as a failing
+    /// Kills `replace match guard bytes.len() == 32 with true in run_scenario` at
+    /// the attest-digest arm: an `attest` op whose digest is not 32 bytes must be
+    /// REPORTED as a failing
     /// case, not copied into a fixed-size buffer (which would panic and take the
     /// whole run down). The assertion is on the report, so the test fails either
     /// way the guard breaks -- a panic is a failure too.
@@ -1786,5 +1787,77 @@ mod tests {
             "the hex problem must be named: {report}"
         );
         let _ = fs::remove_dir_all(&scratch);
+    }
+
+    /// Kills `replace match guard bytes.len() == 32 with true in run_scenario` at
+    /// the `unlock` arm. The mutant survived the full-scope run of 2026-12-16
+    /// because nothing drove a short or non-hex id into this arm: the existing
+    /// tests name the mutant class but exercise only `attest` and `prove`, and the
+    /// mutant name is identical for all four sites, which read as covered. A lock
+    /// id that is not 32 bytes, or is not hex, must be REPORTED as a failing case,
+    /// not copied into a fixed-size buffer (which panics and takes the whole run
+    /// down). The assertion is on the report, so the test fails either way the
+    /// guard breaks.
+    #[test]
+    fn a_bad_unlock_lock_id_is_reported_not_panicked() {
+        let verdict = scenario(
+            r#"{
+              "id": "bad-unlock-id",
+              "assets": [{"name": "test", "symbol": "TST", "issuer": "issuer"}],
+              "ops": [
+                {"id": "bind-alice", "op": "identity", "name": "alice", "devices": ["alice-1"],
+                 "signers": [{"identity": "alice", "device": "alice-1"}]},
+                {"id": "short-lock", "op": "unlock", "lock": {"id": "aabb"},
+                 "signers": [{"identity": "alice", "device": "alice-1"}]},
+                {"id": "not-hex-lock", "op": "unlock", "lock": {"id": "zz"},
+                 "signers": [{"identity": "alice", "device": "alice-1"}]}
+              ]
+            }"#,
+        );
+        assert_eq!(verdict["passed"].as_bool(), Some(false), "a bad id must fail the run: {verdict}");
+        let short = case_of(&verdict, "short-lock");
+        assert_eq!(short["ok"].as_bool(), Some(false), "{verdict}");
+        let detail = short["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("unlock lock must be 32 bytes"), "{detail}");
+        assert!(detail.contains("got 2"), "the detail names the length: {detail}");
+        let not_hex = case_of(&verdict, "not-hex-lock");
+        assert_eq!(not_hex["ok"].as_bool(), Some(false), "{verdict}");
+        assert!(
+            not_hex["detail"].as_str().unwrap_or_default().contains("invalid hex"),
+            "the hex problem must be named: {verdict}"
+        );
+    }
+
+    /// The same guard, at the `revoke_mandate` arm, for the same measured reason:
+    /// the mutant survived because the class name was read as covered while this
+    /// arm was never driven with a bad mandate id.
+    #[test]
+    fn a_bad_revoke_mandate_id_is_reported_not_panicked() {
+        let verdict = scenario(
+            r#"{
+              "id": "bad-mandate-id",
+              "assets": [{"name": "test", "symbol": "TST", "issuer": "issuer"}],
+              "ops": [
+                {"id": "bind-alice", "op": "identity", "name": "alice", "devices": ["alice-1"],
+                 "signers": [{"identity": "alice", "device": "alice-1"}]},
+                {"id": "short-mandate", "op": "revoke_mandate", "mandate": {"id": "aabb"},
+                 "signers": [{"identity": "alice", "device": "alice-1"}]},
+                {"id": "not-hex-mandate", "op": "revoke_mandate", "mandate": {"id": "zz"},
+                 "signers": [{"identity": "alice", "device": "alice-1"}]}
+              ]
+            }"#,
+        );
+        assert_eq!(verdict["passed"].as_bool(), Some(false), "a bad id must fail the run: {verdict}");
+        let short = case_of(&verdict, "short-mandate");
+        assert_eq!(short["ok"].as_bool(), Some(false), "{verdict}");
+        let detail = short["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("revoke mandate id must be 32 bytes"), "{detail}");
+        assert!(detail.contains("got 2"), "the detail names the length: {detail}");
+        let not_hex = case_of(&verdict, "not-hex-mandate");
+        assert_eq!(not_hex["ok"].as_bool(), Some(false), "{verdict}");
+        assert!(
+            not_hex["detail"].as_str().unwrap_or_default().contains("invalid hex"),
+            "the hex problem must be named: {verdict}"
+        );
     }
 }
