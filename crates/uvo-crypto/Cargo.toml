@@ -12,5 +12,10 @@ uvo-types.workspace = true
 uvo-format.workspace = true
 sha2.workspace = true
 
+[dev-dependencies]
+# tests/signature_kat.rs verifies a frozen hybrid signature through the real
+# HIDE-backed verifier. Test-only: consumers of this crate never build it.
+uvo-hide.workspace = true
+
 [lints]
 workspace = true
