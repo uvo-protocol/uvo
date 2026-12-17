@@ -68,14 +68,40 @@ where a choice was available, and what stays absent, so that no reader upgrades 
    existing `--unsafe-admin` gate), with byte-exact frozen stdout pinned in the CLI's own package
    (the package that owns `fn main`), including the refusal of both modes at once.
 
+### Addendum (2026-12-17): one hop of discovery, and synchronisation, over the wire
+
+7. **A joiner that knows one identity can find the world and catch up: `crates/uvo-net/src/join.rs`.**
+  The two halves item 2 and the limits below left open are now built, still without a deployment
+  and still inside the loopback constraint. **Discovery is one hop**: a **bootstrap** peer serves
+  its world - the ordered member list (`auth_root`, `device_key`, address), signed with the
+  bootstrap's HIDE key under its own domain-separated context (`JOIN_CONTEXT`, distinct from the
+  voting and block contexts, so a signature from one protocol cannot be replayed into another).
+  The joiner holds **one pinned identity** and performs three checks in order, each refusing with
+  its own sentence: the world's signature verifies under the key the world itself names for that
+  identity; the identity is **present** in the world; and that key **derives** the pinned identity
+  (`derive_identity_root`) - the binding, not the signature, closes the key-substitution gap
+  (R-11). Pinning is therefore out of band and one hop wide, and the caveat is stated: a joiner
+  that can be kept from its one pinned bootstrap is eclipsed by construction; multi-hop
+  discovery, a DHT and competing views of the world are absent. **Synchronisation is carried over
+  the wire**: the joiner asks for the committed log, receives it as the plan's rounds, and
+  **replays it with `uvo_transport::sync::replay_log`** - each transaction re-authorised by the
+  execution engine - then requires the replayed state's commitment to equal the head the
+  bootstrap declared. A log that does not reproduce the declared head is a typed `Refusal`, not a
+  guess, and everything here is exercised by `tests/join.rs` (six cases: the happy path with
+  explicit identities, a wrong pin, a stranger at the bootstrap, a head that does not recompute,
+  a replayed log refused by replay, and `world_of`'s order) plus the anchor and frame round-trip
+  tests in the module. A joiner still starts **from genesis**: compaction and snapshots are not
+  served, so catching up is bounded by the log the bootstrap holds.
+
 ## Registry calls made by this record
 
 - **UVO-0008 (network foundation): `build: not built` -> `partial`.** A conforming peer is still
-  not built - there is no **discovery** beyond the fixed list handed to each member, no
-  deployment, no TLS and no NR-8 key exchange (the stream is authenticated, not encrypted), and
-  the NR-13..NR-16 synchronisation protocol is not carried over the wire. What is built is the
-  carrier and its authentication. `spec/consensus/network.md` carries the matching Build-state
-  line; its normative MUSTs remain requirements on a future peer.
+  not built in full - discovery is **one hop from a pinned bootstrap** (the addendum above), not a
+  network walk, there is no deployment, no TLS and no NR-8 key exchange (the stream is
+  authenticated, not encrypted), and synchronisation replays the bootstrap's log from genesis
+  rather than serving snapshots. What is built is the carrier, its authentication, one hop of
+  signed discovery and a log-replay catch-up. `spec/consensus/network.md` carries the matching
+  Build-state line; its normative MUSTs remain requirements on a future peer.
 - **UVO-0015 (per-domain finality proofs, cross-domain duplication prevention):
   `build: not built` -> `partial`.** Its first clause - proofs and duplication prevention,
   implemented and tested - now holds **over a real connection**, with the honest caveat that the
@@ -92,11 +118,13 @@ where a choice was available, and what stays absent, so that no reader upgrades 
 - **Not a deployment.** Loopback sockets only; no host outside `127.0.0.1` is ever dialled, no
   long-running node, no operated validator set, and the repository still deploys nothing
   (GD-0012's constraint stands).
-- **Not discovery, not membership.** Each member is handed the full member list; a dynamic
-  membership change, a relay, NAT traversal and TLS are absent. A peer outside the fixed set is
-  refused by the driver, not by the handshake.
-- **Not resynchronisation.** A member that falls behind is not caught up over the wire
-  (NR-13..NR-16 stay in the crate's `sync` module, driven in-process).
+- **Discovery is one hop, not a network.** A joiner learns the world from **one pinned
+  bootstrap** and nothing else; a dynamic membership change, a second hop, a relay, NAT
+  traversal and TLS are absent. A peer outside the world the bootstrap serves is refused, and an
+  eclipsed joiner is refused *nothing* - it never reaches a competing world to compare against.
+- **Catch-up is a from-genesis replay, not incremental synchronisation.** A member that falls
+  behind is caught up by replaying the bootstrap's committed log over the wire; snapshots,
+  compaction and NR-13..NR-16's incremental forms are not served.
 - **Not a Byzantine-fault campaign.** The driver's tests pin the honest path, one silent member,
   a silent leader (view change) and the no-quorum refusal. An equivocating **leader** over the
   wire, message-order attacks, and long-run liveness are the model's territory

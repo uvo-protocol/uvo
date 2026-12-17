@@ -28,9 +28,10 @@ A single process owns one domain's authoritative state and applies transactions
 one at a time. There is no network, no consensus and no peer. This is the profile
 the reference implementation *is*.
 
-> **Since GD-0023 (2026-12-16)** the repository also carries a **non-deployed**
-> network prototype: a TCP socket over loopback with the named protocol's driver
-> over it, run by tests only. It does not change this profile — nothing is
+> **Since GD-0023 (2026-12-16, addendum 2026-12-17)** the repository also carries
+> a **non-deployed** network prototype: a TCP socket over loopback with the named
+> protocol's driver over it, plus one hop of signed discovery and a from-genesis
+> log catch-up, run by tests only. It does not change this profile — nothing is
 > operated, no peer exists in a deployment, and a message on that wire is a test
 > fixture, not a trust relationship. See
 > `docs/status/2026-12-16-wire-transport-and-driver.md` for what it measures and

@@ -74,6 +74,15 @@
 #   * Its `src/bin/wire-node.rs` is deliberately NOT named, for the same reason
 #     as `net-refusals.rs`: it is the process HARNESS the process test drives
 #     (argument parsing and the stdout/stderr contract), not protocol logic.
+#
+# The 2026-12-17 join round added one hop of discovery and synchronisation over
+# the wire:
+#
+#   * `crates/uvo-net/src/join.rs` -- the bootstrap's signed world, the joiner's
+#     three anchor checks (signature under the named key, presence, key binding),
+#     the served log and the from-genesis replay that must reproduce the declared
+#     head. `tests/join.rs` (six cases) and the module's own anchor, round-trip
+#     and refusal-message tests pin them.
 examine_globs = [
   "crates/uvo-execution/src/lib.rs",
   "crates/uvo-types/src/lib.rs",
@@ -109,6 +118,7 @@ examine_globs = [
   "crates/uvo-storage/src/audit_log.rs",
   "crates/uvo-transport/src/stream.rs",
   "crates/uvo-net/src/wire.rs",
+  "crates/uvo-net/src/join.rs",
 ]
 
 # Mutants that are PROVABLY EQUIVALENT -- changing the code cannot change any

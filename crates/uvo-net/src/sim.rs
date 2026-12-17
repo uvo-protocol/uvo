@@ -89,7 +89,7 @@ pub(crate) fn world_domain() -> DomainId {
 /// simulator, so both build byte-identical nodes from one seed.
 pub(crate) mod fixture {
     pub(crate) use super::{
-        apply_batch, chain, device, entity, initial_state, world_domain, NetRng,
+        apply_batch, auth_for, chain, device, entity, initial_state, world_domain, NetRng,
     };
 }
 

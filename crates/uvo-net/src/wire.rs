@@ -208,22 +208,41 @@ impl WireReport {
 /// runs (and two nodes of one run) derive the same keys, ids and handshake
 /// roots.
 #[derive(Clone)]
-struct Member {
+pub struct Member {
     /// The 32-byte device seed (reproducible prototype material).
-    seed: [u8; 32],
+    pub seed: [u8; 32],
     /// The verifying key.
-    key: Vec<u8>,
+    pub key: Vec<u8>,
     /// The envelope identity: the simulator's `NodeId::from_hash(sha256(key))`.
-    envelope_id: EnvelopeId,
+    pub envelope_id: EnvelopeId,
     /// The handshake identity root: `derive_identity_root(key)`, the id the
     /// NR-5 response must be bound to (R-11).
-    auth_id: AuthId,
+    pub auth_id: AuthId,
 }
 
 impl Member {
-    fn device(&self) -> Device {
+    /// The member's signing device, rebuilt from its seed.
+    pub fn device(&self) -> Device {
         // key-material-ok: reproducible prototype devices from one seed.
         Device::from_seed(&self.seed).expect("a device from a fixed seed")
+    }
+
+    /// A member from an explicit 32-byte device seed.
+    ///
+    /// This is the constructor a caller uses when the world's identities are
+    /// **not** derived from one shared seed — the shape a deployment has, and
+    /// the shape the join round needs: a recovering peer holds its own seed and
+    /// can derive nobody else.
+    pub fn from_seed(seed: [u8; 32]) -> Member {
+        // key-material-ok: reproducible prototype devices from one seed.
+        let device = Device::from_seed(&seed).expect("a device from a fixed seed");
+        let key = device.verifying().to_bytes().to_vec();
+        Member {
+            seed,
+            envelope_id: EnvelopeId::from_hash(uvo_crypto::sha256(&key)),
+            auth_id: AuthId::from_hash(derive_identity_root(&key)),
+            key,
+        }
     }
 }
 
@@ -235,17 +254,7 @@ fn member(seed: u64, index: usize) -> Member {
     for _ in 0..=index {
         drawn = rng.seed32();
     }
-    // key-material-ok: reproducible prototype devices from one seed.
-    let device = Device::from_seed(&drawn).expect("a device from a fixed seed");
-    let key = device.verifying().to_bytes().to_vec();
-    let envelope_id = EnvelopeId::from_hash(uvo_crypto::sha256(&key));
-    let auth_id = AuthId::from_hash(derive_identity_root(&key));
-    Member {
-        seed: drawn,
-        key,
-        envelope_id,
-        auth_id,
-    }
+    Member::from_seed(drawn)
 }
 
 /// What one member observed when the run ended.
@@ -285,9 +294,9 @@ fn deadline_of(plan: &WirePlan) -> Duration {
     Duration::from_millis(plan.deadline_ms)
 }
 
-/// Validate the plan and derive the world: members, the validator set and the
-/// genesis state every node starts from.
-fn validate(plan: &WirePlan) -> Result<(Vec<Member>, ValidatorSet, State), WireError> {
+/// Validate a plan's parameters and derive what does not depend on identity:
+/// the validator set and the genesis state every node starts from.
+fn validate_plan(plan: &WirePlan) -> Result<(ValidatorSet, State), WireError> {
     if plan.nodes < 4 {
         return Err(WireError::Net(NetError::TooFewNodes { nodes: plan.nodes }));
     }
@@ -302,9 +311,29 @@ fn validate(plan: &WirePlan) -> Result<(Vec<Member>, ValidatorSet, State), WireE
             ));
         }
     }
-    let members: Vec<Member> = (0..plan.nodes).map(|i| member(plan.seed, i)).collect();
     let genesis_state = initial_state(world_domain(), plan.nodes + 2);
-    Ok((members, set, genesis_state))
+    Ok((set, genesis_state))
+}
+
+/// Validate a world the caller supplied: one member per plan slot, all distinct.
+fn validate_members(plan: &WirePlan, members: &[Member]) -> Result<(), WireError> {
+    if members.len() != plan.nodes {
+        return Err(WireError::Protocol(
+            "the member list does not match the plan",
+        ));
+    }
+    let ids: std::collections::BTreeSet<AuthId> = members.iter().map(|m| m.auth_id).collect();
+    if ids.len() != members.len() {
+        return Err(WireError::Protocol("two members share one identity"));
+    }
+    Ok(())
+}
+
+/// Validate the plan and derive the world from its seed: one member per slot.
+fn validate(plan: &WirePlan) -> Result<Vec<Member>, WireError> {
+    validate_plan(plan)?;
+    let members: Vec<Member> = (0..plan.nodes).map(|i| member(plan.seed, i)).collect();
+    Ok(members)
 }
 
 /// The batch a round orders: a pure function of the round and the fixed world,
@@ -374,7 +403,21 @@ struct Head {
 /// Run one plan to completion: every node in a thread, every link a real
 /// loopback socket. Blocks until every node thread finishes.
 pub fn run_plan(plan: &WirePlan) -> Result<WireReport, WireError> {
-    let (members, set, genesis_state) = validate(plan)?;
+    let members = validate(plan)?;
+    run_plan_with(plan, &members)
+}
+
+/// Run one plan over a world the **caller** supplies, one `Member` per plan
+/// slot.
+///
+/// This is the shape a deployment has: each node's identity comes from its own
+/// key material rather than from one shared seed, so a peer cannot derive
+/// anybody else. The validator set and the genesis state are the plan's (they
+/// do not depend on identity), so only the members are the caller's.
+/// [`run_plan`] is this function with the members derived from the plan's seed.
+pub fn run_plan_with(plan: &WirePlan, members: &[Member]) -> Result<WireReport, WireError> {
+    let (set, genesis_state) = validate_plan(plan)?;
+    validate_members(plan, members)?;
 
     // Bind every listener up front so each node can be given the full address
     // list (the fixed member list this driver has instead of discovery).
@@ -389,11 +432,10 @@ pub fn run_plan(plan: &WirePlan) -> Result<WireReport, WireError> {
     let mut handles: Vec<JoinHandle<Result<MemberOutcome, WireError>>> = Vec::new();
     for index in 0..plan.nodes {
         let listener = listeners[index].take().expect("one listener per node");
-        let members = members.clone();
+        let members = members.to_vec();
         let plan = plan.clone();
         let addrs = addrs.clone();
         let genesis = genesis_state.clone();
-        let set = set;
         handles.push(thread::spawn(move || {
             run_node(index, &members, set, &genesis, &addrs, listener, &plan)
         }));
@@ -437,7 +479,22 @@ pub fn run_member(
     addrs: &[String],
     listener: Listener,
 ) -> Result<MemberOutcome, WireError> {
-    let (members, set, genesis_state) = validate(plan)?;
+    let (set, genesis_state) = validate_plan(plan)?;
+    let members = validate(plan)?;
+    run_node(index, &members, set, &genesis_state, addrs, listener, plan)
+}
+
+/// Run ONE member of a world the caller supplies — the shape the join round
+/// uses, where every node holds only its own key material.
+pub fn run_member_with(
+    plan: &WirePlan,
+    index: usize,
+    members: &[Member],
+    addrs: &[String],
+    listener: Listener,
+) -> Result<MemberOutcome, WireError> {
+    let (set, genesis_state) = validate_plan(plan)?;
+    validate_members(plan, members)?;
     if index >= members.len() {
         return Err(WireError::Protocol("the member index is outside the plan"));
     }
@@ -446,7 +503,16 @@ pub fn run_member(
             "the address list does not match the plan",
         ));
     }
-    run_node(index, &members, set, &genesis_state, addrs, listener, plan)
+    run_node(index, members, set, &genesis_state, addrs, listener, plan)
+}
+
+/// The rounds a plan orders, in order: one issue, then `transfers` transfers.
+///
+/// This is the recipe the driver applies ([`batch_for`]), exposed so a caller
+/// that serves the log a peer needs - or a test that wants to check one - uses
+/// the same rounds the run did.
+pub fn plan_rounds(plan: &WirePlan) -> Vec<Vec<Transaction>> {
+    (0..=plan.transfers).map(batch_for).collect()
 }
 
 /// One node: connect, authenticate, then run the protocol (or authenticate and
@@ -461,6 +527,14 @@ fn run_node(
     listener: Listener,
     plan: &WirePlan,
 ) -> Result<MemberOutcome, WireError> {
+    if index >= members.len() {
+        return Err(WireError::Protocol("the member index is outside the plan"));
+    }
+    if addrs.len() != members.len() {
+        return Err(WireError::Protocol(
+            "the address list does not match the plan",
+        ));
+    }
     let n = members.len();
     let me = &members[index];
     let stop = Arc::new(AtomicBool::new(false));

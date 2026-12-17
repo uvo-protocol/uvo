@@ -91,13 +91,21 @@ below is a "TODO" — these are facts about the current state.
   liveness bound only (NR-19), never an input to a transition. The earlier
   loopback prototype of one ordering round (`Sim`, GD-0012) and the commit-rule
   models (`formal/tla/UvoHotstuff.tla`) remain. What is still absent: a
-  **deployment**, an operated validator set, dynamic **discovery** (every member
-  is handed the fixed list), **synchronisation over the wire** (NR-13..NR-16 stay
-  in-process), pipelining, and a Byzantine campaign over the wire (equivocation,
-  reordering and long-run liveness stay the model's territory).
+  **deployment**, an operated validator set, **discovery beyond one hop** (a
+  joiner pins one bootstrap and learns the world from it; there is no second hop,
+  no DHT and no membership change), **incremental synchronisation** (the joiner's
+  catch-up is a **from-genesis replay** of the bootstrap's log, not a snapshot),
+  pipelining, and a Byzantine campaign over the wire (equivocation, reordering
+  and long-run liveness stay the model's territory). **What 2026-12-17 added**:
+  `crates/uvo-net/src/join.rs` serves the signed world
+  (identity -> key -> address, under its own domain-separated context) from a
+  bootstrap and refuses a wrong pin, a missing identity and a substituted key;
+  the same connection carries the committed log, which the joiner re-executes
+  with the execution engine and must land on the head the bootstrap declared -
+  a mismatch is a typed `Refusal` (`tests/join.rs`).
 - **A socket now exists, and still no network is deployed.** No host outside
-  `127.0.0.1` is ever dialled, no node runs as a service, no dynamic discovery
-  exists, and no synchronisation protocol is carried over a wire. What exists:
+  `127.0.0.1` is ever dialled, no node runs as a service, and discovery reaches
+  exactly one hop - the pinned bootstrap. What exists:
   `crates/uvo-transport` is a **conforming-peer foundation** - peer
   authentication (NR-1..NR-8), canonical framing (NR-9..NR-12), synchronisation
   (NR-13..NR-16), a **static** peer list and the typed refusals R-1..R-11 - and
@@ -112,8 +120,8 @@ below is a "TODO" — these are facts about the current state.
   unauthenticated frame is refused by the **same typed rows** as an in-memory
   peer. The commit rule's driver runs over those sockets (GD-0023, the bullet
   above). What is **not** there: a deployment, TLS, the NR-8 transport key
-  exchange (the stream is authenticated, **not encrypted**), discovery beyond the
-  fixed list, a membership change, and partition protection beyond the model
+  exchange (the stream is authenticated, **not encrypted**), discovery beyond one
+  hop, a membership change, and partition protection beyond the model
   (`formal/tla/UvoPartition.tla`). `apps/uvo-node` is a local, unauthenticated
   wrapper over the CLI — a service that binds loopback HTTP, **not** a network
   node (see `apps/uvo-node/README.md`).

@@ -1,7 +1,8 @@
 # UVO-0008 — Network foundation
 
 - **Identifier:** UVO-0008
-- **Status:** specified, not built — this document is a complete normative specification of the network layer; no **conforming peer** implements it (a conforming-peer *foundation* now exists, see *Build state* below, but the peer this document requires does not). There is no deployed transport, no dynamic discovery, no synchronisation protocol over a wire and no partition protection beyond a model. The only application is `apps/uvo-cli`; `apps/uvo-node` exists but is a local, loopback-only wrapper over the CLI, **not a network node**. Every MUST / MUST NOT below is a requirement on a *future conforming peer* (RFC 2119), not a description of running code.
+- **Status:** specified, not built — this document is a complete normative specification of the network layer; no **conforming peer** implements it (a conforming-peer *foundation* now exists, see *Build state* below, but the peer this document requires does not). There is no deployed transport, no dynamic discovery beyond one pinned bootstrap, no snapshot or incremental synchronisation over a wire and no partition protection beyond a model. The only application is `apps/uvo-cli`; `apps/uvo-node` exists but is a local, loopback-only wrapper over the CLI, **not a network node**. Every MUST / MUST NOT below is a requirement on a *future conforming peer* (RFC 2119), not a description of running code.
+- **Build state (2026-12-17, GD-0023 addendum):** the same sockets now carry **one hop of discovery** and **synchronisation**, still without a deployment. `crates/uvo-net/src/join.rs`: a **bootstrap** peer serves its **signed world** (an ordered `auth_root` -> `device_key` -> address list, signed under a domain-separated `JOIN_CONTEXT`), and a joiner holding **one pinned identity** verifies the world's signature under the key the world names for it, requires the identity to be **present**, and requires that key to **derive** the pinned identity (`derive_identity_root`) — a wrong pin, a missing identity and a substituted key each refuse with their own sentence. Discovery is therefore **one hop wide**: pinning is out of band, there is no second hop, no DHT and **no membership change**, and an eclipse of that single hop is possible by construction. The same connection carries the bootstrap's committed **log**, which the joiner **re-executes** (`uvo_transport::sync::replay_log`, every transaction re-authorised) and **must land on the declared head**; a mismatch is a typed `Refusal`, and the catch-up is **from genesis** (no snapshots). `tests/join.rs` pins six cases. This entry **supersedes** the two clauses of the entry below that read "no discovery" and "no synchronisation over the wire"; everything else there stands.
 - **Build state (2026-12-16, GD-0023):** the **socket half of the foundation is now real code**. `crates/uvo-transport/src/stream.rs` binds a TCP listener and dials one over **loopback**, carries the canonical frame behind a four-byte big-endian length that is bounded **before** any buffer is allocated (NR-11), and runs the **NR-5** mutual challenge-response over that byte stream in one fixed order (`challenge(dialer)`, `response(acceptor)`, `challenge(acceptor)`, `response(dialer)`) so **NR-6** holds by construction. A link failure is a `LinkError`, never a refusal, and a peer that sends a malformed, non-canonical, oversized or unauthenticated frame is refused by the **same typed rows** (R-1..R-11) as an in-memory peer. The **named protocol's driver** (`crates/uvo-net/src/wire.rs`) runs over those sockets: blocks, signed block votes and certificates that carry the signed votes themselves; four members agree on one state as four threads and as four **processes**. This is **still not a conforming peer**: no deployment, no host outside `127.0.0.1`, **no discovery** (every member is handed the fixed list), **no membership change**, no TLS and **no NR-8 transport key exchange** (the stream is authenticated, **not encrypted**), and **no synchronisation over the wire** (NR-13..NR-16 stay in-process). `spec/registry.json` moves UVO-0008 from `not built` to **`partial`**; the normative MUSTs in this document, including every `not built` verdict in sections 8-12 for a conforming peer, stand unchanged.
 - **Build state (2026-12-15):** a **conforming-peer foundation** now exists as **`crates/uvo-transport`**, a deterministic, in-process crate implementing the peer requirements of this document as code: peer authentication (**NR-1..NR-8**), canonical framing (**NR-9..NR-12**), synchronisation (**NR-13..NR-16**), a **static** peer list and the typed refusals **R-1..R-11**. The protocol for the network layer is now **named: HotStuff** (chained BFT; **GD-0019**), and its commit rule (the **direct 3-chain**) is modelled: a deterministic in-process model in **`crates/uvo-hotstuff`**, and two bounded TLA+ models, **`formal/tla/UvoHotstuff.tla`** (the 3-chain commit rule: no two conflicting blocks both committed) and **`formal/tla/UvoPartition.tla`** (**NR-17..NR-19**). A **loopback-only, non-deployed prototype of one ordering round** also exists in **`crates/uvo-net`** (a fixed leader proposes a batch, every node applies it with `uvo_execution::apply`, a `2f + 1` of `3f + 1` quorum signs the same `State::commitment`, a silent leader triggers a view change, and an equivocating leader is refused as a split view), and the ordering shape is model-checked by **`formal/tla/UvoOrdering.tla`**. **None of this builds a conforming peer**: the foundation binds **no socket outside its tests**, is never deployed, discovers no peer beyond a static list and protects against no partition outside the model. UVO-0008's own **section 2** remains the normative requirement on a *future* peer, the **not built** verdicts of **sections 8-12** below stand for a conforming peer, and this document is **still specified, not built**.
 - **Normative:** yes — normative for any peer that claims UVO network conformance. No such peer exists today.
@@ -313,7 +314,7 @@ Requirements such a transport must meet:
 handshake exists. A candidate direction (QUIC with a hybrid TLS 1.3 group) is a
 research note, not a decision.
 
-## 10. Discovery (specified, not built)
+## 10. Discovery (specified; build: partial since 2026-12-17)
 
 Three families exist; UVO commits to none:
 
@@ -325,24 +326,38 @@ Three families exist; UVO commits to none:
   Bitcoin's P2P Network*, USENIX 2015).
 - **Permissioned directory** — a signed, published set of peers.
 
-**Not built.** No discovery mechanism is chosen or coded, and the choice is
-coupled to the admission model: an open discovery method without Sybil resistance
-is an open invitation to eclipse.
+**Build: partial (2026-12-17).** The **permissioned-directory** family now has a
+coded, tested one-hop form: a bootstrap serves its signed world under
+`JOIN_CONTEXT` and the joiner's three anchor checks pin the bootstrap's identity
+(`crates/uvo-net/src/join.rs`, the *Build state* entry above). What remains
+unchosen and uncoded is everything past the first hop: a second hop, a DHT, the
+**static peer list** as a distributed mechanism and any Sybil-resistant open
+method. The coupling named below still holds — an open discovery method without
+Sybil resistance is an open invitation to eclipse — and so does the eclipse
+caveat on the one hop that exists.
 
-## 11. Synchronisation (specified, not built)
+## 11. Synchronisation (specified; build: partial since 2026-12-17)
 
 A joining or recovering peer must rebuild its view of a domain's state. The
-existing design offers two mechanisms, neither of which is wired to a network:
+existing design offers two mechanisms; the **first is now wired to a network**
+(2026-12-17) and the second is not:
 
 1. **Replay from the log.** A peer receives transactions, verifies each
    signature and authority, and re-applies them with the pure transition
    (`Store::read_log` → `apply`). Fully verifiable, linear in the history.
+   **Built over the wire**: `crates/uvo-net/src/join.rs` serves the committed log
+   on the joiner's request and the joiner replays it with
+   `uvo_transport::sync::replay_log`, requiring the replayed state's commitment to
+   equal the head the bootstrap declared; a mismatch is a typed `Refusal`
+   (`tests/join.rs`). The catch-up is **from genesis** — no snapshot shortcut is
+   served.
 2. **Snapshot + commitment.** A peer receives a state snapshot
    (`State::from_bytes`) plus its commitment, and accepts it if the commitment
    matches a value it already trusts (`Store::load_commitment`). Fast, but the
    trust anchor — *which* commitment the peer may trust — is the open problem, and
    is exactly what a transparency service would supply (`docs/limitations.md`:
-   no transparency service is operated).
+   no transparency service is operated). Still **not built over a wire**, and the
+   trust anchor stays the open problem.
 
 **Not built.** There is no peer protocol, no message for "send me your state",
 no fork-choice or gap-filling rule. What exists is only the ability to encode,
@@ -408,8 +423,8 @@ None of these is enforced over a network today, because there is no network.
 | The CLI application | `apps/uvo-cli` | built |
 | `apps/uvo-node` | local loopback HTTP wrapper (not a network node) | built |
 | Network node application | (none) | **not built** |
-| Node identity / handshake | (none) | **not built** |
-| Authenticated P2P transport | (none) | **not built** |
-| Discovery | (none) | **not built** |
-| Synchronisation protocol | (none) | **not built** |
+| Node identity / handshake | `uvo_transport::auth`, `stream::mutual_handshake` | **partial** (loopback) |
+| Authenticated P2P transport | `crates/uvo-transport/src/stream.rs` | **partial** (loopback, not encrypted) |
+| Discovery | `uvo_net::join::join` (one hop from a pinned bootstrap) | **partial** |
+| Synchronisation protocol | `uvo_net::join::join` + `uvo_transport::sync::replay_log` (from genesis) | **partial** |
 | Partition protection | (none) | **not built** |

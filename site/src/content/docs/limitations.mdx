@@ -87,13 +87,18 @@ is a "TODO" — these are facts about the current state.**
   only (NR-19), never an input to a transition. The earlier loopback prototype of
   one ordering round (`Sim`, GD-0012) and the commit-rule models
   (`formal/tla/UvoHotstuff.tla`) remain. What is still absent: a **deployment**, an
-  operated validator set, dynamic **discovery** (every member is handed the fixed
-  list), **synchronisation over the wire** (NR-13..NR-16 stay in-process),
-  pipelining, and a Byzantine campaign over the wire (equivocation, reordering and
-  long-run liveness stay the model's territory).
+  operated validator set, **discovery beyond one hop** (a joiner pins one bootstrap
+  and learns the world from it), **incremental synchronisation** (the catch-up is a
+  **from-genesis replay** of the bootstrap's log, not a snapshot), pipelining, and a
+  Byzantine campaign over the wire (equivocation, reordering and long-run liveness
+  stay the model's territory). **What 2026-12-17 added**:
+  `crates/uvo-net/src/join.rs` serves the signed world from a bootstrap and refuses
+  a wrong pin, a missing identity and a substituted key; the same connection carries
+  the committed log, which the joiner re-executes and must land on the head the
+  bootstrap declared - a mismatch is a typed `Refusal` (`tests/join.rs`).
 - **A socket now exists, and still no network is deployed.** No host outside
-  `127.0.0.1` is ever dialled, no node runs as a service, no dynamic discovery
-  exists, and no synchronisation protocol is carried over a wire. What exists:
+  `127.0.0.1` is ever dialled, no node runs as a service, and discovery reaches
+  exactly one hop — the pinned bootstrap. What exists:
   `crates/uvo-transport` is a **conforming-peer foundation** — peer authentication
   (NR-1..NR-8), canonical framing (NR-9..NR-12), synchronisation (NR-13..NR-16), a
   **static** peer list and the typed refusals R-1..R-11 — and
@@ -109,7 +114,7 @@ is a "TODO" — these are facts about the current state.**
   Two bounded TLA+ models remain (`formal/tla/UvoHotstuff.tla`,
   `formal/tla/UvoPartition.tla`). What is **not** there: a deployment, TLS, the
   NR-8 transport key exchange (the stream is authenticated, **not encrypted**),
-  discovery beyond the fixed list, a membership change, and partition protection
+  discovery beyond one hop, a membership change, and partition protection
   beyond the model. `apps/uvo-node` is a local, unauthenticated wrapper over the
   CLI — a service that binds loopback HTTP, not a network node.
 - **The finality proof crosses a socket; what still does not exist is the move.**

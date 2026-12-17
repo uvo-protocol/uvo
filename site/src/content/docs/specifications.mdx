@@ -18,11 +18,11 @@ The normative documents. **A specification that contradicts
 | UVO-0009 | `identity/mandates.md` | AI mandates: fields, scoping, expiry, revocation, comparison to AP2/4337 | implemented |
 | UVO-0005 | `execution/instructions.md` | The economic instruction set (one registry) | implemented |
 | UVO-0005b | `execution/determinism.md` | `F(S,T)=S'`, no float, no external reads, time as a field | implemented |
-| UVO-0007 | `consensus/finality.md` | Finality and conflict resolution (not built in Genesis) | specified |
+| UVO-0007 | `consensus/finality.md` | Finality and conflict resolution (a bounded consensus driver runs over loopback; nothing is deployed) | specified |
 | UVO-0010 | `consensus/domains.md` | Economic domains and separation | implemented |
-| UVO-0008 | `consensus/network.md` | Network foundation (specified; not built) | specified |
+| UVO-0008 | `consensus/network.md` | Network foundation (a loopback carrier, the protocol driver and one hop of discovery + log replay are built; no deployment) | specified |
 | UVO-0012 | `interoperability/settlement.md` | Atomic exchange, settlement, replay binding | partial |
-| UVO-0015 | `interoperability/cross-domain-finality.md` | Per-domain finality proofs, cross-domain duplication prevention | not built |
+| UVO-0015 | `interoperability/cross-domain-finality.md` | Per-domain finality proofs, cross-domain duplication prevention | partial |
 | UVO-0011 | `economy/monetary-models.md` | Monetary models (no policy chosen) | specified |
 | UVO-0018 | `economy/simulation.md` | Economic simulation | implemented |
 | UVO-0018b | `economy/accounting.md` | Accounting profile `Assets = Liabilities + Equity` | implemented |
@@ -31,11 +31,19 @@ The normative documents. **A specification that contradicts
 ## What each state means
 
 - **implemented** — code exists and a test covers it.
-- **specified** — the document is written and the behaviour is not built.
+- **specified** — the document is written and the behaviour is not built (or only
+   partly built — see the registry's separate `build` axis).
 - **draft** — the document is written but not yet ratified.
 - **not built** — the document describes a future component and no code exists.
 
-The registry also marks `UVO-0012` (settlement) as **partial**.
+The registry also carries a separate **build** axis: `UVO-0007`, `UVO-0012` and
+`UVO-0015` are `partial`. Since **GD-0023** that means: a real TCP socket over
+loopback carries the named protocol's driver for 0007/0008, and the UVO-0015
+proof and its duplication guard cross that socket — while a deployment, dynamic
+discovery past one hop, snapshot-based synchronisation, verification without
+reading the source's committed state and any cross-domain move remain absent
+(the addendum of 2026-12-17 added that one hop of signed discovery and a
+from-genesis log catch-up).
 
 ## Reading order for an implementer
 

@@ -69,3 +69,30 @@ key exchange (the stream is authenticated, not encrypted), synchronisation over 
 (NR-13..NR-16 stay in-process), and a Byzantine campaign over the wire (equivocation, message
 reordering and long-run liveness remain the model's territory: `uvo-hotstuff` and the TLA+
 models).
+
+## Follow-up, 2026-12-17: discovery and synchronisation over the same sockets
+
+Two items of the paragraph above were the largest honest gaps left in the round - "discovery
+beyond the fixed member list" and "synchronisation over the wire" - and both are now built as
+**one-hop** mechanisms in `crates/uvo-net/src/join.rs` (GD-0023 addendum):
+
+- **One hop of discovery.** A **bootstrap** serves its **signed world** (ordered
+    `auth_root` -> `device_key` -> address) under a domain-separated `JOIN_CONTEXT`, so a signature
+    made for a vote or a block cannot be replayed as a world. The joiner holds **one pinned
+    identity** and checks, in order: the world's signature verifies under the key the world itself
+    names for that identity; the identity is **present**; and that key **derives** the pinned
+    identity (`derive_identity_root`) - the binding, not the signature, closes the key-substitution
+    gap. An eclipse of that single hop remains possible by construction and is stated, not solved.
+- **Synchronisation over the wire.** The joiner requests the committed log, receives it as the
+    plan's rounds, replays it with `uvo_transport::sync::replay_log` (each transaction
+    re-authorised by the execution engine) and requires the replayed state's commitment to equal
+    the **head the bootstrap declared**. A log that does not reproduce that head is a typed
+    `Refusal`. Catch-up is **from genesis**: snapshots and compaction are not served.
+
+Verified by `cargo test -p uvo-net` (17 lib tests including the anchor and frame round-trips, and
+six integration cases in `tests/join.rs`: the happy path with explicit identities, a wrong pin, a
+stranger refused by the bootstrap, a head that does not recompute, a log refused by replay, and
+`world_of`'s member order), `cargo check -p uvo-net`
+(0 warnings) and `cargo fmt -p uvo-net -- --check` (clean). What the follow-up still does not
+build: a second hop, a DHT, a membership change, an incremental (snapshot-based) catch-up, and
+the deployment the paragraph above already excludes.

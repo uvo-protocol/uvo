@@ -52,7 +52,7 @@ finish line rather than "unfinished".
 | 2 | Specification Ready | **Met** |
 | 3 | Prototype Ready | **Met** — the local Genesis engine (`cargo test --workspace`, `cargo run -p uvo-cli -- genesis`) |
 | 4 | Research Ready | **Met** |
-| 5 | Distributed Ready | **Not met** — outside the Genesis finish line; the named protocol now runs over real loopback sockets, but discovery, synchronisation over the wire and a deployment do not exist |
+| 5 | Distributed Ready | **Not met** — outside the Genesis finish line; the named protocol runs over real loopback sockets and one hop of discovery and a from-genesis log catch-up now cross them, but the discovery is one hop wide and nothing is deployed |
 | 6 | Interoperability Ready | **Not met** — outside the Genesis finish line; the proof and its duplicate guard cross a socket, but there is no inclusion-proof verification and no cross-domain move |
 | 7 | Security Ready | **Not met** — outside the Genesis finish line (needs a third-party audit + a machine-checked proof) |
 | 8 | Economic Ready | **Not met** — outside the Genesis finish line (needs a monetary policy chosen with counsel) |
@@ -154,13 +154,22 @@ Measured: four threads and four **processes** agree on one state, one tip and on
 commit log — the in-process runs pinned by one report digest across repeated
 runs, the process runs asserted equal to the in-process state, tip and commit log
 (`cargo test -p uvo-net`). `spec/consensus/network.md` is now `build: partial`
-instead of `not built`.
+instead of `not built`. **Added 2026-12-17**: the same sockets carry one hop of
+discovery (a bootstrap serves its signed world; the joiner pins one identity and
+refuses a forged world, a missing identity or a substituted key) and synchronisation
+(the bootstrap's log replayed by the joiner, which must reproduce the declared
+head) — `crates/uvo-net/src/join.rs`, six integration cases in `tests/join.rs`.
 
 **Why not met.** One criterion item is absent and one is only modelled.
-**Discovery**: every member is handed the fixed member list — no dynamic discovery
-exists, and a peer outside the fixed set is refused by the driver, not found.
-**Synchronisation over a wire**: NR-13..NR-16 stay in-process; a member that falls
-behind is not caught up over a socket, and **no membership change** exists.
+**Discovery is one hop, not a network** (2026-12-17): a joiner holding one pinned
+bootstrap identity learns the signed member list and refuses a wrong pin, a missing
+identity or a key that does not derive it (`crates/uvo-net/src/join.rs`, GD-0023
+addendum) — but there is no second hop, no DHT, no competing world to compare
+against, and **no membership change**; an eclipse of that one hop is possible by
+construction. **Synchronisation over the wire exists as a from-genesis replay**:
+the joiner receives the committed log, re-executes it and must land on the head the
+bootstrap declared; snapshots, compaction and NR-13..NR-16's incremental forms are
+not served.
 **Partition protection** beyond the model is still a model
 (`formal/tla/UvoPartition.tla`): the driver survives a silent member and refuses
 without a quorum, but no long-run liveness or reordering campaign has been run over

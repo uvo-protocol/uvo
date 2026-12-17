@@ -79,13 +79,18 @@ the component is in scope, not that it currently holds the property. The propert
   HIDE's surface and are named as unaudited in `docs/limitations.md`.
 - **The ordering prototype `crates/uvo-net`, its loopback carrier and its driver.** Since GD-0023 a real
   TCP socket over **loopback** exists (`crates/uvo-transport/src/stream.rs`) and the named protocol's
-  driver runs over it (`crates/uvo-net/src/wire.rs`); both are non-deployed, bind no host outside
-  `127.0.0.1`, carry no operated validator set, and are not part of any deployed surface. The stream is
+  driver runs over it (`crates/uvo-net/src/wire.rs`), and since the GD-0023 addendum one hop of signed
+  discovery and a from-genesis log catch-up cross the same sockets (`crates/uvo-net/src/join.rs`);
+  all of it is non-deployed, binds no host outside `127.0.0.1`, carries no operated validator set, and
+  is not part of any deployed surface. The stream is
   authenticated (NR-5) and **not encrypted**, and the transport key exchange (NR-8) is not built - so
   this code is **outside this engagement's scope**, and its inclusion would need its own scope: the
-  socket's length bound, the handshake's message ordering and the driver's vote/certificate parsing.
-- **Anything requiring a deployed network.** There is no deployment, no **discovery** beyond the fixed
-  member list, no synchronisation over a wire, no **cross-domain move** and no operator service; each of
+  socket's length bound, the handshake's message ordering, the driver's vote/certificate parsing and
+  the joiner's three anchor checks.
+- **Anything requiring a deployed network.** There is no deployment, no **discovery** beyond one hop
+  from a pinned bootstrap, no snapshot-based synchronisation over a wire, no **cross-domain move** and
+  no operator service; discovery and log-replay synchronisation exist as the one-hop, from-genesis
+  forms above and the rest of
   these layers is specified and not built (`docs/limitations.md` "Consensus, network, settlement";
   `docs/trust-model.md`). The finality **proof** exists and crosses a socket, but verification reads the
   source's committed state (a replayed log) rather than checking an inclusion proof, so it too is
