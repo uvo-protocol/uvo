@@ -760,29 +760,38 @@ mod tests {
     /// The service needs one nonce per accepted connection: asking for more
     /// connections than there are nonces is refused before any socket is
     /// touched.
+    ///
+    /// The service is built inside a detached worker and the verdict is taken
+    /// with a bound, because the property under test is "the call returns at
+    /// once, without touching a socket": a variant that lets the call through
+    /// blocks in `accept()` instead of refusing, and a test that simply waited
+    /// for the return would record that as a timeout rather than as a failure.
     #[test]
     fn a_service_with_fewer_nonces_than_connections_is_refused() {
-        let members = vec![member(1), member(2)];
-        let addrs = addrs(2);
-        let listener = uvo_transport::Listener::bind("127.0.0.1:0").expect("bind");
-        let nonces = [[7u8; 32]];
-        let service = JoinService {
-            listener,
-            members: &members,
-            addrs: &addrs,
-            index: 0,
-            head: Hash32::from_bytes([1; 32]),
-            height: 1,
-            rounds: &[],
-            accepts: 2,
-            deadline_ms: 1_000,
-            nonces: &nonces,
-        };
-        assert!(matches!(
-            serve_join(&service),
-            Err(JoinError::Refused(
-                "the service needs one nonce per accepted connection"
-            ))
-        ));
+        let (sender, verdict) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let members = vec![member(1), member(2)];
+            let addrs = addrs(2);
+            let listener = uvo_transport::Listener::bind("127.0.0.1:0").expect("bind");
+            let nonces = [[7u8; 32]];
+            let service = JoinService {
+                listener,
+                members: &members,
+                addrs: &addrs,
+                index: 0,
+                head: Hash32::from_bytes([1; 32]),
+                height: 1,
+                rounds: &[],
+                accepts: 2,
+                deadline_ms: 1_000,
+                nonces: &nonces,
+            };
+            let _ = sender.send(serve_join(&service));
+        });
+        match verdict.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(Err(JoinError::Refused("the service needs one nonce per accepted connection"))) => {}
+            Ok(other) => panic!("the service did not refuse: {other:?}"),
+            Err(_) => panic!("the service did not refuse: it blocked waiting for a connection"),
+        }
     }
 }

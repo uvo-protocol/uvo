@@ -452,24 +452,65 @@ pub fn run_plan_with(plan: &WirePlan, members: &[Member]) -> Result<WireReport, 
         listeners.push(Some(listener));
     }
 
-    let mut handles: Vec<JoinHandle<Result<MemberOutcome, WireError>>> = Vec::new();
+    // Each node reports its outcome through a channel, so the collection is
+    // BOUNDED: a node that never terminates - a view counter that stops
+    // advancing, say, re-electing the same leader forever - must fail this run
+    // rather than hang the test suite until the harness kills it (a hung suite
+    // is recorded as a timeout, which says nothing about what the tests pin).
+    // Ninety seconds is dozens of times the slowest honest run here: the
+    // most patient plan carries a 30 s per-view deadline that its happy path
+    // never touches.
+    let (reports, outcomes_rx) = std::sync::mpsc::channel();
+    let mut handles: Vec<JoinHandle<()>> = Vec::new();
     for index in 0..plan.nodes {
         let listener = listeners[index].take().expect("one listener per node");
         let members = members.to_vec();
         let plan = plan.clone();
         let addrs = addrs.clone();
         let genesis = genesis_state.clone();
+        let reports = reports.clone();
         handles.push(thread::spawn(move || {
-            run_node(index, &members, set, &genesis, &addrs, listener, &plan)
+            // The index travels with the outcome: the report's vectors are in
+            // member order, and its digest is frozen over them, so the
+            // collection below restores that order rather than keeping the
+            // order in which the nodes happened to finish.
+            let _ = reports.send((
+                index,
+                run_node(index, &members, set, &genesis, &addrs, listener, &plan),
+            ));
         }));
     }
+    // Drop this thread's own sender, so a world whose every node has finished
+    // (or panicked) ends the collection as a disconnect rather than a wait for
+    // a message that can never come.
+    drop(reports);
 
-    let mut outcomes: Vec<MemberOutcome> = Vec::new();
+    let mut collected: Vec<Option<MemberOutcome>> = (0..plan.nodes).map(|_| None).collect();
+    let bound = std::time::Duration::from_secs(90);
+    for _ in 0..plan.nodes {
+        match outcomes_rx.recv_timeout(bound) {
+            Ok((index, Ok(outcome))) => collected[index] = Some(outcome),
+            Ok((_, Err(error))) => return Err(error),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(WireError::Protocol("a node thread panicked"));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                return Err(WireError::Protocol(
+                    "a node did not report inside the run's bound",
+                ));
+            }
+        }
+    }
+    let outcomes: Vec<MemberOutcome> = collected
+        .into_iter()
+        .map(|outcome| outcome.expect("every node reported exactly once"))
+        .collect();
+    // Every node has reported; joining now is immediate and exists so a panic
+    // inside a node is still reported as one.
     for handle in handles {
-        let outcome = handle
+        handle
             .join()
-            .map_err(|_| WireError::Protocol("a node thread panicked"))??;
-        outcomes.push(outcome);
+            .map_err(|_| WireError::Protocol("a node thread panicked"))?;
     }
 
     Ok(WireReport {

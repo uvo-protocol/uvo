@@ -27,12 +27,24 @@ fn root_of(device: &Device) -> NodeId {
     NodeId::from_hash(derive_identity_root(&device.verifying().to_bytes()))
 }
 
+/// The listener's address, parsed once per test: asking for it fails the test
+/// that asked, at once, when the answer is not a dialable address - instead of
+/// becoming a name-resolution wait inside `connect`, where the failure says
+/// nothing about where the wrong address came from.
+fn bound_addr(listener: &Listener) -> std::net::SocketAddr {
+    listener
+        .local_addr()
+        .expect("addr")
+        .parse()
+        .expect("a dialable address")
+}
+
 /// Two peers over one real connection authenticate mutually, and a canonical
 /// application frame crosses the same connection after it.
 #[test]
 fn two_peers_authenticate_mutually_over_a_socket_and_a_frame_crosses() {
     let listener = Listener::bind("127.0.0.1:0").expect("bind");
-    let addr = listener.local_addr().expect("addr");
+    let addr = bound_addr(&listener);
 
     let acceptor = thread::spawn(move || {
         let mut connection = listener.accept().expect("accept");
@@ -54,7 +66,7 @@ fn two_peers_authenticate_mutually_over_a_socket_and_a_frame_crosses() {
         (peer.id, message)
     });
 
-    let mut connection = Connection::connect(&addr).expect("connect");
+    let mut connection = Connection::connect(&addr.to_string()).expect("connect");
     connection.set_deadline_ms(5_000).expect("deadline");
     let mut authenticator = Authenticator::new();
     let device_a = device(1);
@@ -84,13 +96,13 @@ fn two_peers_authenticate_mutually_over_a_socket_and_a_frame_crosses() {
 #[test]
 fn a_silent_peer_surfaces_as_a_deadline() {
     let listener = Listener::bind("127.0.0.1:0").expect("bind");
-    let addr = listener.local_addr().expect("addr");
+    let addr = bound_addr(&listener);
     let keeper = thread::spawn(move || {
         let _connection = listener.accept().expect("accept");
         thread::sleep(std::time::Duration::from_millis(1_500));
     });
 
-    let mut connection = Connection::connect(&addr).expect("connect");
+    let mut connection = Connection::connect(&addr.to_string()).expect("connect");
     connection.set_deadline_ms(200).expect("deadline");
     match connection.recv_bytes() {
         Err(LinkError::Timeout) => {}
@@ -104,9 +116,9 @@ fn a_silent_peer_surfaces_as_a_deadline() {
 #[test]
 fn an_oversized_announcement_is_refused_by_the_bound() {
     let listener = Listener::bind("127.0.0.1:0").expect("bind");
-    let addr = listener.local_addr().expect("addr");
+    let addr = bound_addr(&listener);
 
-    let mut raw = TcpStream::connect(&addr).expect("raw connect");
+    let mut raw = TcpStream::connect(addr).expect("raw connect");
     // Announce u32::MAX bytes and send nothing: the receiver must refuse on the
     // announcement alone.
     raw.write_all(&u32::MAX.to_be_bytes())
@@ -126,9 +138,9 @@ fn an_oversized_announcement_is_refused_by_the_bound() {
 #[test]
 fn non_canonical_bytes_on_the_wire_are_refused_by_the_scanner() {
     let listener = Listener::bind("127.0.0.1:0").expect("bind");
-    let addr = listener.local_addr().expect("addr");
+    let addr = bound_addr(&listener);
 
-    let mut raw = TcpStream::connect(&addr).expect("raw connect");
+    let mut raw = TcpStream::connect(addr).expect("raw connect");
     // A one-byte argument encoding the value 0: non-shortest form (R-4).
     raw.write_all(&2u32.to_be_bytes()).expect("write length");
     raw.write_all(&[0x18, 0x00]).expect("write body");
@@ -153,11 +165,11 @@ fn a_body_of_exactly_the_bound_is_accepted() {
     use uvo_transport::frame::MAX_FRAME_BYTES;
 
     let listener = Listener::bind("127.0.0.1:0").expect("bind");
-    let addr = listener.local_addr().expect("addr");
+    let addr = bound_addr(&listener);
     let size = usize::try_from(MAX_FRAME_BYTES).expect("the bound fits in a usize");
 
     let sender = thread::spawn(move || {
-        let mut raw = TcpStream::connect(&addr).expect("raw connect");
+        let mut raw = TcpStream::connect(addr).expect("raw connect");
         raw.write_all(&(size as u32).to_be_bytes())
             .expect("write length");
         raw.write_all(&vec![0u8; size]).expect("write body");
@@ -186,9 +198,9 @@ fn a_body_of_exactly_the_bound_is_accepted() {
 #[test]
 fn a_shutdown_releases_a_blocked_reader_instead_of_the_deadline() {
     let listener = Listener::bind("127.0.0.1:0").expect("bind");
-    let addr = listener.local_addr().expect("addr");
+    let addr = bound_addr(&listener);
 
-    let mut dialer = Connection::connect(&addr).expect("connect");
+    let mut dialer = Connection::connect(&addr.to_string()).expect("connect");
     // A long deadline: if the shutdown did nothing, the reader below would
     // block for thirty seconds.
     dialer.set_deadline_ms(30_000).expect("deadline");
@@ -216,10 +228,10 @@ fn a_shutdown_releases_a_blocked_reader_instead_of_the_deadline() {
 #[test]
 fn a_broken_link_is_a_read_error_and_not_a_deadline() {
     let listener = Listener::bind("127.0.0.1:0").expect("bind");
-    let addr = listener.local_addr().expect("addr");
+    let addr = bound_addr(&listener);
 
     let breaker = thread::spawn(move || {
-        let raw = TcpStream::connect(&addr).expect("raw connect");
+        let raw = TcpStream::connect(addr).expect("raw connect");
         // The peer never reads what the connection sends it. Closing a socket
         // whose receive queue is not empty is an ABORTIVE close: the peer's
         // stack sends a reset, which the blocked read observes as an error.
@@ -245,7 +257,7 @@ fn a_broken_link_is_a_read_error_and_not_a_deadline() {
 #[test]
 fn a_peer_that_does_not_open_with_a_challenge_is_refused() {
     let listener = Listener::bind("127.0.0.1:0").expect("bind");
-    let addr = listener.local_addr().expect("addr");
+    let addr = bound_addr(&listener);
 
     let impostor = thread::spawn(move || {
         let mut connection = listener.accept().expect("accept");
@@ -257,7 +269,7 @@ fn a_peer_that_does_not_open_with_a_challenge_is_refused() {
         thread::sleep(std::time::Duration::from_millis(500));
     });
 
-    let mut connection = Connection::connect(&addr).expect("connect");
+    let mut connection = Connection::connect(&addr.to_string()).expect("connect");
     connection.set_deadline_ms(5_000).expect("deadline");
     let mut authenticator = Authenticator::new();
     let device_a = device(1);
@@ -274,4 +286,38 @@ fn a_peer_that_does_not_open_with_a_challenge_is_refused() {
         other => panic!("a wrong opening frame must be refused, got {other:?}"),
     }
     impostor.join().expect("impostor thread");
+}
+
+/// `local_addr` names the socket a peer can dial: the string parses as an
+/// address, and the socket that answers on it is this listener.
+///
+/// Every other test here learns its port from this call, so a wrong answer has
+/// to fail at once, in this test, rather than surface somewhere else as a
+/// name-resolution wait or a connection that never opens.
+#[test]
+fn the_reported_local_address_is_the_address_the_socket_answers_on() {
+    let listener = Listener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let parsed: std::net::SocketAddr = addr.parse().expect("a dialable address");
+    assert_eq!(parsed.ip().to_string(), "127.0.0.1");
+    assert_ne!(parsed.port(), 0, "the kernel's port, never a default");
+
+    let acceptor = thread::spawn(move || {
+        let mut connection = listener.accept().expect("accept");
+        connection.set_deadline_ms(5_000).expect("deadline");
+        connection.recv_bytes().expect("frame bytes")
+    });
+
+    let mut dialer = Connection::connect(&parsed.to_string()).expect("connect");
+    dialer.set_deadline_ms(5_000).expect("deadline");
+    let message = String::from("dialed by the reported address");
+    dialer
+        .send_frame(&frame::encode(&message))
+        .expect("send frame");
+
+    let bytes = acceptor.join().expect("acceptor thread");
+    assert_eq!(
+        frame::decode::<String>(&bytes).expect("a canonical string frame"),
+        message
+    );
 }
