@@ -977,7 +977,7 @@ fn run_protocol(
                 // views without a certificate` in one join run of eight). Hold
                 // it instead, and feed it in when the round arrives.
                 if let Some(envelope) = held.take() {
-                    if envelope.body.round == round as u64 {
+                    if held_block_is_current(envelope.body.round, round as u64) {
                         let peer = sender_index(members, &envelope)?;
                         let action = handle_as_follower(
                             peer,
@@ -1321,6 +1321,24 @@ fn adopt_view(current: usize, incoming: u64) -> usize {
     } else {
         current
     }
+}
+
+/// Whether the block held for the next round is the block of the round now
+/// being processed.
+///
+/// The two links carry their messages independently, so a block for the NEXT
+/// round can land before this round's certificate; it is held rather than
+/// dropped (see the follower branch), and it is fed in exactly when its round
+/// comes up. Equality is that moment. Held any longer the node sits out the
+/// round the block belongs to - the later views of a round belong to leaders
+/// that have already moved on, so it would exhaust its rotation while the
+/// others finish the round without it (the failure the hold was added for:
+/// `a round ran out of views without a certificate`, measured in one join run
+/// of eight before the hold existed). Fed any earlier - in the round before
+/// the one it names - it would be applied against a parent this node has not
+/// certified yet.
+fn held_block_is_current(held_round: u64, round: u64) -> bool {
+    held_round == round
 }
 
 /// True when a vote names the block the collector is certifying - **both** the
@@ -1817,6 +1835,26 @@ mod tests {
             sender_index(&members, &envelope),
             Err(WireError::Protocol("a held block is not from a member"))
         ));
+    }
+
+    /// A held block is replayed in the round it names and in no other.
+    ///
+    /// Equality is the round the block belongs to, and that is the whole
+    /// decision: a block naming a LATER round is still ahead of this node's
+    /// head, one naming an EARLIER round was already applied, and re-holding
+    /// the equal one costs the round it belongs to - the failure the hold
+    /// exists to prevent.
+    #[test]
+    fn a_held_block_is_replayed_in_the_round_it_names() {
+        assert!(
+            held_block_is_current(3, 3),
+            "its own round replays the block"
+        );
+        assert!(!held_block_is_current(4, 3), "a later round stays held");
+        assert!(
+            !held_block_is_current(2, 3),
+            "an earlier round is not replayed"
+        );
     }
 
     /// A certificate naming a height BEYOND this node's next one carries it
