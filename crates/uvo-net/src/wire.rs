@@ -937,10 +937,7 @@ fn run_protocol(
                 // it instead, and feed it in when the round arrives.
                 if let Some(envelope) = held.take() {
                     if envelope.body.round == round as u64 {
-                        let peer = members
-                            .iter()
-                            .position(|member| member.envelope_id == envelope.body.sender)
-                            .ok_or(WireError::Protocol("a held block is not from a member"))?;
+                        let peer = sender_index(members, &envelope)?;
                         let action = handle_as_follower(
                             peer,
                             &envelope,
@@ -1293,6 +1290,19 @@ fn adopt_view(current: usize, incoming: u64) -> usize {
 /// for the block being certified.
 fn vote_names_block(voted_block: Hash32, voted_height: u64, digest: Hash32, height: u64) -> bool {
     voted_block == digest && voted_height == height
+}
+
+/// The member index an envelope came from, by the envelope id it names.
+///
+/// A held block is re-processed later, so the sender cannot be taken from the
+/// connection it arrived on; it must be resolved from the fixed set, and an
+/// envelope that names nobody in that set is refused rather than attributed to
+/// whoever happens to sit at some index.
+fn sender_index(members: &[Member], envelope: &Envelope) -> Result<usize, WireError> {
+    members
+        .iter()
+        .position(|member| member.envelope_id == envelope.body.sender)
+        .ok_or(WireError::Protocol("a held block is not from a member"))
 }
 
 /// Verify that `envelope` is signed by `member` and names it. The round and
@@ -1694,6 +1704,150 @@ mod tests {
             "the equivocating block was not ignored: {outcome:?}"
         );
         assert_eq!(voted, Some((held, 1)), "the held vote must not move");
+    }
+
+    /// The member list a caller supplies must match the plan: one member per
+    /// slot, all distinct. (`run_member_refuses_a_mismatched_plan` passes for a
+    /// different reason - the index check - so this pins the validation itself.)
+    #[test]
+    fn a_member_list_that_does_not_match_the_plan_is_refused() {
+        let plan = WirePlan::honest(7, 4, 0, 100);
+        let members: Vec<Member> = (0..4).map(|index| member(7, index)).collect();
+        assert!(
+            validate_members(&plan, &members).is_ok(),
+            "four derived members are the plan"
+        );
+        let short: Vec<Member> = members[..3].to_vec();
+        let mut long = members.clone();
+        long.push(member(9, 0));
+        let mut twice = members.clone();
+        twice[3] = members[2].clone();
+        for (list, what) in [
+            (short, "too few"),
+            (long, "too many"),
+            (twice, "a duplicate"),
+        ] {
+            assert!(
+                matches!(validate_members(&plan, &list), Err(WireError::Protocol(_))),
+                "{what} was accepted"
+            );
+        }
+    }
+
+    /// A held block is attributed to the member that actually signed it, and an
+    /// envelope from outside the set is refused - never given somebody else's
+    /// index.
+    #[test]
+    fn an_envelopes_sender_resolves_to_its_own_member_index() {
+        let (members, _store, head) = genesis_world();
+        for (index, member) in members.iter().enumerate() {
+            let envelope = Envelope::sign(
+                EnvelopeBody {
+                    sender: member.envelope_id,
+                    round: 1,
+                    view: 0,
+                    payload: Payload::BlockVote {
+                        block: head.digest,
+                        height: 1,
+                    },
+                },
+                &member.device(),
+            );
+            assert_eq!(
+                sender_index(&members, &envelope).expect("a member"),
+                index,
+                "member {index}'s envelope resolved to another index"
+            );
+        }
+        let stranger = member(9, 7);
+        let envelope = Envelope::sign(
+            EnvelopeBody {
+                sender: stranger.envelope_id,
+                round: 1,
+                view: 0,
+                payload: Payload::BlockVote {
+                    block: head.digest,
+                    height: 1,
+                },
+            },
+            &stranger.device(),
+        );
+        assert!(matches!(
+            sender_index(&members, &envelope),
+            Err(WireError::Protocol("a held block is not from a member"))
+        ));
+    }
+
+    /// A certificate naming a height BEYOND this node's next one carries it
+    /// forward: the node rebuilds the missed rounds itself and adopts the head
+    /// the quorum certified. Without that path a member that fell behind would
+    /// be stuck (the later views of its round belong to leaders that have moved
+    /// on), which is exactly what the catch-up exists to prevent.
+    #[test]
+    fn a_node_behind_a_certificate_catches_up_to_the_certified_head() {
+        let (members, mut store, mut head) = genesis_world();
+        // The chain the pack holds after three rounds, built here.
+        let mut state = head.state.clone();
+        let mut digest = head.digest;
+        for round in 0..3usize {
+            state = apply_batch(&state, &batch_for(round)).expect("the recipe applies");
+            digest = Block::new(digest, state.commitment(), round as u64 + 1).digest();
+        }
+        // A quorum's votes for that height, and the certificate carrying them.
+        let vote = |signer: usize| {
+            Envelope::sign(
+                EnvelopeBody {
+                    sender: members[signer].envelope_id,
+                    round: 2,
+                    view: 0,
+                    payload: Payload::BlockVote {
+                        block: digest,
+                        height: 3,
+                    },
+                },
+                &members[signer].device(),
+            )
+        };
+        let certificate = Envelope::sign(
+            EnvelopeBody {
+                sender: members[0].envelope_id,
+                round: 2,
+                view: 0,
+                payload: Payload::Certificate {
+                    block: digest,
+                    height: 3,
+                    votes: vec![vote(1), vote(2), vote(3)],
+                },
+            },
+            &members[0].device(),
+        );
+        let mut view = 0usize;
+        let mut pending = BTreeMap::new();
+        let mut committed = Vec::new();
+        let mut writers = BTreeMap::new();
+        let mut voted = None;
+        let outcome = handle_as_follower(
+            0,
+            &certificate,
+            0,
+            0,
+            &mut view,
+            1,
+            &members,
+            &mut store,
+            &mut head,
+            &mut pending,
+            &mut committed,
+            &mut writers,
+            3,
+            &mut voted,
+            3,
+        )
+        .expect("the catch-up certificate is processed");
+        assert!(matches!(outcome, Reaction::RoundDone), "{outcome:?}");
+        assert_eq!(head.height, 3, "the node caught up to the certified height");
+        assert_eq!(head.digest, digest, "and to the certified block");
+        assert_eq!(head.state.commitment(), state.commitment());
     }
 
     /// `run_member` refuses a plan it cannot serve before it dials anything.

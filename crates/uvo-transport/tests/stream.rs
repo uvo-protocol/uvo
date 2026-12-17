@@ -176,39 +176,37 @@ fn a_body_of_exactly_the_bound_is_accepted() {
 }
 
 /// A reader blocked in `recv_bytes` on a socket with a long deadline returns
-/// promptly when the socket is shut down, rather than waiting the deadline out.
-/// This is what a carrier's teardown relies on: signalling a flag cannot
-/// interrupt a blocked read.
+/// promptly when the OTHER end of the connection is shut down, rather than
+/// waiting the deadline out. This is what a carrier's teardown relies on:
+/// closing this end unblocks the peer, whose reader then exits - and that is
+/// how a run's teardown becomes immediate instead of waiting a deadline.
+///
+/// (Measured: a shutdown on the SAME socket does not wake a read blocked on
+/// it on Windows, so the test would be asserting the wrong side.)
 #[test]
 fn a_shutdown_releases_a_blocked_reader_instead_of_the_deadline() {
     let listener = Listener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("addr");
 
-    let peer = thread::spawn(move || {
-        let raw = TcpStream::connect(&addr).expect("raw connect");
-        // Hold the connection open and send nothing at all.
-        thread::sleep(std::time::Duration::from_millis(1_500));
-        drop(raw);
-    });
-
-    let connection = listener.accept().expect("accept");
+    let mut dialer = Connection::connect(&addr).expect("connect");
     // A long deadline: if the shutdown did nothing, the reader below would
     // block for thirty seconds.
-    connection.set_deadline_ms(30_000).expect("deadline");
-    let mut reader = connection.try_clone().expect("clone");
-    let reader_thread = thread::spawn(move || reader.recv_bytes().map(|_| ()));
+    dialer.set_deadline_ms(30_000).expect("deadline");
+    let reader_thread = thread::spawn(move || dialer.recv_bytes().map(|_| ()));
+
+    let acceptor = listener.accept().expect("accept");
+    acceptor.set_deadline_ms(30_000).expect("deadline");
     // Let the reader reach its blocked read before the shutdown lands.
     thread::sleep(std::time::Duration::from_millis(200));
     let started = std::time::Instant::now();
-    connection.shutdown().expect("shutdown");
+    acceptor.shutdown().expect("shutdown");
     let outcome = reader_thread.join().expect("reader thread");
     let waited = started.elapsed();
     assert!(
         waited < std::time::Duration::from_secs(5),
-        "the blocked read waited {waited:?} after the shutdown"
+        "the peer's blocked read waited {waited:?} after the shutdown"
     );
     assert!(outcome.is_err(), "a shut-down connection yields no frame");
-    peer.join().expect("peer thread");
 }
 
 /// A link that breaks (the peer resets it) surfaces as a read error, **not** as

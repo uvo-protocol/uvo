@@ -756,4 +756,33 @@ mod tests {
             );
         }
     }
+
+    /// The service needs one nonce per accepted connection: asking for more
+    /// connections than there are nonces is refused before any socket is
+    /// touched.
+    #[test]
+    fn a_service_with_fewer_nonces_than_connections_is_refused() {
+        let members = vec![member(1), member(2)];
+        let addrs = addrs(2);
+        let listener = uvo_transport::Listener::bind("127.0.0.1:0").expect("bind");
+        let nonces = [[7u8; 32]];
+        let service = JoinService {
+            listener,
+            members: &members,
+            addrs: &addrs,
+            index: 0,
+            head: Hash32::from_bytes([1; 32]),
+            height: 1,
+            rounds: &[],
+            accepts: 2,
+            deadline_ms: 1_000,
+            nonces: &nonces,
+        };
+        assert!(matches!(
+            serve_join(&service),
+            Err(JoinError::Refused(
+                "the service needs one nonce per accepted connection"
+            ))
+        ));
+    }
 }
