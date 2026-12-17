@@ -37,6 +37,23 @@
 //! case: its peers observe the link close, and no certificate can reach the
 //! quorum, so nothing commits.
 //!
+//! ## Pipelining, precisely
+//!
+//! The driver is pipelined in the sense chained HotStuff defines: a leader
+//! proposes round `r + 1` as soon as it holds the quorum of votes for round
+//! `r` — the certificate broadcast of round `r` and the block broadcast of
+//! round `r + 1` leave it back to back, and it waits for **no** acknowledgement
+//! that any follower applied round `r`. The only waits are the vote quorum
+//! (which *is* the certificate) and the per-view deadline. Because commit lags
+//! certification by the 3-chain, two certified blocks (`r`, `r - 1`) sit ahead
+//! of the newest commit (`r - 2`) while the next round is already in flight.
+//! What is **not** here: speculative or multi-proposal pipelining (a leader
+//! proposes exactly one block per height) and any reordering experiment — a
+//! proposal for round `r + 1` that arrives before round `r`'s certificate is
+//! dropped, which costs at most a view change and nothing else, because the
+//! re-proposal at that height is byte-identical (`batch_for` is a function of
+//! the height and the world).
+//!
 //! ## Determinism, and where the clock is allowed
 //!
 //! The whole world is a function of `(seed, nodes)`: node devices come from the
@@ -52,7 +69,8 @@
 //! ## What this is not
 //!
 //! It is not a deployment: loopback sockets, a fixed member list handed in by
-//! the caller, no discovery, no TLS, no replay window beyond the NR-5 session
+//! the caller (discovery exists only as the one hop [`crate::join`] adds), no
+//! TLS, no replay window beyond the NR-5 session
 //! construct, and no key exchange (the HIDE hybrid handshake is the
 //! authentication, as everywhere in this crate). Consensus symptoms the tests
 //! pin — mutual agreement, the 3-chain commit, view change past a silent

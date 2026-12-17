@@ -88,6 +88,15 @@ beyond the fixed member list" and "synchronisation over the wire" - and both are
     re-authorised by the execution engine) and requires the replayed state's commitment to equal
     the **head the bootstrap declared**. A log that does not reproduce that head is a typed
     `Refusal`. Catch-up is **from genesis**: snapshots and compaction are not served.
+- **Pipelining, stated precisely rather than claimed.** The driver is pipelined in the sense
+    chained HotStuff defines it: a leader proposes round `r + 1` as soon as it holds the quorum of
+    votes for round `r`, with **no** acknowledgement wait that anyone applied round `r`; the only
+    waits are the quorum itself and the per-view deadline. Because commit lags certification by the
+    3-chain, two certified blocks sit ahead of the newest commit while the next round is already in
+    flight. What is absent: speculative or multi-proposal pipelining (one block per height), and
+    any reordering experiment — a round-`r + 1` proposal that arrives before round `r`'s
+    certificate is dropped, costing a view change at most, because the re-proposal at that height
+    is byte-identical (`crates/uvo-net/src/wire.rs`, module header).
 
 Verified by `cargo test -p uvo-net` (17 lib tests including the anchor and frame round-trips, and
 six integration cases in `tests/join.rs`: the happy path with explicit identities, a wrong pin, a

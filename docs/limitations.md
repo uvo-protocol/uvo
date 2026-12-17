@@ -95,7 +95,10 @@ below is a "TODO" — these are facts about the current state.
   joiner pins one bootstrap and learns the world from it; there is no second hop,
   no DHT and no membership change), **incremental synchronisation** (the joiner's
   catch-up is a **from-genesis replay** of the bootstrap's log, not a snapshot),
-  pipelining, and a Byzantine campaign over the wire (equivocation, reordering
+  speculative pipelining (the leader's QC-gated pipeline is what runs: it
+  proposes round `r + 1` on the quorum for round `r` without waiting for any
+  acknowledgement — but one block per height, and no reordering experiment), and
+  a Byzantine campaign over the wire (equivocation, reordering
   and long-run liveness stay the model's territory). **What 2026-12-17 added**:
   `crates/uvo-net/src/join.rs` serves the signed world
   (identity -> key -> address, under its own domain-separated context) from a

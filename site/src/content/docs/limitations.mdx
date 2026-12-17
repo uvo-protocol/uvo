@@ -89,7 +89,9 @@ is a "TODO" — these are facts about the current state.**
   (`formal/tla/UvoHotstuff.tla`) remain. What is still absent: a **deployment**, an
   operated validator set, **discovery beyond one hop** (a joiner pins one bootstrap
   and learns the world from it), **incremental synchronisation** (the catch-up is a
-  **from-genesis replay** of the bootstrap's log, not a snapshot), pipelining, and a
+  **from-genesis replay** of the bootstrap's log, not a snapshot), speculative
+  pipelining (the leader's QC-gated pipeline is what runs — one block per height,
+  no reordering experiment), and a
   Byzantine campaign over the wire (equivocation, reordering and long-run liveness
   stay the model's territory). **What 2026-12-17 added**:
   `crates/uvo-net/src/join.rs` serves the signed world from a bootstrap and refuses
