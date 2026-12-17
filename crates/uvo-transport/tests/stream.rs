@@ -145,6 +145,67 @@ fn non_canonical_bytes_on_the_wire_are_refused_by_the_scanner() {
     }
 }
 
+/// A body of **exactly** the bound is accepted: the bound refuses what is past
+/// it, and reading the comparison as "at or past" would refuse a frame the
+/// specification permits (`MAX_FRAME_BYTES` is inclusive).
+#[test]
+fn a_body_of_exactly_the_bound_is_accepted() {
+    use uvo_transport::frame::MAX_FRAME_BYTES;
+
+    let listener = Listener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let size = usize::try_from(MAX_FRAME_BYTES).expect("the bound fits in a usize");
+
+    let sender = thread::spawn(move || {
+        let mut raw = TcpStream::connect(&addr).expect("raw connect");
+        raw.write_all(&(size as u32).to_be_bytes())
+            .expect("write length");
+        raw.write_all(&vec![0u8; size]).expect("write body");
+        raw.flush().expect("flush");
+        // Hold the connection open until the receiver has drained the body.
+        thread::sleep(std::time::Duration::from_millis(500));
+    });
+
+    let mut connection = listener.accept().expect("accept");
+    connection.set_deadline_ms(30_000).expect("deadline");
+    let body = connection
+        .recv_bytes()
+        .expect("a body of exactly the bound is within it");
+    assert_eq!(body.len(), size, "the whole body arrives");
+    sender.join().expect("sender thread");
+}
+
+/// A link that breaks (the peer resets it) surfaces as a read error, **not** as
+/// a deadline: only a would-block or an elapsed timeout is a deadline, and
+/// calling every read failure one would hide a dead link behind the liveness
+/// bound.
+#[test]
+fn a_broken_link_is_a_read_error_and_not_a_deadline() {
+    let listener = Listener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+
+    let breaker = thread::spawn(move || {
+        let raw = TcpStream::connect(&addr).expect("raw connect");
+        // The peer never reads what the connection sends it. Closing a socket
+        // whose receive queue is not empty is an ABORTIVE close: the peer's
+        // stack sends a reset, which the blocked read observes as an error.
+        // (A close with an empty queue would be an orderly end — `Ok(0)`,
+        // which the carrier reports as `Closed`.)
+        thread::sleep(std::time::Duration::from_millis(200));
+        drop(raw);
+    });
+
+    let mut connection = listener.accept().expect("accept");
+    connection.set_deadline_ms(10_000).expect("deadline");
+    let frame_value = frame::encode(&String::from("never read by the breaker"));
+    connection.send_frame(&frame_value).expect("send frame");
+    match connection.recv_bytes() {
+        Err(LinkError::Io { op }) => assert_eq!(op, "read"),
+        other => panic!("a reset link must surface as a read error, got {other:?}"),
+    }
+    breaker.join().expect("breaker thread");
+}
+
 /// A peer that opens the handshake with something that is not a challenge is
 /// refused as a handshake failure, and the client can see which side failed.
 #[test]
