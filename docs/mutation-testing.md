@@ -12,7 +12,7 @@ For UVO this matters directly: `crates/uvo-execution/tests/invariants.rs` holds
 pin the engine, so a surviving mutant in `crates/uvo-execution/src/lib.rs` is an
 invariant whose test does not actually test it. The gate now covers **every
 library crate and the CLI, including the network crates of 2026-12-15 and the
-wave-B modules of 2026-12-16 -- 32 files, listed under Configuration -- because
+wave-B modules of 2026-12-16 -- 35 files, listed under Configuration -- because
 the same question applies to the canonical codec, the authority rules, the
 transaction model, the HIDE adapter and the conformance runner.
 
@@ -74,7 +74,7 @@ run, record it and let the guard tell you which statement is still behind:
 
 `.cargo/mutants.toml` scopes the run:
 
-- `examine_globs` -- the 32 mutation targets: the seventeen library crates that
+- `examine_globs` -- the 35 mutation targets: the seventeen library crates that
   carry logic -- the first eleven (`uvo-execution`, `uvo-types`, `uvo-crypto`,
   `uvo-ownership`, `uvo-value`, `uvo-state`, `uvo-storage`, `uvo-authority`,
   `uvo-transaction`, `uvo-format`, `uvo-hide`) plus the six that joined in the
@@ -189,33 +189,33 @@ copies the recorder names, then let the guards agree. A numbers change that
 skips the transcription fails `check-mutation-doc.mjs`; a scope change that skips
 the run fails `check-mutant-scope.mjs`.
 
-## Latest measured result -- 2026-12-16 (green)
+## Latest measured result -- 2026-12-17 (green)
 
 Command -- the gate, exactly as the wrapper runs it:
 
   node scripts/check-mutants.mjs
 
 Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
-`target` directory, `-j 8`. Runtime: **39m for the whole 32-file scope** on
-2026-12-16 - every worker tree warm, measured with the CLI-slice run of the same
+`target` directory, `-j 8`. Runtime: **65m for the whole 35-file scope** on
+2026-12-17 - every worker tree warm, measured with the CLI-slice run of the same
 session beside it. The 26-file run of the same day took **95 minutes** cold and
 **27 minutes** warm, so a run's wall clock on this machine is dominated by
 whether that first build is paid. Source: a local gate run
-on 2026-12-16 -- the same numbers the machine-readable record
+on 2026-12-17 -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
 this section against.
 
 Summary line (verbatim):
 
-  1762 mutants tested in 39m: 1505 caught, 257 unviable
+  2028 mutants tested in 65m: 1716 caught, 312 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 1762
-    caught    : 1505
+    generated : 2028
+    caught    : 1716
     missed    : 0
-    unviable  : 257
+    unviable  : 312
     timeout   : 0
 
   check-mutants: PASS - every generated mutant was caught.
@@ -223,14 +223,14 @@ The wrapper's own summary (verbatim), and its exit status:
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 1762  | mutants the tool created from the 32 files in the scope           |
-| caught    | 1505  | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 2028  | mutants the tool created from the 35 files in the scope           |
+| caught    | 1716  | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
-| unviable  | 257    | the mutated code did not compile (not a test-quality signal)      |
-| timeout   | 0     | no mutant exceeded the 120 s bound|
+| unviable  | 312    | the mutated code did not compile (not a test-quality signal)      |
+| timeout   | 0     | no mutant exceeded the 300 s bound|
 
-Mutation score (caught / viable mutants) = **1505 / 1505 = 100.0 %**. Counting the
-257 unviable mutants as generated code, 1505 / 1762 = 85.4 % of all mutants
+Mutation score (caught / viable mutants) = **1716 / 1716 = 100.0 %**. Counting the
+312 unviable mutants as generated code, 1716 / 2028 = 84.6 % of all mutants
 were caught.
 
 The **previous** record (1468 mutants, earlier on 2026-12-16) is the one that
@@ -370,7 +370,8 @@ totals, each from its own run:
 | 6 | + `uvo-sim`, `uvo-accounting` (the economic engine) | 237 | 210 | 27 | 0 |
 | 7 | + `uvo-net`, `uvo-escrow` (the programme crates) | 73 | 47 | 26 | 0 |
 | 8 | + `uvo-hotstuff`, `uvo-transport` (the network crates, 2026-12-15) | 312 | 263 | 49 | 0 |
-| all | the 32 files, the gate itself | 1762 | 1505 | 257 | 0 |
+| 9 | + `uvo-transport/src/stream.rs`, `uvo-net/src/wire.rs`, `uvo-net/src/join.rs` (the wire and join round, 2026-12-17) | 266 | 211 | 55 | 0 |
+| all | the 35 files, the gate itself | 2028 | 1716 | 312 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever
@@ -386,10 +387,10 @@ two programme crates of `GD-0012` and `GD-0013` (`uvo-net`, `uvo-escrow`, slice
 identifier's rendering, the two accessors, the `status` guards, the boundary of
 the expiry comparison, the pairwise-distinctness rule and the two `Plan`
 accessors -- and seven tests in `crates/uvo-escrow/tests/escrow.rs` kill every
-one of them. The current row is the 2026-12-16 run, when slice 8 joined the
-scope: `cargo mutants --list` reports **1762 generated mutants over the 32
-files**, and the full run over that scope caught **1505 of 1505 viable** mutants
-in **39m**, with no survivor anywhere. The date,
+one of them. The current row is the 2026-12-17 run, when slice 8 joined the
+scope: `cargo mutants --list` reports **2028 generated mutants over the 35
+files**, and the full run over that scope caught **1716 of 1716 viable** mutants
+in **65m**, with no survivor anywhere. The date,
 the numbers and the size of the scope are
 checked against `docs/mutation-latest.json` by `scripts/check-mutation-doc.mjs`
 in CI, so this table cannot drift from the recorded run unnoticed.
@@ -565,7 +566,7 @@ Each surface needed something beyond a config:
 ## Honesty notes
 
 - The gate covers **every library and binary source of the cargo workspace** --
-  the 32 files listed in `.cargo/mutants.toml` -- and reports `missed 0` over all
+  the 35 files listed in `.cargo/mutants.toml` -- and reports `missed 0` over all
   of them. Three further surfaces are their own cargo workspaces and are gated
   separately (see the section above). Every `tests/` file is outside the scope
   **by design**: those are the oracles, and mutating them would prove nothing
