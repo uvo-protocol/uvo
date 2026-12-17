@@ -199,6 +199,13 @@ exclude_re = [
   'replace \| with \^ in Encoder::write_head',
   'replace \| with \^ in Encoder::bool',
   'replace <impl SignatureVerifier for HybridVerifier>::algorithm -> u16 with 1',
+  # `adopt_view` returns `current` when the incoming view is NOT later, and
+  # `incoming` when it is. With `>=` instead of `>` the equal case takes the
+  # other branch - and both branches produce the same number, because the two
+  # views are equal. The mutant is therefore the same function, at every input;
+  # the `==` and `<` spellings of the same comparison DO change behaviour and
+  # are caught by `a_later_view_is_adopted_and_others_are_not`.
+  'replace > with >= in adopt_view',
   '^crates/uvo-hotstuff/src/lib\.rs:470:38: replace > with >=',
   '^crates/uvo-hotstuff/src/lib\.rs:471:74: replace > with >=',
   'replace \| with \^ in read_be',

@@ -644,6 +644,7 @@ fn spawn_reader(
 }
 
 /// What the driver does with one inbound message.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Reaction {
     /// Nothing yet; keep waiting.
     Idle,
@@ -742,14 +743,17 @@ fn run_protocol(
                             // A voter that already moved to a later view still
                             // names the same block (the recipe is a function of
                             // the height), so adopt its view and count it.
-                            if envelope.body.view > view as u64 {
-                                view = envelope.body.view as usize;
-                            }
+                            view = adopt_view(view, envelope.body.view);
                             let Payload::BlockVote { block, height } = &envelope.body.payload
                             else {
                                 continue;
                             };
-                            if *block != digest || *height != block_height(&store, digest) {
+                            if !vote_names_block(
+                                *block,
+                                *height,
+                                digest,
+                                block_height(&store, digest),
+                            ) {
                                 continue;
                             }
                             store.record_vote(peer, digest).map_err(|_| {
@@ -1014,6 +1018,31 @@ fn remaining_of(started: Instant, deadline: Duration) -> Option<Duration> {
     deadline.checked_sub(started.elapsed())
 }
 
+/// Adopt a peer's view when it is **later** than the view being run.
+///
+/// A vote or a block that names a later view than this node's is evidence that
+/// the sender has already moved on: this node follows, because the view is
+/// pacing and nothing agreed depends on it. An equal or earlier view changes
+/// nothing - the earlier case is refused by the caller before this is reached,
+/// and the equal case is the common one.
+fn adopt_view(current: usize, incoming: u64) -> usize {
+    if incoming > current as u64 {
+        incoming as usize
+    } else {
+        current
+    }
+}
+
+/// True when a vote names the block the collector is certifying - **both** the
+/// digest and the height.
+///
+/// A vote that names another block, or another height, is not a vote for this
+/// one: counting it would let a quorum form out of votes that were never cast
+/// for the block being certified.
+fn vote_names_block(voted_block: Hash32, voted_height: u64, digest: Hash32, height: u64) -> bool {
+    voted_block == digest && voted_height == height
+}
+
 /// Verify that `envelope` is signed by `member` and names it. The round and
 /// view are checked by the caller, which owns the current view.
 fn verify_from(envelope: &Envelope, member: &Member) -> Result<(), WireError> {
@@ -1117,6 +1146,7 @@ mod tests {
             WireError::Link(LinkError::Timeout),
             WireError::Link(LinkError::Oversized { found: 7 }),
             WireError::Link(LinkError::Io { op: "accept" }),
+            WireError::Handshake(HandshakeError::Link(LinkError::Closed)),
         ];
         for refusal in refusals {
             let text = refusal.to_string();
@@ -1128,6 +1158,374 @@ mod tests {
         }
         let refused = WireError::Net(NetError::TooFewNodes { nodes: 3 });
         assert!(refused.to_string().contains("too few nodes"));
+    }
+
+    #[test]
+    fn a_later_view_is_adopted_and_others_are_not() {
+        assert_eq!(adopt_view(1, 2), 2, "a later view advances this node");
+        assert_eq!(adopt_view(2, 2), 2, "the current view stays");
+        assert_eq!(adopt_view(2, 1), 2, "an earlier view never rolls back");
+    }
+
+    #[test]
+    fn a_vote_names_the_block_only_when_both_fields_match() {
+        let digest = Hash32::from_bytes([7; 32]);
+        let other = Hash32::from_bytes([8; 32]);
+        assert!(vote_names_block(digest, 3, digest, 3));
+        assert!(!vote_names_block(other, 3, digest, 3), "another block");
+        assert!(!vote_names_block(digest, 4, digest, 3), "another height");
+        assert!(!vote_names_block(other, 4, digest, 3), "neither field");
+    }
+
+    /// A follower takes a later view (and processes the message that carries
+    /// it) and never rolls back to an earlier one.
+    #[test]
+    fn a_follower_follows_a_later_view_and_ignores_an_earlier_one() {
+        let (members, mut store, mut head) = genesis_world();
+        let batch = batch_for(0);
+        let parent = head.digest;
+        let block_envelope = |view: u64, parent: Hash32| {
+            Envelope::sign(
+                EnvelopeBody {
+                    sender: members[0].envelope_id,
+                    round: 0,
+                    view,
+                    payload: Payload::Block {
+                        parent,
+                        height: 1,
+                        batch: batch.clone(),
+                    },
+                },
+                &members[0].device(),
+            )
+        };
+
+        // A message from a later view is taken: the view moves forward and the
+        // block it carries is voted for.
+        let later = block_envelope(1, parent);
+        let mut view = 0usize;
+        let mut pending = BTreeMap::new();
+        let mut committed = Vec::new();
+        let mut writers = BTreeMap::new();
+        let mut voted = None;
+        let outcome = handle_as_follower(
+            0,
+            &later,
+            0,
+            0,
+            &mut view,
+            1,
+            &members,
+            &mut store,
+            &mut head,
+            &mut pending,
+            &mut committed,
+            &mut writers,
+            3,
+            &mut voted,
+        );
+        assert!(matches!(outcome, Ok(Reaction::Idle)), "{outcome:?}");
+        assert_eq!(view, 1, "the later view was adopted");
+        let held = voted.expect("the block from the later view was voted for");
+        assert_eq!(held.1, 1);
+
+        // A message from an earlier view changes nothing at all.
+        let earlier = block_envelope(0, parent);
+        let mut view = 3usize;
+        let mut voted = None;
+        let outcome = handle_as_follower(
+            0,
+            &earlier,
+            0,
+            0,
+            &mut view,
+            1,
+            &members,
+            &mut store,
+            &mut head,
+            &mut pending,
+            &mut committed,
+            &mut writers,
+            3,
+            &mut voted,
+        );
+        assert!(matches!(outcome, Ok(Reaction::Idle)), "{outcome:?}");
+        assert_eq!(view, 3, "an earlier view must not roll the node back");
+        assert!(voted.is_none(), "no vote from an earlier view");
+    }
+
+    /// The world four members share, with a certified genesis.
+    fn genesis_world() -> (Vec<Member>, ChainStore, Head) {
+        let members: Vec<Member> = (0..4).map(|i| member(7, i)).collect();
+        let mut store = ChainStore::new(ValidatorSet::new(4).expect("four validators"));
+        let genesis = store.insert_block(Block::new(Hash32::ZERO, Hash32::ZERO, 0));
+        for voter in 0..4 {
+            store.record_vote(voter, genesis).expect("a genesis vote");
+        }
+        store.certify(genesis).expect("the genesis certifies");
+        let state = initial_state(world_domain(), members.len() + 2);
+        let head = Head {
+            digest: genesis,
+            height: 0,
+            state,
+        };
+        (members, store, head)
+    }
+
+    /// A follower refuses a block that does not extend its own head - whether
+    /// the parent is wrong, the height is wrong, or both.
+    #[test]
+    fn a_block_that_does_not_extend_the_head_is_refused() {
+        let (members, mut store, mut head) = genesis_world();
+        let batch = batch_for(0);
+        let cases = [
+            (Hash32::ZERO, 1u64, "the wrong parent"),
+            (head.digest, 2, "the wrong height"),
+            (Hash32::ZERO, 2, "both wrong"),
+        ];
+        for (parent, height, what) in cases {
+            let body = EnvelopeBody {
+                sender: members[0].envelope_id,
+                round: 0,
+                view: 0,
+                payload: Payload::Block {
+                    parent,
+                    height,
+                    batch: batch.clone(),
+                },
+            };
+            let envelope = Envelope::sign(body, &members[0].device());
+            let mut view = 0usize;
+            let mut pending = BTreeMap::new();
+            let mut committed = Vec::new();
+            let mut writers = BTreeMap::new();
+            let mut voted = None;
+            let outcome = handle_as_follower(
+                0,
+                &envelope,
+                0,
+                0,
+                &mut view,
+                1,
+                &members,
+                &mut store,
+                &mut head,
+                &mut pending,
+                &mut committed,
+                &mut writers,
+                3,
+                &mut voted,
+            );
+            assert!(
+                matches!(outcome, Err(WireError::Protocol(_))),
+                "{what} was accepted"
+            );
+            assert!(voted.is_none(), "{what} produced a vote");
+        }
+    }
+
+    /// An equivocating proposal - a block at a height this node already voted
+    /// at, with a different payload - gets no second vote.
+    #[test]
+    fn a_block_at_a_voted_height_with_another_payload_gets_no_vote() {
+        let (members, mut store, mut head) = genesis_world();
+        let first_batch = batch_for(0);
+        let candidate = apply_batch(&head.state, &first_batch).expect("the first batch applies");
+        let first = Block::new(head.digest, candidate.commitment(), 1);
+        let held = store.insert_block(first);
+
+        // A second, equally valid batch at the same height (the same issue to
+        // a different identity), so the proposal applies and only the payload
+        // differs - which is exactly what an equivocating leader produces.
+        let mut other_batch = batch_for(0);
+        if let TxBody::Issue { to, .. } = &mut other_batch[0].body {
+            *to = entity(2);
+        }
+        let body = EnvelopeBody {
+            sender: members[0].envelope_id,
+            round: 0,
+            view: 0,
+            payload: Payload::Block {
+                parent: head.digest,
+                height: 1,
+                batch: other_batch,
+            },
+        };
+        let envelope = Envelope::sign(body, &members[0].device());
+        let mut view = 0usize;
+        let mut pending = BTreeMap::new();
+        let mut committed = Vec::new();
+        let mut writers = BTreeMap::new();
+        let mut voted = Some((held, 1u64));
+        let outcome = handle_as_follower(
+            0,
+            &envelope,
+            0,
+            0,
+            &mut view,
+            1,
+            &members,
+            &mut store,
+            &mut head,
+            &mut pending,
+            &mut committed,
+            &mut writers,
+            3,
+            &mut voted,
+        );
+        assert!(
+            matches!(outcome, Ok(Reaction::Idle)),
+            "the equivocating block was not ignored: {outcome:?}"
+        );
+        assert_eq!(voted, Some((held, 1)), "the held vote must not move");
+    }
+
+    /// `run_member` refuses a plan it cannot serve before it dials anything.
+    #[test]
+    fn run_member_refuses_a_mismatched_plan() {
+        let plan = WirePlan::honest(7, 4, 0, 50);
+        let listener = Listener::bind("127.0.0.1:0").expect("bind");
+        let short = vec!["127.0.0.1:1".to_owned()];
+        assert!(matches!(
+            run_member(&plan, 0, &short, listener),
+            Err(WireError::Protocol(_))
+        ));
+
+        let full: Vec<String> = (0..4).map(|_| "127.0.0.1:1".to_owned()).collect();
+        let listener = Listener::bind("127.0.0.1:0").expect("bind");
+        assert!(matches!(
+            run_member(&plan, 9, &full, listener),
+            Err(WireError::Protocol(_))
+        ));
+    }
+
+    /// A certificate is judged on the signatures it carries: exactly a quorum
+    /// commits, one fewer is refused, and a vote naming another block is
+    /// refused rather than counted.
+    #[test]
+    fn a_certificate_is_judged_on_its_signatures() {
+        // The block every node voted for, and a second block nobody did.
+        let (members, mut store, mut head) = genesis_world();
+        let candidate = apply_batch(&head.state, &batch_for(0)).expect("the batch applies");
+        let block = Block::new(head.digest, candidate.commitment(), 1);
+        let digest = store.insert_block(block);
+        let other = store.insert_block(Block::new(head.digest, Hash32::from_bytes([9; 32]), 1));
+
+        // This node has applied the block and voted for it.
+        let mut pending = BTreeMap::new();
+        pending.insert(digest, candidate);
+        store.record_vote(1, digest).expect("this node's own vote");
+
+        let vote_for = |signer: usize, block: Hash32| {
+            Envelope::sign(
+                EnvelopeBody {
+                    sender: members[signer].envelope_id,
+                    round: 0,
+                    view: 0,
+                    payload: Payload::BlockVote { block, height: 1 },
+                },
+                &members[signer].device(),
+            )
+        };
+        let certificate = |votes: Vec<Envelope>| {
+            Envelope::sign(
+                EnvelopeBody {
+                    sender: members[0].envelope_id,
+                    round: 0,
+                    view: 0,
+                    payload: Payload::Certificate {
+                        block: digest,
+                        height: 1,
+                        votes,
+                    },
+                },
+                &members[0].device(),
+            )
+        };
+        let drive = |envelope: &Envelope,
+                     store: &mut ChainStore,
+                     head: &mut Head,
+                     pending: &mut BTreeMap<Hash32, State>,
+                     voted: &mut Option<(Hash32, u64)>| {
+            let mut view = 0usize;
+            let mut committed = Vec::new();
+            let mut writers = BTreeMap::new();
+            handle_as_follower(
+                0,
+                envelope,
+                0,
+                0,
+                &mut view,
+                1,
+                &members,
+                store,
+                head,
+                pending,
+                &mut committed,
+                &mut writers,
+                3,
+                voted,
+            )
+        };
+
+        // One fewer than the quorum: refused, with the reason named.
+        let mut voted = Some((digest, 1u64));
+        let below = certificate(vec![vote_for(2, digest), vote_for(3, digest)]);
+        let outcome = drive(&below, &mut store, &mut head, &mut pending, &mut voted);
+        assert!(
+            matches!(
+                outcome,
+                Err(WireError::Protocol("a certificate is below the quorum"))
+            ),
+            "a below-quorum certificate must be refused by name: {outcome:?}"
+        );
+        assert_eq!(head.digest, store.block(digest).expect("the block").parent);
+
+        // A vote naming another block is refused, not counted.
+        let mut store_without = store.clone();
+        let mut head_without = Head {
+            digest: head.digest,
+            height: head.height,
+            state: head.state.clone(),
+        };
+        let mut pending_without = pending.clone();
+        let mut voted = Some((digest, 1u64));
+        let mixed = certificate(vec![
+            vote_for(2, digest),
+            vote_for(3, digest),
+            vote_for(0, other),
+        ]);
+        let outcome = drive(
+            &mixed,
+            &mut store_without,
+            &mut head_without,
+            &mut pending_without,
+            &mut voted,
+        );
+        assert!(
+            matches!(
+                outcome,
+                Err(WireError::Protocol(
+                    "a certificate vote names another block"
+                ))
+            ),
+            "a vote for another block must be refused by name: {outcome:?}"
+        );
+
+        // Exactly the quorum: committed, and the head moves.
+        let mut voted = Some((digest, 1u64));
+        let at_quorum = certificate(vec![
+            vote_for(2, digest),
+            vote_for(3, digest),
+            vote_for(0, digest),
+        ]);
+        let outcome = drive(&at_quorum, &mut store, &mut head, &mut pending, &mut voted);
+        assert!(
+            matches!(outcome, Ok(Reaction::RoundDone)),
+            "a quorum certificate must commit: {outcome:?}"
+        );
+        assert_eq!(head.digest, digest, "the head moved to the certified block");
+        assert_eq!(head.height, 1);
     }
 
     #[test]
