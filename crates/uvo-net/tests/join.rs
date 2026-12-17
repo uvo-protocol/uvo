@@ -28,6 +28,12 @@ fn members() -> Vec<Member> {
 
 /// Run the four-member protocol to completion over test-bound listeners and
 /// return the report plus the addresses and the rounds the run applied.
+///
+/// The plans' deadlines are generous (ten seconds) on purpose: the deadline is
+/// a **liveness bound only** — no assertion here depends on it — and a
+/// saturated machine (the mutation gate runs these suites beside other cargo
+/// jobs) must not be able to turn pacing into a failed member run. It costs no
+/// wall time since a clean run does not wait its deadline out.
 fn run_world(plan: &WirePlan, members: &[Member]) -> (Vec<uvo_net::MemberOutcome>, Vec<String>) {
     let mut listeners = Vec::new();
     let mut addrs = Vec::new();
@@ -58,7 +64,7 @@ fn run_world(plan: &WirePlan, members: &[Member]) -> (Vec<uvo_net::MemberOutcome
 /// The happy path: discover, then synchronise to the same state.
 #[test]
 fn a_peer_with_only_a_bootstrap_address_learns_the_world_and_rebuilds_the_state() {
-    let plan = WirePlan::honest(7, 4, 2, 4_000);
+    let plan = WirePlan::honest(7, 4, 2, 10_000);
     let members = members();
     let (outcomes, addrs) = run_world(&plan, &members);
     let live: Vec<uvo_types::Hash32> = outcomes.iter().map(|outcome| outcome.state).collect();
@@ -126,7 +132,7 @@ fn a_peer_with_only_a_bootstrap_address_learns_the_world_and_rebuilds_the_state(
 /// exchanges anything with the world it just met.
 #[test]
 fn a_joiner_that_pinned_the_wrong_identity_is_refused() {
-    let plan = WirePlan::honest(7, 4, 0, 2_000);
+    let plan = WirePlan::honest(7, 4, 0, 10_000);
     let members = members();
     let (outcomes, addrs) = run_world(&plan, &members);
 
@@ -168,7 +174,7 @@ fn a_joiner_that_pinned_the_wrong_identity_is_refused() {
 /// directory is served.
 #[test]
 fn a_peer_outside_the_world_is_refused_by_the_bootstrap() {
-    let plan = WirePlan::honest(7, 4, 0, 2_000);
+    let plan = WirePlan::honest(7, 4, 0, 10_000);
     let members = members();
     let (outcomes, addrs) = run_world(&plan, &members);
 
@@ -213,7 +219,7 @@ fn a_peer_outside_the_world_is_refused_by_the_bootstrap() {
 /// accepts a head on trust.
 #[test]
 fn a_declared_head_the_log_does_not_recompute_is_refused() {
-    let plan = WirePlan::honest(7, 4, 1, 2_000);
+    let plan = WirePlan::honest(7, 4, 1, 10_000);
     let members = members();
     let (_, addrs) = run_world(&plan, &members);
 
@@ -253,7 +259,7 @@ fn a_declared_head_the_log_does_not_recompute_is_refused() {
 /// (NR-15: the applied set is never bypassed), not silently applied.
 #[test]
 fn a_log_that_replays_an_applied_round_is_refused() {
-    let plan = WirePlan::honest(7, 4, 1, 2_000);
+    let plan = WirePlan::honest(7, 4, 1, 10_000);
     let members = members();
     let (_, addrs) = run_world(&plan, &members);
 

@@ -225,6 +225,21 @@ impl Connection {
         Ok(body)
     }
 
+    /// Shut the connection down in both directions.
+    ///
+    /// A thread blocked in [`Connection::recv_bytes`] returns promptly once
+    /// this lands (the read ends), which is what a carrier needs to wind its
+    /// reader threads down: setting a flag alone cannot interrupt a blocked
+    /// read, so a teardown that only signals waits out the socket's deadline.
+    /// Nothing may be sent or received on the connection afterwards.
+    pub fn shutdown(&self) -> Result<(), LinkError> {
+        self.stream
+            .shutdown(std::net::Shutdown::Both)
+            .map_err(|_| LinkError::Io {
+                op: "shut the connection down",
+            })
+    }
+
     fn read_exact_or(&mut self, buffer: &mut [u8]) -> Result<(), LinkError> {
         let mut filled = 0usize;
         while filled < buffer.len() {

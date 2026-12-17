@@ -9,6 +9,26 @@
 
 use uvo_net::{run_plan, WireError, WirePlan};
 
+/// A clean run does not wait out its per-view deadline.
+///
+/// The carrier winds its reader threads down by closing each socket: a flag on
+/// its own could not interrupt a reader blocked in a read, so the teardown
+/// would sit there until the socket deadline expired (measured before the fix:
+/// the whole run cost one deadline of wall time, 4.35 s at a 4 s deadline).
+/// With a 30 s deadline a regression here is unmistakable.
+#[test]
+fn a_clean_run_does_not_wait_out_its_deadline() {
+    let plan = WirePlan::honest(7, 4, 2, 30_000);
+    let started = std::time::Instant::now();
+    let report = run_plan(&plan).expect("the honest plan runs");
+    let elapsed = started.elapsed();
+    assert_eq!(report.committed_logs()[0].len(), 2);
+    assert!(
+        elapsed < std::time::Duration::from_secs(15),
+        "a clean run with a 30 s deadline took {elapsed:?}: the teardown is waiting a deadline out"
+    );
+}
+
 /// Four members, three rounds (one issue, two transfers), no silent member:
 /// every node ends at the same state commitment, the same tip and the same
 /// committed log, and the report's digest is frozen.

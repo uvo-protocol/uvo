@@ -50,9 +50,14 @@
 //! What is **not** here: speculative or multi-proposal pipelining (a leader
 //! proposes exactly one block per height) and any reordering experiment — a
 //! proposal for round `r + 1` that arrives before round `r`'s certificate is
-//! dropped, which costs at most a view change and nothing else, because the
-//! re-proposal at that height is byte-identical (`batch_for` is a function of
-//! the height and the world).
+//! **held** (one slot), and **a member that falls behind is caught up**: every
+//! round's batch is a pure function of its height and the world (`batch_for`),
+//! so a certificate naming a height beyond this node's next one makes it
+//! rebuild the missed rounds itself and **require** the result to reproduce the
+//! certificate's block — a head it cannot rebuild is a `Protocol` fault. Before
+//! that, out-of-order arrival cost a member its whole round (its later views
+//! belong to leaders that have already moved on), which a test caught as
+//! `a round ran out of views without a certificate` once in eight runs.
 //!
 //! ## Determinism, and where the clock is allowed
 //!
@@ -683,8 +688,15 @@ fn run_node(
         deadline,
     );
 
-    // Wind the readers down: they exit on the next read timeout.
+    // Wind the readers down. A flag alone is not enough: a reader blocked in a
+    // read cannot see it until its socket returns, which would be the whole
+    // per-view deadline (measured: a clean run cost one deadline of wall time
+    // for this reason). Closing each socket wakes the blocked read, so the join
+    // is immediate.
     stop.store(true, Ordering::SeqCst);
+    for connection in writers.values() {
+        let _ = connection.shutdown();
+    }
     for reader in readers {
         let _ = reader.join();
     }
@@ -779,9 +791,18 @@ fn run_protocol(
     };
     let mut pending: BTreeMap<Hash32, State> = BTreeMap::new();
     let mut committed: Vec<Hash32> = Vec::new();
+    // One slot for the next round's proposal, when it arrives before this
+    // round's certificate (see the follower branch below).
+    let mut held: Option<Envelope> = None;
     let rounds = 1 + plan.transfers;
 
     for round in 0..rounds {
+        // A catch-up (see `catch_up`) can carry this node past rounds: a round
+        // whose height it already holds has nothing left to do and, as its
+        // leader, nothing left to propose.
+        if head.height >= round as u64 + 1 {
+            continue;
+        }
         let mut view = 0usize;
         let batch = batch_for(round);
         loop {
@@ -905,11 +926,23 @@ fn run_protocol(
             } else {
                 let mut voted: Option<(Hash32, u64)> = None;
                 let mut done = false;
-                while let Some(remaining) = remaining_of(started, deadline) {
-                    let message = inbound.recv_timeout(remaining);
-                    let action = match message {
-                        Ok(Inbound::Envelope(peer, envelope)) => handle_as_follower(
-                            peer as usize,
+                // A block for the NEXT round can arrive before THIS round's
+                // certificate: the two travel on different leaders' links, so
+                // their order is not guaranteed. Dropping it would cost more
+                // than a view change - the later views of this round belong to
+                // leaders that have already moved on, so the node would sit
+                // out every view and exhaust the rotation while the others
+                // finish the round without it (measured: `a round ran out of
+                // views without a certificate` in one join run of eight). Hold
+                // it instead, and feed it in when the round arrives.
+                if let Some(envelope) = held.take() {
+                    if envelope.body.round == round as u64 {
+                        let peer = members
+                            .iter()
+                            .position(|member| member.envelope_id == envelope.body.sender)
+                            .ok_or(WireError::Protocol("a held block is not from a member"))?;
+                        let action = handle_as_follower(
+                            peer,
                             &envelope,
                             leader,
                             round as u64,
@@ -923,7 +956,49 @@ fn run_protocol(
                             writers,
                             quorum,
                             &mut voted,
-                        )?,
+                            rounds as u64,
+                        )?;
+                        done = matches!(action, Reaction::RoundDone);
+                    } else {
+                        // A block for a round beyond the next one cannot be
+                        // used (its parent is not the head this node will hold).
+                        held = Some(envelope);
+                    }
+                }
+                while !done {
+                    let Some(remaining) = remaining_of(started, deadline) else {
+                        break;
+                    };
+                    let message = inbound.recv_timeout(remaining);
+                    let action = match message {
+                        Ok(Inbound::Envelope(peer, envelope)) => {
+                            if envelope.body.round == round as u64 + 1
+                                && matches!(envelope.body.payload, Payload::Block { .. })
+                            {
+                                if held.is_none() {
+                                    held = Some(envelope);
+                                }
+                                Reaction::Idle
+                            } else {
+                                handle_as_follower(
+                                    peer as usize,
+                                    &envelope,
+                                    leader,
+                                    round as u64,
+                                    &mut view,
+                                    index,
+                                    members,
+                                    &mut store,
+                                    &mut head,
+                                    &mut pending,
+                                    &mut committed,
+                                    writers,
+                                    quorum,
+                                    &mut voted,
+                                    rounds as u64,
+                                )?
+                            }
+                        }
                         Ok(Inbound::Broken(_)) => Reaction::Idle,
                         Err(RecvTimeoutError::Timeout) => break,
                         Err(RecvTimeoutError::Disconnected) => break,
@@ -966,11 +1041,34 @@ fn handle_as_follower(
     writers: &mut BTreeMap<usize, Connection>,
     quorum: usize,
     voted: &mut Option<(Hash32, u64)>,
+    rounds: u64,
 ) -> Result<Reaction, WireError> {
+    // A certificate for a height beyond this node's next one carries it
+    // forward, whoever sent it and whatever view it names: a member can fall
+    // behind (a deadline miss under load costs a view, and missing two rounds
+    // used to cost the whole run), and every round's batch is a pure function
+    // of its height, so the missed rounds are rebuilt locally and MUST
+    // reproduce the certificate's block - `catch_up` refuses anything else.
+    if let Payload::Certificate { block, height, .. } = &envelope.body.payload {
+        // The plan is bounded, so a certificate past its last round is
+        // nonsense: this also bounds the rebuild below, which would otherwise
+        // be linear in a height somebody else chose.
+        if *height > rounds {
+            return Err(WireError::Protocol(
+                "a certificate is past the plan's last round",
+            ));
+        }
+        if *height > head.height + 1 {
+            verify_from(envelope, &members[peer])?;
+            catch_up(index, members, store, head, pending, *block, *height)?;
+            *voted = Some((*block, *height));
+            *view = envelope.body.view as usize;
+        }
+    }
     if peer != leader {
         return Ok(Reaction::Idle);
     }
-    if envelope.body.round != round {
+    if envelope.body.round < round {
         return Ok(Reaction::Idle);
     }
     verify_from(envelope, &members[peer])?;
@@ -986,7 +1084,20 @@ fn handle_as_follower(
             height,
             batch,
         } => {
-            if *parent != head.digest || *height != head.height + 1 {
+            if *height <= head.height {
+                // This node is AHEAD of the sender: the block names a height it
+                // has already applied. That is not a fault - the sender is
+                // behind, and a certificate will carry it forward.
+                return Ok(Reaction::Idle);
+            }
+            if *height > head.height + 1 {
+                // This node is BEHIND: a block it cannot attach is not an error
+                // either (the pack is ahead, and the next certificate this node
+                // sees carries it forward). Only a block at the very next
+                // height must extend this node's head.
+                return Ok(Reaction::Idle);
+            }
+            if *parent != head.digest {
                 return Err(WireError::Protocol(
                     "a block does not extend this node's head",
                 ));
@@ -1049,7 +1160,10 @@ fn handle_as_follower(
                     return Err(WireError::Protocol("a certificate vote is not a member"));
                 };
                 verify_from(vote, &members[from])?;
-                if vote.body.round != round {
+                // A certificate's votes name the round that certified this
+                // height; the correspondence is what makes a catch-up
+                // certificate (a round behind this node's) checkable.
+                if vote.body.round != *height - 1 {
                     return Err(WireError::Protocol("a certificate carried a stale vote"));
                 }
                 let Payload::BlockVote {
@@ -1088,6 +1202,52 @@ fn handle_as_follower(
             Ok(Reaction::Idle)
         }
     }
+}
+
+/// Rebuild the rounds this node missed, up to and including `height` - the
+/// block the certificate names, so that the digest it carries is checked
+/// against a chain this node built itself.
+///
+/// Every round's batch is a pure function of its height and the world
+/// (`batch_for`), so a member that fell behind reapplies the missed rounds
+/// itself and **requires** the result to reproduce the certificate's block
+/// digest and height. A head it cannot rebuild is a protocol fault, never
+/// silently accepted: the node adopts a chain only when the chain it rebuilt
+/// is the chain a quorum signed.
+fn catch_up(
+    index: usize,
+    members: &[Member],
+    store: &mut ChainStore,
+    head: &mut Head,
+    pending: &mut BTreeMap<Hash32, State>,
+    block: Hash32,
+    height: u64,
+) -> Result<(), WireError> {
+    while head.height < height {
+        let round = head.height as usize;
+        let batch = batch_for(round);
+        let state = apply_batch(&head.state, &batch).map_err(|code| {
+            WireError::Net(NetError::BatchRejected {
+                node: members[index].envelope_id,
+                code,
+            })
+        })?;
+        let rebuilt = Block::new(head.digest, state.commitment(), head.height + 1);
+        let digest = store.insert_block(rebuilt);
+        store
+            .record_vote(index, digest)
+            .map_err(|_| WireError::Protocol("a caught-up round could not be voted"))?;
+        pending.insert(digest, state.clone());
+        head.height = rebuilt.height;
+        head.digest = digest;
+        head.state = state;
+    }
+    if head.digest != block || head.height != height {
+        return Err(WireError::Protocol(
+            "a certificate names a head this node cannot rebuild",
+        ));
+    }
+    Ok(())
 }
 
 /// Append any newly committed blocks to the node's log.
@@ -1315,6 +1475,7 @@ mod tests {
             &mut writers,
             3,
             &mut voted,
+            1,
         );
         assert!(matches!(outcome, Ok(Reaction::Idle)), "{outcome:?}");
         assert_eq!(view, 1, "the later view was adopted");
@@ -1340,6 +1501,7 @@ mod tests {
             &mut writers,
             3,
             &mut voted,
+            1,
         );
         assert!(matches!(outcome, Ok(Reaction::Idle)), "{outcome:?}");
         assert_eq!(view, 3, "an earlier view must not roll the node back");
@@ -1371,11 +1533,17 @@ mod tests {
         let (members, mut store, mut head) = genesis_world();
         let batch = batch_for(0);
         let cases = [
-            (Hash32::ZERO, 1u64, "the wrong parent"),
-            (head.digest, 2, "the wrong height"),
-            (Hash32::ZERO, 2, "both wrong"),
+            (
+                Hash32::ZERO,
+                1u64,
+                true,
+                "the next height with the wrong parent",
+            ),
+            (head.digest, 2, false, "a height beyond this node's next"),
+            (Hash32::ZERO, 2, false, "beyond this node's next and wrong"),
+            (Hash32::ZERO, 0, false, "a height this node already holds"),
         ];
-        for (parent, height, what) in cases {
+        for (parent, height, refused, what) in cases {
             let body = EnvelopeBody {
                 sender: members[0].envelope_id,
                 round: 0,
@@ -1407,13 +1575,68 @@ mod tests {
                 &mut writers,
                 3,
                 &mut voted,
+                1,
             );
-            assert!(
-                matches!(outcome, Err(WireError::Protocol(_))),
-                "{what} was accepted"
-            );
+            if refused {
+                // At the very next height, a block that does not extend this
+                // node's head is a fault: an equivocation, or one it cannot
+                // verify.
+                assert!(
+                    matches!(outcome, Err(WireError::Protocol(_))),
+                    "{what} was accepted"
+                );
+            } else {
+                // At any other height the node is ahead (stale) or behind (the
+                // pack is ahead, and the next certificate carries it forward).
+                // Refusing either would let one lagging member end the run.
+                assert!(
+                    matches!(outcome, Ok(Reaction::Idle)),
+                    "{what} was not ignored"
+                );
+            }
             assert!(voted.is_none(), "{what} produced a vote");
         }
+    }
+
+    /// A member that fell behind rebuilds the missed rounds from the height
+    /// recipe, and the head it reaches is the chain a quorum certified - or the
+    /// rebuild refuses. This is what keeps a deadline miss under load from
+    /// costing more than a view.
+    #[test]
+    fn a_lagging_member_rebuilds_the_missed_rounds_or_refuses_a_foreign_head() {
+        let (members, mut store, mut head) = genesis_world();
+        let mut pending = BTreeMap::new();
+        // The chain the pack holds after three rounds, built here independently
+        // of `catch_up`.
+        let mut state = head.state.clone();
+        let mut digest = head.digest;
+        for round in 0..3usize {
+            state = apply_batch(&state, &batch_for(round)).expect("the recipe applies");
+            digest = Block::new(digest, state.commitment(), round as u64 + 1).digest();
+        }
+        catch_up(1, &members, &mut store, &mut head, &mut pending, digest, 3)
+            .expect("the rebuild reaches the certified head");
+        assert_eq!(head.height, 3);
+        assert_eq!(head.digest, digest);
+        assert_eq!(head.state.commitment(), state.commitment());
+
+        // A certificate naming a head this node cannot rebuild is refused.
+        let (members, mut store, mut head) = genesis_world();
+        let mut pending = BTreeMap::new();
+        assert!(matches!(
+            catch_up(
+                1,
+                &members,
+                &mut store,
+                &mut head,
+                &mut pending,
+                Hash32::ZERO,
+                3
+            ),
+            Err(WireError::Protocol(
+                "a certificate names a head this node cannot rebuild"
+            ))
+        ));
     }
 
     /// An equivocating proposal - a block at a height this node already voted
@@ -1464,6 +1687,7 @@ mod tests {
             &mut writers,
             3,
             &mut voted,
+            1,
         );
         assert!(
             matches!(outcome, Ok(Reaction::Idle)),
@@ -1557,6 +1781,7 @@ mod tests {
                 &mut writers,
                 3,
                 voted,
+                1,
             )
         };
 

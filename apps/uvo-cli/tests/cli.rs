@@ -313,6 +313,14 @@ fn a_bare_net_is_refused_without_simulate() {
 /// `uvo net --tcp` runs the wire driver over real loopback sockets and prints
 /// the agreed state, frozen byte for byte. This is the same plan the
 /// `uvo-net` wire test runs; the digest is the one frozen there.
+///
+/// The deadline is generous on purpose: it is a **liveness bound** only
+/// (NR-19) and cannot change what is agreed, so a saturated machine (the
+/// mutation gate runs this suite under sixteen parallel cargo jobs) must not be
+/// able to turn it into a different verdict. A small deadline here only buys a
+/// flake: the assertion is the frozen state, tip, commit count and digest.
+/// It costs no wall time either - a clean run does not wait it out
+/// (`a_clean_run_does_not_wait_out_its_deadline` in `crates/uvo-net/tests/wire.rs`).
 #[test]
 fn net_tcp_runs_the_wire_driver_and_prints_the_frozen_state() {
     let wire = run(&[
@@ -325,7 +333,7 @@ fn net_tcp_runs_the_wire_driver_and_prints_the_frozen_state() {
         "--transfers",
         "2",
         "--deadline-ms",
-        "4000",
+        "10000",
         "--unsafe-admin",
     ]);
     assert!(wire.status.success(), "{:?}", wire.status.code());
