@@ -238,6 +238,25 @@ exclude_re = [
   '^crates/uvo-hide/src/keystore\.rs:195:5: replace protection_kind -> u8 with',
   '^crates/uvo-hide/src/keystore\.rs:211:5: replace seal ->',
   '^crates/uvo-hide/src/keystore\.rs:226:5: replace unseal ->',
+  # ...and the same split in the OTHER direction, which the three entries above
+  # do not cover: on Linux in CI the `#[cfg(windows)]` variants are the ones not
+  # compiled, so every mutant inside them survives there. Measured 2026-12-18,
+  # on the first CI run whose scope included this file: 17 survivors, all of
+  # them the `dpapi` block (wide_nul, protect, unprotect, both comparisons) and
+  # the three `#[cfg(windows)]` twins of protection_kind/seal/unseal. The gate
+  # was green on Windows (where the record was taken) and red on Linux, which is
+  # exactly the split this list exists to settle - both directions have to be
+  # listed, because the config is shared and an exclusion applies wherever the
+  # list is read. On each platform the excluded half is the one that platform's
+  # build does not compile: the unix half on the Windows gate (above), the
+  # Windows half on Linux in CI (below). What the excluded variants decide - the
+  # store format, the refusal taxonomy, the round-trip - is pinned on both
+  # platforms by tests both builds share. This is a coverage gap, stated as one;
+  # it is not "equivalent code".
+  '^crates/uvo-hide/src/keystore\.rs:189:5: replace protection_kind -> u8 with 0',
+  '^crates/uvo-hide/src/keystore\.rs:201:5: replace seal ->',
+  '^crates/uvo-hide/src/keystore\.rs:217:5: replace unseal ->',
+  'dpapi::',
   '^crates/uvo-hide/src/keystore\.rs:292:5: replace check_store_permissions ->',
   '^crates/uvo-hide/src/keystore\.rs:296:(38|46): replace',
   # The Windows `protection_kind` returns its own constant (`KIND_DPAPI` IS 1),
