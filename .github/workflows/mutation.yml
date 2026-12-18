@@ -51,7 +51,10 @@ jobs:
       # is WHICH shard failed, and every shard has already paid its build.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        # cargo-mutants numbers shards 0-based: `--shard k/n` requires k < n
+        # ("shard k must be less than n"), so a 1-based 4/4 is rejected and the
+        # job exits without running anything - measured 2026-12-18.
+        shard: [0, 1, 2, 3]
     # Each shard carries a quarter of the mutants, so roughly a quarter of the
     # measured runtime; the bound stays generous because the wire suites are
     # slow under load, and a wedged shard fails instead of hanging for hours.
@@ -112,7 +115,7 @@ jobs:
         # documents do not quote - so this step is what turns that into a named
         # failure, with the re-record command in the message. Once, on one shard:
         # the scope is the same for every shard and the answer is idempotent.
-        if: matrix.shard == 1
+        if: matrix.shard == 0
         run: node scripts/check-mutant-scope.mjs
 
   mutation:
