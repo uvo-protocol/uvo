@@ -49,7 +49,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Install Rust (MSRV 1.88.0)
         # Every file in the mutation scope is rebuilt once per mutant, so a warm
@@ -61,7 +61,7 @@ jobs:
           rustc --version
 
       - name: Cache the cargo registry, git and target directory
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
