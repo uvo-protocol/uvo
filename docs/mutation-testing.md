@@ -44,9 +44,16 @@ one of them while the gate still reported success. It is a **blocking gate**: th
 fails CI. That job lives in its own workflow, `.github/workflows/mutation.yml`,
 **deliberately without a `concurrency` block**: measured 2026-12-13, three
 consecutive pushes to `main` cancelled three mutation runs through `ci.yml`'s
-`cancel-in-progress`, so the twenty-nine-to-forty-four-minute gate delivered no
-verdict at all. The two cheap mutation checks (`mutation-surfaces`,
-`mutation-record`) stay in `ci.yml`, where a cancellation costs seconds.
+`cancel-in-progress`, so the gate delivered no verdict at all. Since 2026-12-18
+the workflow runs the gate as **four `--shard k/4` jobs with round-robin
+distribution** - the heavy `uvo-net`/`uvo-transport` suites interleave instead of
+forming one slow shard - plus one aggregating job that keeps the exact name
+branch protection requires, `mutation testing (blocking)`; a matrix alone renames
+every produced check and would leave `main` waiting for a context that no longer
+exists. The reason for the split: the scope grew to 2028 mutants and the
+2026-12-17 single-job run was canceled at its bound with no verdict at all. The
+two cheap mutation checks (`mutation-surfaces`, `mutation-record`) stay in
+`ci.yml`, where a cancellation costs seconds.
 
 Narrow a run while iterating (for example while writing the test that kills one
 survivor), or re-check a group with a regex alternation:
