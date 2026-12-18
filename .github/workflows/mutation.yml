@@ -36,7 +36,15 @@ jobs:
     # The gate rebuilds and re-runs the tests once per mutant, over the files in
     # .cargo/mutants.toml. The bound is several times the measured runtime; a
     # wedged run fails the job instead of hanging for hours.
-    timeout-minutes: 120
+    #
+    # Raised from 120 on 2026-12-18. The run of e194119 (2026-12-17) was canceled
+    # at exactly 2h0m15s with no verdict at all, while the recorded run of the
+    # same scope takes 65 minutes sequentially on a workstation
+    # (docs/mutation-latest.json: 2028 mutants over 35 files). A hosted runner
+    # shares four cores, and the wire/join round added process-per-member and
+    # deadline-bound suites that every uvo-net/uvo-transport mutant re-runs. 240
+    # stays below the platform's six-hour job cap and keeps a wedged run bounded.
+    timeout-minutes: 240
     permissions:
       contents: read
     steps:
