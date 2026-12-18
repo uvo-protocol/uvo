@@ -32,7 +32,7 @@
 //   2  cargo-mutants could not run / produced no mutants.out (setup problem)
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
@@ -52,6 +52,16 @@ if (!hasFlag("-p", "--package", "--workspace")) args.push("--workspace");
 args.push(...userArgs);
 
 console.log(`check-mutants: cargo mutants ${args.join(" ")}\n`);
+
+// Invalidate the previous report BEFORE the run, because the report directory
+// lives under `target/` and the CI cache restores it: a report from an earlier
+// run is present when this one starts. If cargo-mutants fails before writing a
+// new report, reading the stale files would turn that failure into a PASS on
+// the previous run's numbers - measured 2026-12-18: a shard job with an invalid
+// `--shard 4/4` argument exited in 27 s and "passed" on the report restored
+// from the cache. With the directory removed first, a run that produced no
+// report fails the existsSync check below (exit 2) instead of passing.
+rmSync(outDir, { recursive: true, force: true });
 
 const startedAt = Date.now();
 const run = spawnSync("cargo", ["mutants", ...args], {
