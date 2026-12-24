@@ -9,9 +9,9 @@
 # started, which for a 44-minute gate is the point.
 #
 # Sharded since 2026-12-18. The gate is four `--shard k/4` jobs with round-robin
-# distribution, plus one job that aggregates them. Why: the scope grew to 2028
-# mutants (docs/mutation-latest.json, 65 minutes sequentially on a workstation),
-# the 2026-12-17 run was canceled at the old 120-minute bound with no verdict at
+# distribution, plus one job that aggregates them. Why: the scope holds 2011
+# mutants (docs/mutation-latest.json: 85 minutes at -j 12 on a shared workstation,
+# 43 minutes on a quiet one), the 2026-12-17 run was canceled at the old 120-minute bound with no verdict at
 # all, and a single job re-runs every uvo-net/uvo-transport mutant through the
 # wire suite with its per-view deadlines, which is the expensive part. Four
 # shards cut the wall clock to roughly a quarter and keep each job well inside

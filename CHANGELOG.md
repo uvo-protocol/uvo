@@ -227,12 +227,47 @@ once the project reaches 1.0.0.
   `/health` and `/v1/specs` answer during a long conformance run.
 - `governance/LEVELS.md` records the chosen finish line (Genesis-complete +
   Standard-Ready for the frozen vector set); levels 1, 2, 3, 4 and 11 are met.
+- **The mutation gate runs as four `--shard k/4` jobs, aggregated behind the same
+  required check name.** The scope holds 2011 mutants and every `uvo-net` /
+  `uvo-transport` mutant re-runs the wire suite with its per-view deadlines; the
+  2026-12-17 single-job run was canceled at its bound with no verdict at all (the
+  cancelled run of the recorded scope; the current numbers are in
+  `docs/mutation-latest.json`). Round-robin distribution interleaves the heavy
+  suites instead of letting consecutive slices cluster them, and the aggregating
+  job keeps the exact name branch protection requires,
+  `mutation testing (blocking)`.
+
+### Fixed
+
+- **A failed mutation run could pass on a cache-restored report.**
+  `scripts/check-mutants.mjs` read `target/mutants.out` after `cargo-mutants`
+  exited, and the report directory lives under `target/`, which the CI cache
+  restores — so an exit that wrote no new report was scored against the previous
+  run's files. Measured 2026-12-18: a shard job with an invalid `--shard 4/4`
+  argument exited in 27 seconds and the wrapper printed `PASS`. The wrapper now
+  removes the report directory before the run, so a run that produced no report
+  fails with exit 2 instead.
+- **The shard matrix was 1-based, and `cargo-mutants` numbers shards from 0**
+  (`--shard k/n` requires `k < n`), so the argument was rejected and that job ran
+  nothing. The matrix is `[0, 1, 2, 3]`.
+- **`crates/uvo-net/tests/wire.rs`: the silent-leader test's view deadline was a
+  schedule, not the liveness bound it is meant to be.** At 2 s, a saturated CI
+  runner expired three views before a certificate formed and the test failed with
+  "a round ran out of views" while passing in ~3 s idle; the deadline is now 10 s,
+  matching the CLI's `net --tcp` test, and it still cannot change what is agreed
+  (NR-19).
+- **The keystore's platform split is now excluded in both directions.**
+  `crates/uvo-hide/src/keystore.rs` carries `#[cfg(windows)]` and `#[cfg(unix)]`
+  twins of the same functions, each compiled on one platform only; on the other,
+  every mutant inside the twin survived — 17 of them on Linux, the Windows half
+  having never been listed. With the four new exclusions the scope is 2011 mutants
+  and the record is re-measured over the same 35 files.
 
 ### Notes
 
 - `crates/uvo-sim`, `crates/uvo-accounting`, `crates/uvo-net` and
   `crates/uvo-escrow` joined the mutation scope
-  (`.cargo/mutants.toml`, 18 files): the full-scope gate reports 1142 mutants generated, 998 caught, 0 missed and 144 unviable.
+  (`.cargo/mutants.toml`): that round's full-scope gate reported 1142 mutants generated, 998 caught, 0 missed and 144 unviable. The scope has since grown to the 35 files of the current record — 2011 mutants generated, 1699 caught, 0 missed, 312 unviable, measured 2026-12-24 (`docs/mutation-latest.json`).
 - No third-party audit has been performed, no monetary policy is chosen, no
   trademark clearance is held, no cross-domain finality proof exists and no network
   is deployed. The conditions that would close each of those are recorded in

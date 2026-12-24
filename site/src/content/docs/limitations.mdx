@@ -234,9 +234,9 @@ is a "TODO" — these are facts about the current state.**
   bounded run count. Neither replaces an audit.
 - **Mutation testing covers the workspace and the three out-of-workspace
   surfaces, at 100 %.** A `cargo mutants` run over `.cargo/mutants.toml` reports
-  **no survivors out of 2028 mutants generated across the 35 workspace files**
-  (1716 caught, 312 unviable -- the tool's "replace the body with `Default`"
-  mutator applied where the return type has no `Default`), measured **2026-12-17**,
+  **no survivors out of 2011 mutants generated across the 35 workspace files**
+  (1699 caught, 312 unviable -- the tool's "replace the body with `Default`"
+  mutator applied where the return type has no `Default`), measured **2026-12-24**,
   and the three surfaces
   that are their own cargo workspaces likewise report none:
   `benchmarks` (82), `sdk/wasm` (57) and `fuzz` (10)
@@ -252,7 +252,10 @@ is a "TODO" — these are facts about the current state.**
   of a bignum length that can never be present). The
   second kind is weaker and is stated as such: a
   mutant **unreachable on the host that runs the gate** -- the three platform
-  variants of the liveness probe and the two of the directory flush. The gate runs
+  variants of the liveness probe, the two of the directory flush, and the
+  keystore's platform split (its protection kind, seal, unseal, permission check
+  and the DPAPI block, each excluded for the platform whose build does not
+  compile that half). The gate runs
   on Windows on a developer machine and on Linux in CI, so for each of those
   functions one platform does not compile the code at all and cannot kill a mutant
   in it. What those variants feed (the probe result's classification, both text
