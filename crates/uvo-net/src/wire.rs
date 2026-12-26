@@ -31,8 +31,11 @@
 //!    the driver appends to its committed log.
 //!
 //! A round whose leader does not answer within the deadline moves to the next
-//! view; after one full leader rotation the round reports
-//! [`WireError::Protocol`] rather than silently stalling. A node that is
+//! view; only after FOUR full leader rotations of empty views does the round
+//! report [`WireError::Protocol`] rather than silently stalling -- one rotation
+//! would let load alone flip the verdict, because on a saturated machine an
+//! honest view expires exactly like a silent leader's (the silent-leader test
+//! in `tests/wire.rs` carries the measurement). A node that is
 //! *silent* (it authenticates and then closes its connections) is the partition
 //! case: its peers observe the link close, and no certificate can reach the
 //! quorum, so nothing commits.
@@ -836,6 +839,15 @@ fn run_protocol(
     // round's certificate (see the follower branch below).
     let mut held: Option<Envelope> = None;
     let rounds = 1 + plan.transfers;
+    // The per-round view cap: FOUR full leader rotations, not one. A deadline
+    // miss is not evidence of a silent leader -- on a saturated machine an
+    // honest view expires exactly the same way -- so one rotation (n views)
+    // lets load alone turn the liveness bound into a different verdict, which
+    // this file's history records happening in CI (the silent-leader test in
+    // `tests/wire.rs` carries the measurement). Four rotations keep the round
+    // terminating (the run's own bound behind it catches a node that never
+    // reports at all) while leaving room for transient expiry.
+    let view_cap = n.saturating_mul(4);
 
     for round in 0..rounds {
         // A catch-up (see `catch_up`) can carry this node past rounds: a round
@@ -847,7 +859,7 @@ fn run_protocol(
         let mut view = 0usize;
         let batch = batch_for(round);
         loop {
-            if view >= n {
+            if view >= view_cap {
                 return Err(WireError::Protocol(
                     "a round ran out of views without a certificate",
                 ));

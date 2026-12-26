@@ -73,13 +73,15 @@ fn four_nodes_reach_one_state_and_one_commit_log_over_sockets() {
 /// with nothing committed.
 ///
 /// The deadline is generous on purpose, exactly as in the CLI's `net --tcp`
-/// test: it is a liveness bound only (NR-19) and cannot change what is agreed,
-/// so a saturated machine must not be able to turn it into a different verdict.
-/// A 2 s deadline did: on the 2026-12-18 CI run the suite ran beside ~40 other
-/// test binaries, three views expired before a certificate formed (the run
-/// burned 6.12 s and refused with "a round ran out of views"), while the same
-/// plan passes in ~3 s idle. The silent leader still costs one full deadline of
-/// wall time, which is why this is a bound and not a schedule.
+/// test: it is a liveness bound only (NR-19) and cannot change what is agreed.
+/// A deadline miss costs a VIEW, never the verdict: the driver rotates leaders
+/// for up to four full rotations (4n views) before it refuses a round, so a
+/// saturated machine merely buys extra views. One rotation was not enough -- on
+/// the 2026-12-18 CI run, beside ~40 other test binaries, three views expired
+/// while the same plan passes in ~3 s idle, and the n-view cap turned that
+/// load into "a round ran out of views"; the cap was widened to four rotations
+/// in the change that records this. The silent leader still costs one full
+/// deadline of wall time, which is why this is a bound and not a schedule.
 #[test]
 fn a_silent_leader_costs_a_view_and_the_honest_members_still_agree() {
     let mut plan = WirePlan::honest(11, 4, 2, 10_000);
