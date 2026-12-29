@@ -184,9 +184,18 @@ below is a "TODO" — these are facts about the current state.
   **local and unauthenticated** (a process that copies the directory, runs
   elsewhere or deletes `store.lock` is not detected), `transactions.log` appends
   are **not individually crash-atomic** (a crash between the length prefix and the
-  frame leaves a partial frame the reader refuses), and there is **no cross-store
-  conflicting-branch detection** and **no operator non-repudiation** (UVO-0007
-  §2).
+  frame leaves a partial frame the reader refuses), and there is **no operator
+  non-repudiation** (UVO-0007 §2). Cross-store conflicting-branch detection now
+  exists for what a local check can see: every `save_state` appends one entry to
+  `state.lineage` - the tip that save replaced and the tip it wrote - and
+  `Store::open_checked` refuses a store whose line is not one chain, or whose
+  state does not continue the line's last recorded tip
+  (`StorageError::LineageBreak`; `crates/uvo-storage/tests/lineage.rs`). A
+  directory whose artefacts were half-replaced from another copy is refused
+  instead of opened clean. What stays outside the check, and the test suite
+  states it as a measured control: a directory whose files were ALL replaced is
+  another line entirely, and two copies that diverge without exchanging files
+  cannot observe each other.
 - **Spent tombstones and the applied set still grow; compaction answers half of
   it.** A `CompactedState` (`crates/uvo-state/src/compaction.rs`, opt-in,
   GD-0021) reduces one spent tombstone from 222 B to 72 B and keeps the applied

@@ -6,7 +6,7 @@ members = ["crates/*", "apps/uvo-cli"]
 exclude = ["fuzz", "sdk/wasm"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -18,23 +18,23 @@ categories = ["cryptography", "finance"]
 
 [workspace.dependencies]
 # Internal crates (published together, one version).
-uvo-types = { version = "0.1.0", path = "crates/uvo-types" }
-uvo-format = { version = "0.1.0", path = "crates/uvo-format" }
-uvo-crypto = { version = "0.1.0", path = "crates/uvo-crypto" }
-uvo-hide = { version = "0.1.0", path = "crates/uvo-hide" }
-uvo-value = { version = "0.1.0", path = "crates/uvo-value" }
-uvo-ownership = { version = "0.1.0", path = "crates/uvo-ownership" }
-uvo-authority = { version = "0.1.0", path = "crates/uvo-authority" }
-uvo-transaction = { version = "0.1.0", path = "crates/uvo-transaction" }
-uvo-execution = { version = "0.1.0", path = "crates/uvo-execution" }
-uvo-state = { version = "0.1.0", path = "crates/uvo-state" }
-uvo-storage = { version = "0.1.0", path = "crates/uvo-storage" }
-uvo-sim = { version = "0.1.0", path = "crates/uvo-sim" }
-uvo-accounting = { version = "0.1.0", path = "crates/uvo-accounting" }
-uvo-net = { version = "0.1.0", path = "crates/uvo-net" }
-uvo-escrow = { version = "0.1.0", path = "crates/uvo-escrow" }
-uvo-transport = { version = "0.1.0", path = "crates/uvo-transport" }
-uvo-hotstuff = { version = "0.1.0", path = "crates/uvo-hotstuff" }
+uvo-types = { version = "1.0.0", path = "crates/uvo-types" }
+uvo-format = { version = "1.0.0", path = "crates/uvo-format" }
+uvo-crypto = { version = "1.0.0", path = "crates/uvo-crypto" }
+uvo-hide = { version = "1.0.0", path = "crates/uvo-hide" }
+uvo-value = { version = "1.0.0", path = "crates/uvo-value" }
+uvo-ownership = { version = "1.0.0", path = "crates/uvo-ownership" }
+uvo-authority = { version = "1.0.0", path = "crates/uvo-authority" }
+uvo-transaction = { version = "1.0.0", path = "crates/uvo-transaction" }
+uvo-execution = { version = "1.0.0", path = "crates/uvo-execution" }
+uvo-state = { version = "1.0.0", path = "crates/uvo-state" }
+uvo-storage = { version = "1.0.0", path = "crates/uvo-storage" }
+uvo-sim = { version = "1.0.0", path = "crates/uvo-sim" }
+uvo-accounting = { version = "1.0.0", path = "crates/uvo-accounting" }
+uvo-net = { version = "1.0.0", path = "crates/uvo-net" }
+uvo-escrow = { version = "1.0.0", path = "crates/uvo-escrow" }
+uvo-transport = { version = "1.0.0", path = "crates/uvo-transport" }
+uvo-hotstuff = { version = "1.0.0", path = "crates/uvo-hotstuff" }
 
 # HIDE — the identity/crypto layer UVO consumes and never reimplements.
 # Pinned exactly; UVO adds no cryptographic primitive of its own.

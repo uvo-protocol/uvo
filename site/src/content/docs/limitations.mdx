@@ -161,8 +161,14 @@ is a "TODO" — these are facts about the current state.**
   open, and takes an **exclusive single-writer claim** released on drop;
   `break_lock` reclaims a stale lock while refusing a live holder. What does **not**
   hold: the claim is local and unauthenticated, `transactions.log` appends are not
-  individually crash-atomic, and there is no cross-store conflicting-branch
-  detection and no operator non-repudiation.
+  individually crash-atomic, and there is no operator non-repudiation. Cross-store
+  conflicting-branch detection exists for what a local check can see: every
+  `save_state` appends the tip it replaced and the tip it wrote to
+  `state.lineage`, and a checked open refuses a line that is not a single chain,
+  or a state that does not continue its last recorded tip. What stays outside
+  the check: a directory whose files were all replaced is another line entirely,
+  and two copies that diverge without exchanging files cannot observe each
+  other.
 - **Spent tombstones and the applied set still grow; compaction answers half of
   it.** A `CompactedState` (`crates/uvo-state/src/compaction.rs`, opt-in,
   GD-0021) reduces one spent tombstone from 222 B to 72 B and keeps the applied

@@ -41,7 +41,7 @@ from .cbor import (
 )
 from .ids import asset_class_id, lock_id, object_id, tagged_hash
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 _LAZY_EXPORTS = frozenset({"verify_vectors", "main"})
 

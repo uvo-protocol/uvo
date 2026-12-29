@@ -161,7 +161,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "uvo-authority"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "uvo-crypto",
  "uvo-format",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "uvo-crypto"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sha2",
  "uvo-format",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "uvo-execution"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "uvo-authority",
  "uvo-crypto",
@@ -193,14 +193,14 @@ dependencies = [
 
 [[package]]
 name = "uvo-format"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "uvo-types",
 ]
 
 [[package]]
 name = "uvo-ownership"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "uvo-crypto",
  "uvo-format",
@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "uvo-state"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "uvo-authority",
  "uvo-crypto",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "uvo-transaction"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "uvo-authority",
  "uvo-crypto",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "uvo-types"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "hex",
  "thiserror",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "uvo-value"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "uvo-crypto",
  "uvo-format",
@@ -248,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "uvo-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "uvo-execution",
  "uvo-format",

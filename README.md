@@ -4,7 +4,7 @@
 > An open, implementation-neutral standard for representing, owning, authorizing,
 > transferring, exchanging and settling value across independent economic domains.
 
-Status: **Genesis v0.1.0 — specification + reference implementation.** The Rust core, the
+Status: **Genesis v1.0.0 — specification + reference implementation.** The Rust core, the
 deterministic execution engine, the frozen conformance corpus with two independent
 implementations, the invariant suite and the formal model are all in this repository and
 green. It is **not** a token, a chain, a network or a money service, and it is not audited:

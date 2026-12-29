@@ -3,17 +3,33 @@
 All notable changes to UVO are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-UVO is **pre-1.0**: until `1.0.0`, the wire format, the specification documents
-and the SDK surfaces may change between minor versions, and a release may contain
-breaking changes. Each such change is listed explicitly below, under a
-`### Changed` / `### Removed` heading, so an upgrade is a decision and not a
-surprise. Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
-once the project reaches 1.0.0.
+UVO is **1.0.0**: the Genesis release. `governance/LEVELS.md` states the finish
+line - Genesis-complete plus Standard-Ready for the frozen vector set - and the
+levels deliberately outside it (a network, an audit and hardware keys, an
+economic policy, legal readiness, an operated service), each carried as a named
+limitation in `docs/limitations.md` rather than as an unfinished promise. From
+1.0.0 the version follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html): a breaking change to
+the wire format, a specification document or an SDK surface is a major version,
+and every such change is listed explicitly below under a `### Changed` /
+`### Removed` heading, so an upgrade is a decision and not a surprise.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-29
+
+The Genesis release: the local, deterministic engine only, as decided (D2 in
+`governance/DECISIONS.md`).
 
 ### Added
 
+- **The store's recorded line of saves (A10).** `uvo-storage::Store::save_state`
+  appends one `parent tip` entry to `state.lineage` - the commitment it replaced
+  and the commitment it wrote - and `Store::open_checked` refuses a store whose
+  line is not a single chain, or whose state does not continue the line's last
+  recorded tip, with `StorageError::LineageBreak`. A directory whose artefacts
+  were half-replaced from another copy is refused instead of opened clean; two
+  copies that diverge without exchanging files remain outside any local check,
+  and the test suite states that as a measured control
+  (`crates/uvo-storage/tests/lineage.rs`).
 - **The private-cash programme, and the evidence base for it.** At the owner's
   request, seven research files under `research/2026-12-13-*.md` (Monero and the
   privacy frontier; post-quantum ledger cryptography; consensus and scaling; EU
@@ -323,4 +339,5 @@ consensus, no custody.
   The standard may describe a native-asset profile, but the reference
   implementation ships no asset (see `governance/DECISIONS.md` GD-0002 and D9).
 
+[1.0.0]: https://github.com/uvo-protocol/uvo/releases/tag/v1.0.0
 [0.1.0]: https://github.com/uvo-protocol/uvo/releases/tag/v0.1.0

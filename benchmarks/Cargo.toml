@@ -11,7 +11,7 @@
 [package]
 name = "uvo-benchmarks"
 description = "std-only benchmark binary for the UVO engine and canonical codec."
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.88"
 license = "Apache-2.0"

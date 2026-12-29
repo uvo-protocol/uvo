@@ -1,6 +1,6 @@
 {
   "name": "uvo",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "UVO (Unified Value Object) - reference implementation. This manifest is metadata only: the Rust workspace is built with cargo, and the only pnpm project in the repository is site/. It declares the JavaScript-side package manager, runtime and license so tooling and the Codwen Standard can read them.",
   "license": "Apache-2.0",

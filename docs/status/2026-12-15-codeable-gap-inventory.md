@@ -23,8 +23,14 @@ frozen digests (`docs/status/2026-12-16-uvo-escrow-command.md`, GD-0022). **A6**
 and the record was re-measured over the grown scope. **A9** -> `apply` walks the
 whole delegation chain (`uvo-authority::verify_delegation_chain_unsigned`; the
 limitations bullet says so). **A7** and **A8** were fixed in the text where they
-lived. **A10** stays open (cross-store conflicting-branch detection), as do the B
-and C rows - except the B row that said Kani is absent: Kani 0.68 now runs in
+lived. **A10** -> closed 2026-12-29: `save_state` records a line of saves in
+`state.lineage` (the tip it replaced and the tip it wrote) and
+`Store::open_checked` refuses a line that is not one chain, or a state that
+does not continue its last recorded tip (`StorageError::LineageBreak`);
+evidence `crates/uvo-storage/tests/lineage.rs` (7 tests, one the measured
+control that two apart copies still open clean) and
+`docs/status/2026-12-29-launch-readiness-and-a10.md`. The B and C rows stay as
+they were, except the B row that said Kani is absent: Kani 0.68 now runs in
 this machine's WSL distro, the codec harnesses were authored and executed
 there, and the measured outcome - no bounded attempt reached a verdict - is
 recorded with each harness, its bound and its transcript size in

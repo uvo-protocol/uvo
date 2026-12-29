@@ -1,6 +1,6 @@
 [package]
 name = "uvo-wasm"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -23,9 +23,9 @@ crate-type = ["cdylib", "rlib"]
 # performs, exposes or re-implements any cryptographic primitive: signature
 # handling stays in HIDE and is the caller's responsibility.
 [dependencies]
-uvo-types = { version = "0.1.0", path = "../../crates/uvo-types" }
-uvo-format = { version = "0.1.0", path = "../../crates/uvo-format" }
-uvo-transaction = { version = "0.1.0", path = "../../crates/uvo-transaction" }
-uvo-execution = { version = "0.1.0", path = "../../crates/uvo-execution" }
-uvo-state = { version = "0.1.0", path = "../../crates/uvo-state" }
+uvo-types = { version = "1.0.0", path = "../../crates/uvo-types" }
+uvo-format = { version = "1.0.0", path = "../../crates/uvo-format" }
+uvo-transaction = { version = "1.0.0", path = "../../crates/uvo-transaction" }
+uvo-execution = { version = "1.0.0", path = "../../crates/uvo-execution" }
+uvo-state = { version = "1.0.0", path = "../../crates/uvo-state" }
 wasm-bindgen = "0.2"
