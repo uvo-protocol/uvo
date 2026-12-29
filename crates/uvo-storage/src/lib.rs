@@ -24,6 +24,16 @@
 //!   [`Store::open_checked`] verifies. A reader can therefore never observe the
 //!   state and its commitment disagreeing because a crash landed between two
 //!   writes.
+//!
+//! * **A recorded line of saves.** Every [`Store::save_state`] appends one
+//!   entry to `state.lineage`: the commitment that save replaced and the
+//!   commitment it wrote. [`Store::open_checked`] refuses a store whose line
+//!   is not a single chain, or whose state does not continue the line's last
+//!   recorded tip, with [`StorageError::LineageBreak`] - so a directory whose
+//!   artefacts were half-replaced from another copy is refused instead of
+//!   opened clean. What the line cannot see: a directory whose files were ALL
+//!   replaced is another line entirely, and two copies that diverge without
+//!   exchanging files cannot observe each other.
 //! * **A single writer.** [`Store::open`] takes an exclusive claim on the
 //!   directory by creating `store.lock` with `create_new`; a second opener is
 //!   refused with [`StorageError::SecondWriter`], naming the holder. The claim
@@ -52,6 +62,7 @@ const SNAPSHOT_FILE: &str = "snapshot.cbor";
 const ANCHOR_FILE: &str = "snapshot.anchor";
 const LOG_FILE: &str = "transactions.log";
 const LOCK_FILE: &str = "store.lock";
+const LINEAGE_FILE: &str = "state.lineage";
 
 /// The process that holds a store's exclusive claim.
 ///
@@ -121,6 +132,16 @@ pub enum StorageError {
     },
     /// A stored snapshot does not verify against its anchor.
     Snapshot(AnchorError),
+    /// The store's recorded line of saves is not a single chain: an entry
+    /// does not continue the tip before it, or the stored state does not
+    /// continue the line's last recorded tip.
+    LineageBreak {
+        /// The tip where the check stood.
+        recorded: Option<Hash32>,
+        /// What was found there instead: a forked entry's parent, a state's
+        /// commitment, or nothing at all.
+        found: Option<Hash32>,
+    },
 }
 
 impl fmt::Display for StorageError {
@@ -142,6 +163,18 @@ impl fmt::Display for StorageError {
                 "the store lock holder could not be verified as dead ({holder})"
             ),
             StorageError::Snapshot(error) => write!(f, "{error}"),
+            StorageError::LineageBreak { recorded, found } => {
+                let name = |hash: &Option<Hash32>| match hash {
+                    Some(hash) => hash.to_hex(),
+                    None => "-".to_owned(),
+                };
+                write!(
+                    f,
+                    "lineage break: {} does not continue the recorded tip {}",
+                    name(found),
+                    name(recorded)
+                )
+            }
         }
     }
 }
@@ -365,9 +398,13 @@ impl Store {
     ///
     /// The commitment is recomputed from the state bytes; when a `state.commit`
     /// file exists it must equal that value, or the open is refused with
-    /// [`StorageError::CommitmentMismatch`]. This is the strict open a reader
-    /// that trusts an externally pinned commitment should use; [`Store::open`]
-    /// skips the check.
+    /// [`StorageError::CommitmentMismatch`]. The store's recorded line of
+    /// saves is checked too: every entry must continue the tip before it, and
+    /// the stored state must continue the line's last recorded tip, or the
+    /// open is refused with [`StorageError::LineageBreak`] (a store from
+    /// before the line existed carries none, and the check starts with its
+    /// next save). This is the strict open a reader that trusts an externally
+    /// pinned commitment should use; [`Store::open`] skips the checks.
     pub fn open_checked(root: impl AsRef<Path>) -> Result<Store, StorageError> {
         let store = Store::open(root)?;
         if let Some(state) = store.load_state()? {
@@ -375,6 +412,26 @@ impl Store {
             if let Some(found) = store.stored_commitment()? {
                 if found != expected {
                     return Err(StorageError::CommitmentMismatch { expected, found });
+                }
+            }
+            let mut tip: Option<Hash32> = None;
+            for (parent, entry_tip) in store.read_lineage()? {
+                if let Some(previous) = tip {
+                    if parent != Some(previous) {
+                        return Err(StorageError::LineageBreak {
+                            recorded: Some(previous),
+                            found: parent,
+                        });
+                    }
+                }
+                tip = Some(entry_tip);
+            }
+            if let Some(previous) = tip {
+                if previous != expected {
+                    return Err(StorageError::LineageBreak {
+                        recorded: Some(previous),
+                        found: Some(expected),
+                    });
                 }
             }
         }
@@ -439,9 +496,18 @@ impl Store {
     /// mirror: readers recompute it from the state bytes ([`Store::load_commitment`]),
     /// so a crash between the two writes can never make a reader see them
     /// disagree. [`Store::open_checked`] verifies the mirror when it is present.
+    ///
+    /// One entry is then appended to `state.lineage`: the commitment this save
+    /// replaced (none when the store was empty) and the commitment it wrote.
+    /// The entry records what actually stood on disk, so a save over a state
+    /// another copy left behind shows up as a break in the line rather than
+    /// being papered over. This refuses to overwrite a state that cannot be
+    /// read: the replaced tip has to be known before it is destroyed.
     pub fn save_state(&self, state: &State) -> Result<(), UvoError> {
+        let parent = self.load_commitment()?;
         atomic_write(&self.state_path(), &state.to_bytes())?;
         atomic_write(&self.commit_path(), state.commitment().to_hex().as_bytes())?;
+        self.append_lineage(parent, state.commitment())?;
         Ok(())
     }
 
@@ -469,6 +535,53 @@ impl Store {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err(UvoError::Malformed("cannot read the commitment")),
         }
+    }
+
+    /// The line of saves this store has recorded, in append order: one
+    /// `(parent, tip)` pair per [`Store::save_state`]. A missing file is an
+    /// empty line (a store from before the line existed); a malformed entry is
+    /// an error, never skipped.
+    fn read_lineage(&self) -> Result<Vec<(Option<Hash32>, Hash32)>, UvoError> {
+        let text = match fs::read_to_string(self.root.join(LINEAGE_FILE)) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => return Err(UvoError::Malformed("cannot read the lineage")),
+        };
+        let mut line = Vec::new();
+        for entry in text.lines() {
+            let mut fields = entry.split_whitespace();
+            let parent = match fields.next() {
+                Some("-") => None,
+                Some(token) => Some(Hash32::from_hex(token)?),
+                None => return Err(UvoError::Malformed("lineage entry without a parent")),
+            };
+            let tip = fields
+                .next()
+                .ok_or(UvoError::Malformed("lineage entry without a tip"))?;
+            if fields.next().is_some() {
+                return Err(UvoError::Malformed("lineage entry with extra fields"));
+            }
+            line.push((parent, Hash32::from_hex(tip)?));
+        }
+        Ok(line)
+    }
+
+    /// Append one entry to the line: the commitment this save replaced (none
+    /// when the store was empty) and the commitment it wrote.
+    fn append_lineage(&self, parent: Option<Hash32>, tip: Hash32) -> Result<(), UvoError> {
+        let parent = match parent {
+            Some(hash) => hash.to_hex(),
+            None => "-".to_owned(),
+        };
+        let entry = format!("{parent} {}\n", tip.to_hex());
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.root.join(LINEAGE_FILE))
+            .map_err(|_| UvoError::Malformed("cannot open the lineage"))?;
+        file.write_all(entry.as_bytes())
+            .map_err(|_| UvoError::Malformed("cannot append to the lineage"))?;
+        Ok(())
     }
 
     fn snapshot_path(&self) -> PathBuf {
@@ -913,6 +1026,25 @@ mod probe_and_lock_tests {
         assert_eq!(
             StorageError::Codec(malformed.clone()).to_string(),
             malformed.to_string()
+        );
+
+        let recorded = Hash32::from_bytes([3u8; 32]);
+        let found = Hash32::from_bytes([4u8; 32]);
+        let breakage = StorageError::LineageBreak {
+            recorded: Some(recorded),
+            found: Some(found),
+        };
+        assert_eq!(
+            breakage.to_string(),
+            format!("lineage break: {found} does not continue the recorded tip {recorded}")
+        );
+        let unknown_parent = StorageError::LineageBreak {
+            recorded: Some(recorded),
+            found: None,
+        };
+        assert_eq!(
+            unknown_parent.to_string(),
+            format!("lineage break: - does not continue the recorded tip {recorded}")
         );
     }
 
