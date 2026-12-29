@@ -249,9 +249,52 @@ fn a_missing_line_is_skipped_but_a_malformed_one_is_refused() {
     }
 }
 
+/// Kills `replace match guard error.kind() == NotFound with true` in
+/// `read_lineage`: only a genuinely MISSING line is skipped. A line that is
+/// there and cannot be read is an error, or a fork would open clean.
+///
+/// The trigger is a directory where the file is expected: reading it fails with
+/// a kind other than `NotFound` on both Linux and Windows.
+#[test]
+fn only_a_missing_line_is_skipped_an_unreadable_one_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let store = Store::open(dir.path()).unwrap();
+        store.save_state(&state(1)).unwrap();
+    }
+    fs::remove_file(dir.path().join("state.lineage")).unwrap();
+    fs::create_dir(dir.path().join("state.lineage")).unwrap();
+    match Store::open_checked(dir.path()) {
+        Err(StorageError::Codec(_)) => {}
+        other => panic!("expected a codec refusal for an unreadable line, got {other:?}"),
+    }
+}
+
 /// A checked open with no state on disk has nothing to check and succeeds.
 #[test]
 fn a_checked_open_without_a_state_has_nothing_to_check() {
     let dir = tempfile::tempdir().unwrap();
     Store::open_checked(dir.path()).unwrap();
+}
+
+/// The unreadable half of the line's reader: a `state.lineage` that exists but
+/// cannot be read as a file is an error, never read as an absent line - the case
+/// that kills the mutant turning the `NotFound` guard into a catch-all (found by
+/// the CI mutation gate on 2026-12-29, the day the line landed).
+#[test]
+fn a_lineage_path_that_cannot_be_read_is_an_error_not_an_empty_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    store.save_state(&state(1)).unwrap();
+    drop(store);
+
+    // A directory where the line should be: readable by neither platform.
+    let lineage = dir.path().join("state.lineage");
+    fs::remove_file(&lineage).unwrap();
+    fs::create_dir(&lineage).unwrap();
+
+    match Store::open_checked(dir.path()) {
+        Err(StorageError::Codec(_)) => {}
+        other => panic!("expected a codec refusal for an unreadable lineage, got {other:?}"),
+    }
 }
