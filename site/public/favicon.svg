@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>UVO</title>
+  <rect width="32" height="32" rx="6" fill="#101718"/>
+  <g fill="none" stroke="#8fe0d5" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4.6 10.5v7.5a3 3 0 0 0 6 0v-7.5"/>
+    <path d="M13.2 10.5l3 10.6 3-10.6"/>
+    <ellipse cx="24.6" cy="15.8" rx="2.9" ry="5.3"/>
+  </g>
+</svg>

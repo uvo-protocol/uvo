@@ -10,6 +10,7 @@
 //
 //   node scripts/check-site-live.mjs
 //   node scripts/check-site-live.mjs --url https://staging.example --min-cert-days 7
+//   node scripts/check-site-live.mjs --self-test     (no network: the sitemap parsing only)
 //
 // Exit 0 only when every check passes; exit 1 names each failed check. It is
 // deliberately NOT part of `ci.yml` or the land gate: it needs the network, and
@@ -67,7 +68,10 @@ function expectedHeadersFor(blocks, path) {
   return out;
 }
 
-const PAGES = [
+// The pages that must always be published. The probe visits every page the
+// sitemap lists; this list is the floor, so a truncated or empty sitemap cannot
+// shrink the probe to nothing.
+const REQUIRED_PAGES = [
   "/",
   "/specifications/",
   "/invariants/",
@@ -81,6 +85,79 @@ const PAGES = [
 // pass as healthy.
 const MISSING_PATH = "/__liveness-probe-must-not-exist/";
 const TITLE_MUST_CONTAIN = "UVO";
+const SITEMAP_INDEX = "/sitemap-index.xml";
+
+/** Every `<loc>` value of a sitemap or a sitemap index, in document order. Pure. */
+function locsOf(xml) {
+  const out = [];
+  for (const match of xml.matchAll(/<loc>\s*([^<]*?)\s*<\/loc>/g)) {
+    out.push(
+      match[1]
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;/g, "'")
+        .replace(/&amp;/g, "&"),
+    );
+  }
+  return out;
+}
+
+/** The path (and query) of each absolute URL, first occurrence only. Pure. The
+ * host is dropped on purpose: the sitemap names the canonical address, and the
+ * probe may be pointed at another host serving the same build. */
+function pathsOf(locs) {
+  const out = [];
+  for (const loc of locs) {
+    const url = new URL(loc);
+    const path = `${url.pathname}${url.search}`;
+    if (!out.includes(path)) out.push(path);
+  }
+  return out;
+}
+
+function selfTest() {
+  const problems = [];
+  const expect = (what, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want)) {
+      problems.push(`${what}: got ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+  };
+  expect(
+    "an index lists its child sitemaps, whitespace trimmed",
+    locsOf(
+      '<?xml version="1.0"?><sitemapindex><sitemap><loc>https://a.example/sitemap-0.xml</loc></sitemap>' +
+        "<sitemap>\n<loc>\n  https://a.example/sitemap-1.xml\n</loc></sitemap></sitemapindex>",
+    ),
+    ["https://a.example/sitemap-0.xml", "https://a.example/sitemap-1.xml"],
+  );
+  expect(
+    "a character reference in a loc is decoded",
+    locsOf("<urlset><url><loc>https://a.example/x/?a=1&amp;b=2</loc></url></urlset>"),
+    ["https://a.example/x/?a=1&b=2"],
+  );
+  expect("a document without a loc lists nothing", locsOf("<urlset></urlset>"), []);
+  expect(
+    "paths drop the host, keep the order and drop duplicates",
+    pathsOf(["https://a.example/", "https://b.example/x/", "https://a.example/", "https://a.example/y/?q=1"]),
+    ["/", "/x/", "/y/?q=1"],
+  );
+  let threw = false;
+  try {
+    pathsOf(["not a url"]);
+  } catch {
+    threw = true;
+  }
+  if (!threw) problems.push("a loc that is not an absolute URL must throw, and did not");
+
+  if (problems.length === 0) {
+    console.log("check-site-live: self-test PASS - 5 fixture(s)");
+    process.exit(0);
+  }
+  for (const problem of problems) console.error(`FAIL  self-test: ${problem}`);
+  console.error(`check-site-live: self-test failed (${problems.length} problem(s))`);
+  process.exit(2);
+}
 
 const { values } = parseArgs({
   options: {
@@ -88,6 +165,7 @@ const { values } = parseArgs({
     "min-cert-days": { type: "string", default: "14" },
     "timeout-ms": { type: "string", default: "15000" },
     json: { type: "boolean", default: false },
+    "self-test": { type: "boolean", default: false },
     help: { type: "boolean", default: false },
   },
 });
@@ -99,9 +177,12 @@ if (values.help) {
   --min-cert-days <n>    fail when the certificate expires within n days (default 14)
   --timeout-ms <n>       per-request timeout in milliseconds (default 15000)
   --json                 print the result as JSON instead of a report
+  --self-test            check the sitemap parsing against fixtures; no network
 `);
   process.exit(0);
 }
+
+if (values["self-test"]) selfTest();
 
 const root = values.url.replace(/\/+$/, "");
 const rootUrl = new URL(`${root}/`);
@@ -126,6 +207,22 @@ async function http(url, { redirect = "follow" } = {}) {
     headers: { "user-agent": "uvo-site-liveness/1.0 (+repository gate)" },
   });
   return { status: res.status, location: res.headers.get("location"), body: await res.text() };
+}
+
+/** The path of every page the published sitemap lists: the index, then each
+ * sitemap it names. Throws with the reason when either level is unreadable. */
+async function sitemapPaths() {
+  const index = await http(`${root}${SITEMAP_INDEX}`);
+  if (index.status !== 200) throw new Error(`${SITEMAP_INDEX} answered HTTP ${index.status}`);
+  const pages = [];
+  for (const child of pathsOf(locsOf(index.body))) {
+    const res = await http(`${root}${child}`);
+    if (res.status !== 200) throw new Error(`${child} answered HTTP ${res.status}`);
+    for (const path of pathsOf(locsOf(res.body))) {
+      if (!pages.includes(path)) pages.push(path);
+    }
+  }
+  return pages;
 }
 
 /** The certificate the edge presents for `host:443`, or a failure reason. */
@@ -177,8 +274,26 @@ function record(name, ok, detail) {
   checks.push({ name, ok, detail });
 }
 
-// 1. Every published page answers 200, and the first one is the UVO site.
-for (const path of PAGES) {
+// 1. Every published page answers 200, and the first one is the UVO site. The
+//    list is the sitemap's, on top of the pages that must always exist.
+const pages = [...REQUIRED_PAGES];
+try {
+  const listed = await sitemapPaths();
+  const absent = REQUIRED_PAGES.filter((path) => !listed.includes(path));
+  record(
+    "sitemap lists every required page",
+    absent.length === 0,
+    absent.length === 0
+      ? `${listed.length} page(s) listed by ${SITEMAP_INDEX}`
+      : `not listed: ${absent.join(", ")}`,
+  );
+  for (const path of listed) {
+    if (!pages.includes(path)) pages.push(path);
+  }
+} catch (err) {
+  record("sitemap is readable", false, err.message);
+}
+for (const path of pages) {
   try {
     const res = await http(`${root}${path}`);
     record(`GET ${path}`, res.status === 200, `HTTP ${res.status}`);

@@ -2,10 +2,10 @@
 #
 # `ci.yml` proves the site BUILDS; nothing proved the deployed host still
 # answers. This job runs `scripts/check-site-live.mjs` against the published
-# address once a day and on demand: every page answers 200, the home page is
-# still the UVO site with its canonical address, an unknown path still answers
-# 404, plain HTTP still redirects to HTTPS, and the certificate is still valid,
-# still covers the host and is not close to expiry.
+# address once a day and on demand: every page the sitemap lists answers 200,
+# the home page is still the UVO site with its canonical address, an unknown
+# path still answers 404, plain HTTP still redirects to HTTPS, and the
+# certificate is still valid, still covers the host and is not close to expiry.
 #
 # It is SEPARATE from `ci.yml` on purpose: `ci.yml` runs on a change and must
 # judge only what that change did, while this probe depends on a host this

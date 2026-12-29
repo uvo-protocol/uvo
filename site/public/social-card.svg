@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <title>UVO Protocol - Universal Value Object</title>
+  <rect width="1200" height="630" fill="#101718"/>
+  <rect x="0" y="0" width="1200" height="10" fill="#2a9d8f"/>
+  <g fill="none" stroke="#8fe0d5" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M113 120v120a60 60 0 0 0 120 0v-120"/>
+    <path d="M303 120l70 180 70-180"/>
+    <ellipse cx="583" cy="210" rx="70" ry="90"/>
+  </g>
+  <rect x="100" y="368" width="1000" height="2" fill="#24393b"/>
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" fill="#eef3f4">
+    <text x="100" y="450" font-size="52" font-weight="600">Any value. Any entity. Any economy.</text>
+    <text x="100" y="512" font-size="30" fill="#b9c6c8">Universal Value Object - an open, implementation-neutral standard.</text>
+  </g>
+</svg>

@@ -1,20 +1,69 @@
 ---
 title: UVO Protocol
 description: An open, implementation-neutral standard for representing, owning, authorizing, transferring, exchanging and settling value.
+template: splash
+head:
+  - tag: meta
+    attrs:
+      property: og:type
+      content: website
+hero:
+  title: UVO Protocol
+  tagline: Any value. Any entity. Any economy.
+  image:
+    html: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 260" role="img" aria-label="UVO"><g fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"><path d="M40 40v120a60 60 0 0 0 120 0v-120"/><path d="M230 40l70 180 70-180"/><ellipse cx="510" cy="130" rx="70" ry="90"/></g></svg>'
+  actions:
+    - text: Read the specifications
+      link: /specifications/
+      icon: right-arrow
+      variant: primary
+    - text: What is not proven
+      link: /limitations/
+      variant: minimal
 ---
 
-**Any value. Any entity. Any economy.**
+import { Aside, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+<Aside type="caution" title="Status: Genesis v1.0.0">
+
+**Specification + reference implementation.** The Rust core, the deterministic
+execution engine, the frozen conformance corpus with two independent
+implementations, the invariant suite and the formal model are all in the
+repository and green. It is **not** a token, a chain, a network or a money
+service, and it is not audited: read [Limitations](/limitations/) before relying
+on anything.
+
+</Aside>
 
 UVO (*Universal Value Object*) is an open, implementation-neutral standard for
 representing, owning, authorizing, transferring, exchanging and settling value
-across independent economic domains. It is a foundation on which any entity —
-people, organisations, AI agents, machines — can operate, and it is designed to
+across independent economic domains. It is a foundation on which any entity
+(people, organisations, AI agents, machines) can operate, and it is designed to
 stay useful and independently implementable **even if its original creators
 disappear**.
 
-> **Status — Concept v0.1 → Genesis (research + engineering phase).** Nothing here
-> is validated, audited, or production-ready. This repository is **not** a token, a
-> chain, or a money service.
+<CardGrid>
+  <LinkCard
+    title="Specifications"
+    href="/specifications/"
+    description="The normative specification, indexed by spec/registry.json."
+  />
+  <LinkCard
+    title="Invariants"
+    href="/invariants/"
+    description="The invariant suite, INV-01..INV-20."
+  />
+  <LinkCard
+    title="Conformance"
+    href="/conformance/"
+    description="Frozen vectors and the differential harness: every implementation, every frozen vector."
+  />
+  <LinkCard
+    title="Limitations"
+    href="/limitations/"
+    description="Every property that is not proven. Read it before claiming any property of this code."
+  />
+</CardGrid>
 
 ## UVO in one screen
 
@@ -25,7 +74,7 @@ disappear**.
   transaction yield the same next state on every implementation.
 - **Conserving.** No unauthorized creation, destruction or duplication of value.
   Quantity is conserved per asset class, and the accounting identity
-  `Σ deltas = 0` holds.
+  <code>&Sigma; deltas = 0</code> holds.
 - **Safety-first.** AI never holds implicit economic authority: every delegated
   authority is explicitly scoped, bounded, revocable and verifiable.
 - **Agile and continuous.** Identity and signatures build on the HIDE protocol,
@@ -39,7 +88,7 @@ disappear**.
 UVO is deliberately independent of Codwen/DEZUX: **Codwen is planned to be the
 first ecosystem to adopt it, not its owner.** The specification is public and
 implementable without any Codwen service or code. The identity and security layer
-is not reinvented — UVO builds on the existing HIDE protocol.
+is not reinvented: UVO builds on the existing HIDE protocol.
 
 ## The Genesis conservation proof
 
@@ -56,10 +105,3 @@ The same run also asserts that refused operations are refused: a double-spend, a
 transfer signed by a revoked device, and a transfer with an invalid signature each
 return their expected error. See [Conformance](/conformance/) for how to run it,
 and [Limitations](/limitations/) for what is *not* demonstrated.
-
-## Where to go next
-
-- [Specifications](/specifications/) — the normative documents and their state.
-- [Invariants](/invariants/) — the twenty invariants, where each is enforced.
-- [Conformance](/conformance/) — the differential harness and the two-implementation rule.
-- [Limitations](/limitations/) — what is asserted but not demonstrated.

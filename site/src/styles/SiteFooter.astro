@@ -1,0 +1,19 @@
+---
+// Starlight's own footer (edit link, pagination) followed by the site-wide notice.
+// The wording mirrors ../../../README.md section 6 and ../../../SECURITY.md.
+import Default from '@astrojs/starlight/components/Footer.astro';
+
+const repository = 'https://github.com/uvo-protocol/uvo';
+---
+
+<Default><slot /></Default>
+<div class="uvo-footer">
+  <p>
+    Licence (proposed, not final): reference implementation under
+    <a href={`${repository}/blob/main/LICENSE`}>Apache-2.0</a>.
+  </p>
+  <p>
+    Security reports: <a href="mailto:uvo-security@codai.ro">uvo-security@codai.ro</a>
+    (<a href={`${repository}/blob/main/SECURITY.md`}>policy</a>).
+  </p>
+</div>
