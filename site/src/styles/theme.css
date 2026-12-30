@@ -2,8 +2,9 @@
  * UVO documentation theme.
  *
  * Loaded through `customCss` in astro.config.mjs. Unlayered on purpose, so it wins over
- * Starlight's own `@layer starlight.*` rules without `!important`. System fonts only: the
- * CSP in public/_headers allows no remote font and none is on disk.
+ * Starlight's own `@layer starlight.*` rules without `!important`. Type is IBM Plex Sans
+ * and IBM Plex Mono from src/fonts (same origin; the CSP in public/_headers allows no
+ * remote font), with the system stack behind them while a file loads.
  *
  * Design decisions (2026-12-30):
  * - Colour: ink and slate with one teal accent family, dark scheme first. Depth comes from a
@@ -50,6 +51,9 @@
   --uvo-rule: 1px solid var(--sl-color-hairline-light);
   --uvo-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --uvo-target: 2.75rem;
+
+  --sl-font: 'IBM Plex Sans';
+  --sl-font-mono: 'IBM Plex Mono';
 
   --sl-text-h1: clamp(1.875rem, 1.45rem + 1.9vw, 2.75rem);
   --sl-text-h2: clamp(1.5rem, 1.3rem + 0.9vw, 2rem);

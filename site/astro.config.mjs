@@ -11,7 +11,7 @@ import starlight from '@astrojs/starlight';
 //
 // Everything the pages load is served from this origin (the CSP in
 // public/_headers allows nothing else): the favicon, the social image and the
-// theme stylesheet are local files, and the fonts are the system stack.
+// theme stylesheet are local files, and the fonts are the files in src/fonts.
 const SITE = 'https://uvo.apps.codwen.com';
 const REPOSITORY = 'https://github.com/uvo-protocol/uvo';
 const SOCIAL_IMAGE = `${SITE}/social-card.png`;
@@ -33,7 +33,7 @@ export default defineConfig({
         { tag: 'meta', attrs: { property: 'og:image:alt', content: 'UVO Protocol - Universal Value Object' } },
         { tag: 'meta', attrs: { name: 'twitter:image', content: SOCIAL_IMAGE } },
       ],
-      customCss: ['./src/styles/theme.css'],
+      customCss: ['./src/fonts/fonts.css', './src/styles/theme.css'],
       components: { Footer: './src/styles/SiteFooter.astro' },
       social: [{ icon: 'github', label: 'Repository', href: REPOSITORY }],
       editLink: { baseUrl: `${REPOSITORY}/edit/main/site/` },
