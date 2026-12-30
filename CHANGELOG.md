@@ -244,7 +244,7 @@ The Genesis release: the local, deterministic engine only, as decided (D2 in
 - `governance/LEVELS.md` records the chosen finish line (Genesis-complete +
   Standard-Ready for the frozen vector set); levels 1, 2, 3, 4 and 11 are met.
 - **The mutation gate runs as four `--shard k/4` jobs, aggregated behind the same
-  required check name.** The scope holds 2011 mutants and every `uvo-net` /
+  required check name.** The scope then held 2011 mutants and every `uvo-net` /
   `uvo-transport` mutant re-runs the wire suite with its per-view deadlines; the
   2026-12-17 single-job run was canceled at its bound with no verdict at all (the
   cancelled run of the recorded scope; the current numbers are in
@@ -276,14 +276,38 @@ The Genesis release: the local, deterministic engine only, as decided (D2 in
   `crates/uvo-hide/src/keystore.rs` carries `#[cfg(windows)]` and `#[cfg(unix)]`
   twins of the same functions, each compiled on one platform only; on the other,
   every mutant inside the twin survived — 17 of them on Linux, the Windows half
-  having never been listed. With the four new exclusions the scope is 2011 mutants
-  and the record is re-measured over the same 35 files.
+  having never been listed. With the four new exclusions the scope became 2011
+  mutants and the record was re-measured over the same 35 files.
+- **The lineage guard's unreadable path is pinned.** The CI mutation gate found
+  the `NotFound` guard in `Store::read_lineage` surviving: nothing exercised a
+  `state.lineage` that exists but cannot be read as a file.
+  `crates/uvo-storage/tests/lineage.rs` now does, and the mutant is caught.
+- **A follower takes the block of the next view's leader instead of sitting the
+  view out.** Every node times its views on its own clock, so after a silent
+  leader the next leader's block could reach a follower a moment before that
+  follower's deadline moved it on; it dropped the block, entered the view and
+  waited a whole deadline for one that had already come. `handle_as_follower`
+  now accepts a block of this round from the member that leads a later view
+  inside the view cap (`leads_a_later_view`, which checks the claim rather than
+  trusting it), and the view a message carries the node into gets its own whole
+  deadline (`clock_of`). Measured, silent-leader runs taking two deadlines fell
+  from 3 of 30 to 0 of 30 locally and from 2 of 10 to 0 of 10 on two cores.
+- **The mutation-gate wrapper no longer prints PASS on a run that did not
+  finish.** Measured 2026-12-30: two gate runs shared `target/mutants.out`,
+  cargo-mutants aborted at 1008 of 2041 mutants (`Error: The file exists. (os
+  error 80)`) and the wrapper of that day scored the truncated report as PASS.
+  Its verdict is now a pure function (`verdictOf`): a non-verdict exit status, a
+  signal, or a report shorter than the run's own mutant list is a setup failure
+  (exit 2); the case is pinned by a nine-fixture `--self-test` that runs as a CI
+  step; and `duration.txt` is written only for a complete run. The record was
+  re-measured alone on the clone: 2041 mutants over the 35 files, 1723 caught,
+  0 missed, 315 unviable, 3 timeouts, 112 minutes.
 
 ### Notes
 
 - `crates/uvo-sim`, `crates/uvo-accounting`, `crates/uvo-net` and
   `crates/uvo-escrow` joined the mutation scope
-  (`.cargo/mutants.toml`): that round's full-scope gate reported 1142 mutants generated, 998 caught, 0 missed and 144 unviable. The scope has since grown to the 35 files of the current record — 2011 mutants generated, 1699 caught, 0 missed, 312 unviable, measured 2026-12-24 (`docs/mutation-latest.json`).
+  (`.cargo/mutants.toml`): that round's full-scope gate reported 1142 mutants generated, 998 caught, 0 missed and 144 unviable. The scope has since grown with each round; the record at this release is **2041 mutants generated, 1723 caught, 0 missed, 315 unviable, 3 timeouts, measured 2026-12-30** (`docs/mutation-latest.json`).
 - No third-party audit has been performed, no monetary policy is chosen, no
   trademark clearance is held, no cross-domain finality proof exists and no network
   is deployed. The conditions that would close each of those are recorded in
