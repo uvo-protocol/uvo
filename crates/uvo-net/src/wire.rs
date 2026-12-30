@@ -847,7 +847,7 @@ fn run_protocol(
     // `tests/wire.rs` carries the measurement). Four rotations keep the round
     // terminating (the run's own bound behind it catches a node that never
     // reports at all) while leaving room for transient expiry.
-    let view_cap = n.saturating_mul(4);
+    let view_cap = view_cap_of(n);
 
     for round in 0..rounds {
         // A catch-up (see `catch_up`) can carry this node past rounds: a round
@@ -865,7 +865,7 @@ fn run_protocol(
                 ));
             }
             let leader = (round + view) % n;
-            let started = Instant::now();
+            let mut started = Instant::now();
             let leader_is_me = leader == index;
 
             if leader_is_me {
@@ -1019,6 +1019,15 @@ fn run_protocol(
                     let Some(remaining) = remaining_of(started, deadline) else {
                         break;
                     };
+                    // The view can move under this loop: a block from the
+                    // leader of a later view of this round carries the node
+                    // there (see `leads_a_later_view`). The leader it listens
+                    // to is then that view's, and the view gets its own whole
+                    // deadline - the old view's clock was about to run out,
+                    // and the certificate for the vote just cast would arrive
+                    // after it and be dropped as another leader's.
+                    let entered = view;
+                    let leader = (round + view) % n;
                     let message = inbound.recv_timeout(remaining);
                     let action = match message {
                         Ok(Inbound::Envelope(peer, envelope)) => {
@@ -1053,6 +1062,7 @@ fn run_protocol(
                         Err(RecvTimeoutError::Timeout) => break,
                         Err(RecvTimeoutError::Disconnected) => break,
                     };
+                    started = clock_of(started, Instant::now(), entered, view);
                     if matches!(action, Reaction::RoundDone) {
                         done = true;
                         break;
@@ -1115,9 +1125,23 @@ fn handle_as_follower(
             *view = envelope.body.view as usize;
         }
     }
-    if peer != leader {
+    // The leader this node listens to is its current view's - or, for a block
+    // of this round, the leader of a LATER view when that leader is the one
+    // who sent it. Every node times its views on its own clock, so the next
+    // leader's block can arrive a moment before this node's deadline moves it
+    // on; dropping it there cost a whole deadline, because the node then sat
+    // out the view waiting for a block that had already come (measured:
+    // 3 silent-leader runs of 30 took two deadlines instead of one).
+    let leader = if peer == leader {
+        leader
+    } else if envelope.body.round == round
+        && matches!(envelope.body.payload, Payload::Block { .. })
+        && leads_a_later_view(peer, round, envelope.body.view, *view, members.len())
+    {
+        peer
+    } else {
         return Ok(Reaction::Idle);
-    }
+    };
     if envelope.body.round < round {
         return Ok(Reaction::Idle);
     }
@@ -1335,6 +1359,46 @@ fn adopt_view(current: usize, incoming: u64) -> usize {
     }
 }
 
+/// The views one round may use before it is refused: four leader rotations.
+fn view_cap_of(members: usize) -> usize {
+    members.saturating_mul(4)
+}
+
+/// The instant a view's deadline is counted from: the one it was entered at,
+/// or `now` when a message has just carried the node to another view, which
+/// then has its own whole deadline.
+fn clock_of(started: Instant, now: Instant, entered: usize, view: usize) -> Instant {
+    if view == entered {
+        started
+    } else {
+        now
+    }
+}
+
+/// Whether `peer` is the leader of a view of this round that is **later** than
+/// the view being run and still inside the round's view cap.
+///
+/// The leader of a view is a function of the round and the view alone
+/// (`(round + view) % members`), so a follower can check the claim without
+/// trusting the sender: a member that names a later view it does not lead is
+/// not followed, and neither is a view past the cap, which would end the
+/// round for this node instead of advancing it.
+fn leads_a_later_view(
+    peer: usize,
+    round: u64,
+    incoming: u64,
+    current: usize,
+    members: usize,
+) -> bool {
+    if members == 0 || incoming <= current as u64 || incoming >= view_cap_of(members) as u64 {
+        return false;
+    }
+    match round.checked_add(incoming) {
+        Some(turn) => turn % members as u64 == peer as u64,
+        None => false,
+    }
+}
+
 /// Whether the block held for the next round is the block of the round now
 /// being processed.
 ///
@@ -1498,6 +1562,132 @@ mod tests {
         assert_eq!(adopt_view(1, 2), 2, "a later view advances this node");
         assert_eq!(adopt_view(2, 2), 2, "the current view stays");
         assert_eq!(adopt_view(2, 1), 2, "an earlier view never rolls back");
+    }
+
+    #[test]
+    fn the_view_cap_is_four_rotations() {
+        assert_eq!(view_cap_of(4), 16);
+        assert_eq!(view_cap_of(7), 28);
+        assert_eq!(view_cap_of(usize::MAX), usize::MAX, "it saturates");
+    }
+
+    #[test]
+    fn a_view_keeps_its_clock_and_a_new_view_starts_its_own() {
+        let started = Instant::now();
+        let now = started + Duration::from_secs(9);
+        assert_eq!(clock_of(started, now, 2, 2), started, "the same view");
+        assert_eq!(clock_of(started, now, 2, 3), now, "a view just entered");
+    }
+
+    #[test]
+    fn only_the_leader_of_a_later_view_inside_the_cap_is_followed() {
+        // Four members, round 0: view v is led by member v % 4.
+        assert!(leads_a_later_view(1, 0, 1, 0, 4), "the next view's leader");
+        assert!(leads_a_later_view(3, 0, 3, 1, 4), "a view further on");
+        assert!(
+            leads_a_later_view(1, 2, 3, 0, 4),
+            "the round shifts the turn"
+        );
+        assert!(
+            leads_a_later_view(3, 0, 15, 0, 4),
+            "the last view of the cap"
+        );
+
+        assert!(!leads_a_later_view(2, 0, 1, 0, 4), "not that view's leader");
+        assert!(
+            !leads_a_later_view(1, 0, 1, 1, 4),
+            "the current view is not later"
+        );
+        assert!(!leads_a_later_view(1, 0, 1, 2, 4), "an earlier view");
+        assert!(
+            !leads_a_later_view(0, 0, 16, 0, 4),
+            "the cap itself is outside"
+        );
+        assert!(!leads_a_later_view(1, 0, 17, 0, 4), "past the cap");
+        assert!(!leads_a_later_view(0, 0, 1, 0, 0), "no members, no leader");
+        assert!(
+            !leads_a_later_view(0, u64::MAX, 1, 0, 4),
+            "a round that overflows names no leader"
+        );
+    }
+
+    /// A block from the leader of a LATER view of this round is taken while
+    /// this node is still in the view before it: the node moves to that view
+    /// and votes. The same block from a member that does not lead the view it
+    /// names is ignored, and so is a certificate that claims a later view.
+    #[test]
+    fn a_follower_takes_the_block_of_the_next_views_leader() {
+        let (members, mut store, mut head) = genesis_world();
+        let batch = batch_for(0);
+        let parent = head.digest;
+        let block_from = |sender: usize, view: u64| {
+            Envelope::sign(
+                EnvelopeBody {
+                    sender: members[sender].envelope_id,
+                    round: 0,
+                    view,
+                    payload: Payload::Block {
+                        parent,
+                        height: 1,
+                        batch: batch.clone(),
+                    },
+                },
+                &members[sender].device(),
+            )
+        };
+        let mut pending = BTreeMap::new();
+        let mut committed = Vec::new();
+        let mut writers = BTreeMap::new();
+
+        // Member 2 names view 1, which member 1 leads: not followed.
+        let stranger = block_from(2, 1);
+        let mut view = 0usize;
+        let mut voted = None;
+        let outcome = handle_as_follower(
+            2,
+            &stranger,
+            0,
+            0,
+            &mut view,
+            3,
+            &members,
+            &mut store,
+            &mut head,
+            &mut pending,
+            &mut committed,
+            &mut writers,
+            3,
+            &mut voted,
+            1,
+        );
+        assert!(matches!(outcome, Ok(Reaction::Idle)), "{outcome:?}");
+        assert_eq!(view, 0, "a member that does not lead the view moves nobody");
+        assert!(voted.is_none(), "and gets no vote");
+
+        // Member 1 leads view 1 of round 0: this node, still in view 0 with
+        // the silent member 0 as its leader, follows and votes.
+        let next = block_from(1, 1);
+        let outcome = handle_as_follower(
+            1,
+            &next,
+            0,
+            0,
+            &mut view,
+            3,
+            &members,
+            &mut store,
+            &mut head,
+            &mut pending,
+            &mut committed,
+            &mut writers,
+            3,
+            &mut voted,
+            1,
+        );
+        assert!(matches!(outcome, Ok(Reaction::Idle)), "{outcome:?}");
+        assert_eq!(view, 1, "the next view's leader carries the node there");
+        let held = voted.expect("the block of the next view's leader was voted for");
+        assert_eq!(held.1, 1);
     }
 
     #[test]
