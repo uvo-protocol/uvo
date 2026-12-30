@@ -23,6 +23,7 @@ hero:
 ---
 
 import { Aside, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import FeatureGrid from '../../components/FeatureGrid.astro';
 
 <Aside type="caution" title="Status: Genesis v1.0.0">
 
@@ -67,6 +68,8 @@ disappear**.
 
 ## UVO in one screen
 
+<FeatureGrid>
+
 - **Monetary-neutral.** No mandatory native currency, no mandatory blockchain, and
   no mandatory dependency on any vendor or product.
 - **Deterministic.** Every economic state transition is a pure function
@@ -82,6 +85,8 @@ disappear**.
 - **Two implementations, or it is not a standard.** Normative specifications are
   public, and at least two independent implementations must agree on the same
   valid/invalid vectors before 1.0.
+
+</FeatureGrid>
 
 ## Independence
 
