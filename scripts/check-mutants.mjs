@@ -27,9 +27,19 @@
 //   node scripts/check-mutants.mjs -- <cargo-test-filter>
 //
 // Exit codes:
-//   0  every mutant was caught (or no mutants were generated)
+//   0  every mutant was caught
 //   1  at least one mutant SURVIVED
-//   2  cargo-mutants could not run / produced no mutants.out (setup problem)
+//   2  cargo-mutants could not run, produced no mutants.out, generated no
+//      mutant, or did NOT FINISH: it exited with a status that is not one of its
+//      verdicts, or the report holds an outcome for fewer mutants than the run
+//      listed. Measured 2026-12-30: two gate runs shared `target/mutants.out`,
+//      cargo-mutants aborted with `Error: The file exists. (os error 80)` after
+//      1008 of 2041 mutants, and this wrapper printed PASS and exited 0, because
+//      it counted the outcome files and looked at nothing else.
+//
+//   node scripts/check-mutants.mjs --self-test
+// drives the verdict with fixtures (no cargo, no report), the measured truncated
+// run among them.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -41,6 +51,86 @@ const repoRoot = resolve(here, "..");
 // The report location matches `output = "target"` in .cargo/mutants.toml, so
 // it lands under the git-ignored /target directory rather than the repo root.
 const outDir = join(repoRoot, "target", "mutants.out");
+
+// The statuses with which cargo-mutants reports a verdict over the whole list:
+// 0 every mutant caught, 2 at least one missed, 3 at least one timed out. Any
+// other status (1 usage, 4 the baseline failed, an internal error, a signal) is
+// a run that did not get to the end of its list.
+const VERDICT_STATUSES = [0, 2, 3];
+
+/**
+ * The wrapper's verdict, as a pure function of what the run left behind, so the
+ * self-test can drive it with fixtures.
+ *
+ * `listed` is the number of mutants the run set out to test (the rows of its own
+ * `mutants.json`), or null when that is not known.
+ */
+function verdictOf({ status, signal, caught, missed, unviable, timeout, listed }) {
+  const generated = caught + missed + unviable + timeout;
+  if (missed > 0) {
+    return { exit: 1, message: `FAIL - ${missed} surviving mutant(s).` };
+  }
+  if (generated === 0) {
+    return {
+      exit: 2,
+      message: "FAIL - no mutants were generated (check the scope in .cargo/mutants.toml).",
+    };
+  }
+  const of = listed === null ? "" : ` of ${listed}`;
+  if (signal || !VERDICT_STATUSES.includes(status)) {
+    return {
+      exit: 2,
+      message:
+        `FAIL - cargo-mutants did not finish (${signal ? `signal ${signal}` : `exit ${status}`}): ` +
+        `the report holds an outcome for ${generated}${of} mutant(s). This is not a measurement; run it again.`,
+    };
+  }
+  if (listed !== null && generated !== listed) {
+    return {
+      exit: 2,
+      message:
+        `FAIL - the report holds an outcome for ${generated} mutant(s) but the run listed ${listed}. ` +
+        "This is not a measurement; run it again.",
+    };
+  }
+  return { exit: 0, message: "PASS - every generated mutant was caught." };
+}
+
+if (process.argv.includes("--self-test")) {
+  const fixtures = [
+    // The measured failure of 2026-12-30: aborted at 1008 of 2041, nothing missed.
+    { name: "aborted run, nothing missed so far", input: { status: 1, signal: null, caught: 836, missed: 0, unviable: 172, timeout: 0, listed: 2041 }, exit: 2 },
+    { name: "killed by a signal", input: { status: null, signal: "SIGTERM", caught: 836, missed: 0, unviable: 172, timeout: 0, listed: 2041 }, exit: 2 },
+    { name: "verdict status but a short report", input: { status: 0, signal: null, caught: 836, missed: 0, unviable: 172, timeout: 0, listed: 2041 }, exit: 2 },
+    { name: "complete run, all caught", input: { status: 0, signal: null, caught: 1706, missed: 0, unviable: 314, timeout: 0, listed: 2020 }, exit: 0 },
+    { name: "complete run with a timeout", input: { status: 3, signal: null, caught: 424, missed: 0, unviable: 86, timeout: 1, listed: null }, exit: 0 },
+    { name: "complete run, list size unknown", input: { status: 0, signal: null, caught: 424, missed: 0, unviable: 86, timeout: 0, listed: null }, exit: 0 },
+    { name: "a survivor", input: { status: 2, signal: null, caught: 1705, missed: 1, unviable: 314, timeout: 0, listed: 2020 }, exit: 1 },
+    { name: "a survivor in an aborted run is still named", input: { status: 1, signal: null, caught: 835, missed: 1, unviable: 172, timeout: 0, listed: 2041 }, exit: 1 },
+    { name: "nothing generated", input: { status: 0, signal: null, caught: 0, missed: 0, unviable: 0, timeout: 0, listed: 0 }, exit: 2 },
+  ];
+  const problems = [];
+  for (const fixture of fixtures) {
+    const got = verdictOf(fixture.input).exit;
+    if (got !== fixture.exit) {
+      problems.push(`${fixture.name}: expected exit ${fixture.exit}, got ${got}`);
+    }
+  }
+  const exits = new Set(fixtures.map((f) => f.exit));
+  if (fixtures.length < 9 || exits.size !== 3) {
+    problems.push(`the self-test holds ${fixtures.length} fixture(s) over ${exits.size} exit code(s) (floor 9 over 3)`);
+  }
+  if (problems.length > 0) {
+    console.error("check-mutants: SELF-TEST FAIL");
+    for (const p of problems) console.error(`  ${p}`);
+    process.exit(1);
+  }
+  console.log(
+    `check-mutants: SELF-TEST OK (${fixtures.length} fixtures over exit codes 0, 1 and 2: an aborted run, ` +
+      "a killed run and a short report fail; a complete run passes; a survivor is named even in an aborted run)",
+  );
+  process.exit(0);
+}
 
 const userArgs = process.argv.slice(2);
 const hasFlag = (...names) =>
@@ -104,6 +194,33 @@ const unviable = nonEmptyLines("unviable.txt");
 const timeout = nonEmptyLines("timeout.txt");
 const generated = caught.length + survivors.length + unviable.length + timeout.length;
 
+// How many mutants this run set out to test: the rows of the `mutants.json` it
+// wrote, which is the list AFTER `-F`/`--re` filters (measured: 45 rows for a
+// 45-mutant filtered run, 2041 for the whole scope). A sharded run is left to the
+// exit status alone, because whether that file holds the shard or the whole list
+// was not measured.
+function listedCount() {
+  if (hasFlag("--shard")) return null;
+  const p = join(outDir, "mutants.json");
+  if (!existsSync(p)) return null;
+  try {
+    const rows = JSON.parse(readFileSync(p, "utf8"));
+    return Array.isArray(rows) ? rows.length : null;
+  } catch {
+    return null;
+  }
+}
+
+const verdict = verdictOf({
+  status: run.status,
+  signal: run.signal,
+  caught: caught.length,
+  missed: survivors.length,
+  unviable: unviable.length,
+  timeout: timeout.length,
+  listed: listedCount(),
+});
+
 console.log("\ncheck-mutants summary");
 console.log(`  generated : ${generated}`);
 console.log(`  caught    : ${caught.length}`);
@@ -114,13 +231,13 @@ console.log(`  timeout   : ${timeout.length}`);
 if (survivors.length > 0) {
   console.log("\nSURVIVING MUTANTS (the code changed and every test still passed):");
   for (const s of survivors) console.log(`  ${s}`);
-  console.error(`\ncheck-mutants: FAIL - ${survivors.length} surviving mutant(s).`);
-  process.exit(1);
 }
 
-if (generated === 0) {
-  console.error("\ncheck-mutants: FAIL - no mutants were generated (check the scope in .cargo/mutants.toml).");
-  process.exit(2);
+if (verdict.exit !== 0) {
+  // No duration.txt for a run that is not a measurement: `check-mutation-doc.mjs
+  // --from-target` then has no runtime to record and says so.
+  console.error(`\ncheck-mutants: ${verdict.message}`);
+  process.exit(verdict.exit);
 }
 
 // The measured wall clock, as a whole number of minutes (the unit the documents
@@ -130,5 +247,5 @@ const runtimeMinutes = Math.max(1, Math.round(wallMs / 60_000));
 writeFileSync(join(outDir, "duration.txt"), `${runtimeMinutes}m\n`);
 console.log(`\ncheck-mutants: runtime ${runtimeMinutes}m (wall clock, written to duration.txt)`);
 
-console.log("\ncheck-mutants: PASS - every generated mutant was caught.");
+console.log(`\ncheck-mutants: ${verdict.message}`);
 process.exit(0);

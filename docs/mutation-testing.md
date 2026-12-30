@@ -33,7 +33,12 @@ Then, from the repository root:
 
 The wrapper adds `--workspace` and `--timeout 300` when you do not pass them,
 forwards everything else to cargo-mutants, and exits `1` if any mutant survived,
-`0` if all were caught, `2` if the run produced no report. **The bound also covers
+`0` if all were caught, `2` if the run produced no report or did not finish
+(cargo-mutants exited without a verdict, or the report holds an outcome for
+fewer mutants than the run listed: measured 2026-12-30, two gate runs shared
+`target/mutants.out`, the tool aborted at 1008 of 2041 mutants and the wrapper
+of that day still printed PASS; `--self-test` now pins the case). Run one gate
+at a time in a clone. **The bound also covers
 the unmutated baseline**, which is one `cargo test --workspace`: it was raised
 from 120 s to 300 s in the wire round (GD-0023), when that suite began carrying
 real loopback sockets and a process-per-member test and 115 s of measured test
@@ -50,8 +55,9 @@ distribution** - the heavy `uvo-net`/`uvo-transport` suites interleave instead o
 forming one slow shard - plus one aggregating job that keeps the exact name
 branch protection requires, `mutation testing (blocking)`; a matrix alone renames
 every produced check and would leave `main` waiting for a context that no longer
-exists. The reason for the split: the scope holds 2020 mutants (2011 at the
-2026-12-27 record, 2028 before the keystore platform-split exclusions) and the
+exists. The reason for the split: the scope holds 2041 mutants (2020 at the
+2026-12-29 record, 2011 at the 2026-12-27 one, 2028 before the keystore
+platform-split exclusions) and the
 2026-12-17 single-job run was canceled at its bound with no verdict at all. The
 two cheap mutation checks (`mutation-surfaces`, `mutation-record`) stay in
 `ci.yml`, where a cancellation costs seconds.
@@ -197,59 +203,76 @@ copies the recorder names, then let the guards agree. A numbers change that
 skips the transcription fails `check-mutation-doc.mjs`; a scope change that skips
 the run fails `check-mutant-scope.mjs`.
 
-## Latest measured result -- 2026-12-29 (green)
+## Latest measured result -- 2026-12-30 (green)
 
 Command -- the gate, exactly as the wrapper runs it:
 
   node scripts/check-mutants.mjs
 
 Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
-`target` directory, `-j 12`. Runtime: **179m for the whole 35-file scope** on
-2026-12-29, beside the uvocash launch waves on the same workstation (the tool's own
-summary line rounds it to **3h**); the same scope took **154m** on 2026-12-27,
+`target` directory, `-j 12`. Runtime: **112m for the whole 35-file scope** on
+2026-12-30, beside other sessions' builds on the same workstation, which stood at
+100 % CPU for part of the run (the tool's own summary line rounds it to **2h**);
+the same scope took **179m** on 2026-12-29, **154m** on 2026-12-27,
 **85m** on 2026-12-24 and
 **43m** at `-j 12` on 2026-12-18, so the spread is what else the machine was
 doing, not the gate. The 26-file run of 2026-12-16 took **95 minutes** cold and
 **27 minutes** warm, the same lesson: a run's wall clock here is dominated by
 whether the first build is paid and by the machine's other load. Source: a local gate run
-on 2026-12-29 -- the same numbers the machine-readable record
+on 2026-12-30 at `89fa014` -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
 this section against.
 
 Summary line (verbatim):
 
-  2020 mutants tested in 3h: 1706 caught, 314 unviable
+  2041 mutants tested in 2h: 1723 caught, 315 unviable, 3 timeouts
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 2020
-    caught    : 1706
+    generated : 2041
+    caught    : 1723
     missed    : 0
-    unviable  : 314
-    timeout   : 0
+    unviable  : 315
+    timeout   : 3
 
   check-mutants: PASS - every generated mutant was caught.
-  UVO-MUTANTS-EXIT 0
+  GATE-EXIT=0
 
-This run has no `timeout` entry. The 2026-12-27 run carried six, all in
-`crates/uvo-storage` (the `read_log` and `spends_objects` mutants): under that
-run's load each built in 14-112 s and then ran the suite for 300-433 s, over
-the 300 s per-mutant bound the wrapper passes -- the load class the bound
-itself documents, not a survivor. On 2026-12-29 the same mutants returned a
-verdict inside the bound.
+This run carries three `timeout` entries, all in `crates/uvo-net`, and the
+wrapper's "every generated mutant was caught" line is therefore loose: a timeout
+is not a survivor, and it is not a verdict either. The three, with the tool's own
+timings:
+
+- `src/join.rs:466:16` `replace += with -= in serve_join` -- 190 s build + 300 s test;
+- `src/wire.rs:207:9` `replace WireReport::committed_logs -> Vec<&Vec<Hash32>> with vec![Box::leak(Box::new(vec![]))]` -- 260 s build + 307 s test;
+- `src/wire.rs:320:5` `replace deadline_of -> Duration with Default::default()` -- 231 s build + 302 s test.
+
+A mutant of this crate builds in about 7 s on the same machine when it is idle;
+190-260 s is the machine's other load, the class the 300 s bound itself
+documents. The 2026-12-27 run carried six of the same class, all in
+`crates/uvo-storage` (the `read_log` and `spends_objects` mutants: 14-112 s of
+build, then 300-433 s of suite), and on 2026-12-29 those returned a verdict
+inside the bound; the 2026-12-29 run had no `timeout` entry at all.
+
+Run again alone right after the gate, at the same tree and with `-j 3`, each of
+the three was **caught** (job `20261230-234235-c1d6`, a separate report under
+`.copilot-tmp/`, six minutes). That is a second measurement, kept apart on
+purpose: the record and the numbers in this section stay those of the one full
+run, timeouts included.
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 2020  | mutants the tool created from the 35 files in the scope           |
-| caught    | 1706  | the suite failed on the mutant -- the mutated behaviour is pinned |
-| missed    | 0     | **no survivors** -- every viable mutant is pinned by a test       |
-| unviable  | 314   | the mutated code did not compile (not a test-quality signal)      |
-| timeout   | 0     | no mutant hit the 300 s bound in this run                         |
+| generated | 2041  | mutants the tool created from the 35 files in the scope           |
+| caught    | 1723  | the suite failed on the mutant -- the mutated behaviour is pinned |
+| missed    | 0     | **no survivors** -- no mutant passed the suite                    |
+| unviable  | 315   | the mutated code did not compile (not a test-quality signal)      |
+| timeout   | 3     | hit the 300 s bound under load: no verdict from this run          |
 
-Mutation score (caught / viable mutants) = **1706 / 1706 = 100.0 %**. Counting the
-314 unviable mutants as generated code, 1706 / 2020 = 84.5 % of all mutants
-were caught.
+Mutation score (caught / mutants that returned a verdict) = **1723 / 1723 =
+100.0 %**; with the three timeouts counted as viable and not caught, 1723 / 1726 =
+99.8 %. Counting the 315 unviable mutants as generated code, 1723 / 2041 = 84.4 %
+of all mutants were caught.
 
 The **previous** record (1468 mutants, earlier on 2026-12-16) is the one that
 carried two timeouts rather than verdicts, named rather than hidden behind a
@@ -389,7 +412,7 @@ totals, each from its own run:
 | 7 | + `uvo-net`, `uvo-escrow` (the programme crates) | 73 | 47 | 26 | 0 |
 | 8 | + `uvo-hotstuff`, `uvo-transport` (the network crates, 2026-12-15) | 312 | 263 | 49 | 0 |
 | 9 | + `uvo-transport/src/stream.rs`, `uvo-net/src/wire.rs`, `uvo-net/src/join.rs` (the wire and join round, 2026-12-17) | 266 | 211 | 55 | 0 |
-| all | the 35 files, the gate itself | 2020 | 1706 | 314 | 0 |
+| all | the 35 files, the gate itself | 2041 | 1723 | 315 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever
@@ -407,11 +430,15 @@ the expiry comparison, the pairwise-distinctness rule and the two `Plan`
 accessors -- and seven tests in `crates/uvo-escrow/tests/escrow.rs` kill every
 one of them. The 2026-12-24 run, after the keystore's platform-split exclusions
 removed the 17 mutants no test on the recorded platform could kill, had 2011
-mutants. The current row is the 2026-12-29 run at `f6b3348`, the first after
-`crates/uvo-storage/src/lib.rs` changed: `cargo mutants --list` reports **2020
+mutants; the 2026-12-29 run at `f6b3348`, the first after
+`crates/uvo-storage/src/lib.rs` changed, had 2020 (1706 caught, 314 unviable).
+The current row is the 2026-12-30 run at `89fa014`, the first after
+`crates/uvo-net/src/wire.rs` changed (a follower takes the block of the next
+view's leader): `cargo mutants --list` reports **2041
 generated mutants over the 35 files**, and the full run over that scope caught
-**1706 of 1706 viable** mutants
-in **3h** (179m as the wrapper's wall clock), with no survivor anywhere. The date,
+**1723 of the 1723** that returned a verdict
+in **2h** (112m as the wrapper's wall clock), with no survivor anywhere and three
+timeouts under load, named in the section above. The date,
 the numbers and the size of the scope are
 checked against `docs/mutation-latest.json` by `scripts/check-mutation-doc.mjs`
 in CI, so this table cannot drift from the recorded run unnoticed.

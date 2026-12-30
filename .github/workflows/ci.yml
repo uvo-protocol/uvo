@@ -193,6 +193,12 @@ jobs:
         # .cargo/mutants.toml. See scripts/check-mutation-doc.mjs.
         run: node scripts/check-mutation-doc.mjs
 
+      - name: The gate wrapper refuses a run that did not finish
+        # scripts/check-mutants.mjs once printed PASS on a run cargo-mutants had
+        # aborted at 1008 of 2041 mutants (measured 2026-12-30). The self-test
+        # drives its verdict with that case and eight others; no cargo, no report.
+        run: node scripts/check-mutants.mjs --self-test
+
   site:
     name: documentation site builds
     runs-on: ubuntu-latest
