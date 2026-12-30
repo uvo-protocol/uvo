@@ -138,13 +138,17 @@ finality proofs between federation members.
 - **Cryptographically enforced (today):** the same engine invariants and the
   replay binding to `(domain, chain, entrypoint)` inside the transaction id — the
   part of a bridge that stops a valid message being re-used in the wrong domain.
-- **Not built:** **consensus** (UVO-0007, "specified"), the **network** (UVO-0008,
-  "not built"), and the **cross-domain finality proof** (UVO-0015, "not built");
-  settlement (UVO-0012) is only **partial**. The replay binding alone does **not**
+- **Not built:** a **deployed** consensus and network. `spec/registry.json` now
+  records UVO-0007, UVO-0008 and UVO-0015 as **`partial`**: a loopback carrier,
+  the named protocol's driver over it, one hop of discovery and an in-process
+  cross-domain prototype are built — but there is no deployment, no
+  inclusion-proof verification and no cross-domain move. Settlement (UVO-0012)
+  is only **`partial`**. The replay binding alone does **not**
   defeat the bridge failure class — a forged source-finality message is not a
   replay, and no mechanism here verifies it.
 - **Residual trust:** the whole profile rests on the validator set and on a
-  finality-proof mechanism that does not exist. Do not treat a federated
+  finality-proof mechanism that exists only as a prototype (no inclusion-proof
+  verification, no cross-domain move). Do not treat a federated
   deployment as available.
 
 ---
