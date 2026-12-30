@@ -15,11 +15,11 @@ The normative documents. A specification that contradicts
 | UVO-0009 | `identity/mandates.md` | AI mandates: fields, scoping, expiry, revocation, comparison to AP2/4337 | implemented | implemented |
 | UVO-0005 | `execution/instructions.md` | The economic instruction set (one registry) | implemented | implemented |
 | UVO-0005b | `execution/determinism.md` | `F(S,T)=S'`, no float, no external reads, time as a field | implemented | implemented |
-| UVO-0007 | `consensus/finality.md` | Finality and conflict resolution (not built in Genesis) | specified | not built |
+| UVO-0007 | `consensus/finality.md` | Finality and conflict resolution (local finality built; a bounded consensus driver now runs over loopback) | specified | partial |
 | UVO-0010 | `consensus/domains.md` | Economic domains and separation | implemented | implemented |
-| UVO-0008 | `consensus/network.md` | Network foundation (specified; not built) | specified | not built |
+| UVO-0008 | `consensus/network.md` | Network foundation (specified; a loopback carrier and the protocol driver are built; no discovery, no deployment) | specified | partial |
 | UVO-0012 | `interoperability/settlement.md` | Atomic exchange, settlement, replay binding | specified | partial |
-| UVO-0015 | `interoperability/cross-domain-finality.md` | Per-domain finality proofs, cross-domain duplication prevention | specified | not built |
+| UVO-0015 | `interoperability/cross-domain-finality.md` | Per-domain finality proofs, cross-domain duplication prevention | specified | partial |
 | UVO-0011 | `economy/monetary-models.md` | Monetary models (no policy chosen) | specified | not built |
 | UVO-0018 | `economy/simulation.md` | Economic simulation | specified | implemented |
 | UVO-0018b | `economy/accounting.md` | Accounting profile `Assets = Liabilities + Equity` | specified | implemented |
@@ -33,9 +33,11 @@ There are **two independent axes** (`docs/decisions/0003-registry-status-axes.md
 - **Build** — *implementation state*: `implemented`, `partial`, `not built`, or
 	`n/a` for a document with no code subject.
 
-A document can be `specified` while its build is `not built`: the network layer
-(UVO-0008), cross-domain finality (UVO-0015) and the simulation (UVO-0018) are
-fully specified and deliberately unbuilt. The **Specification-Ready** level
+A document can be `specified` while its build is `partial` or `not built`: the
+network layer (UVO-0008) and cross-domain finality (UVO-0015) are `partial` — a
+loopback carrier, the named protocol's driver and one hop of discovery are built,
+with no deployment — and the monetary model (UVO-0011) is `not built` (no policy
+chosen). The **Specification-Ready** level
 (`../governance/LEVELS.md`) requires every **Status** to be at least `specified`;
 it is checked by `node scripts/check-spec-status.mjs`.
 

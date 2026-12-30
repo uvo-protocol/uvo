@@ -11,12 +11,16 @@ Two rules apply throughout (`../GOVERNANCE.md`):
   own artefacts, which concern the *local deterministic engine* only.
 - **A level is met only if a command shows it.** A written claim is not a level.
 
-State as of **2026-12-11**. The repository has commits on `main` and seven CI jobs in
-`.github/workflows/ci.yml` (`conformance`, `mutation`, `mutation-surfaces`,
-`mutation-record`, `site`, `codwen`, `formal`), and `main` requires the two mutation
-jobs before a merge. The most recent all-green run this document read was run
+State as of **2026-12-31**. The CI is two workflows: `.github/workflows/ci.yml`
+(`workspace tests + differential conformance`, `document guards`, `mutation numbers:
+the document matches the recorded run`, `mutation testing, out-of-workspace surfaces
+(blocking)`, `TLA+ model check (blocking)`, `documentation site builds`, `ledger +
+Codwen checks`) and `.github/workflows/mutation.yml` (four `--shard k/4` jobs and one
+aggregating job); `main` requires the mutation aggregation checks
+(`mutation testing (blocking)` and `mutation testing, out-of-workspace surfaces
+(blocking)`) before a merge. The most recent all-green run this document read was run
 `48140143671` at `58f828d` (read 2026-12-10); it is not re-verified here, and the job
-list above is read from the workflow file rather than from that run. Where this
+list above is read from the workflow files rather than from that run. Where this
 document did not run the command itself, it says so and tags the claim **EXPECTED**; a
 claim backed by a file that exists is **VERIFIED** by reading it.
 
@@ -95,12 +99,15 @@ least \`specified\``. The documents that were below the bar were completed to fu
 normative text — each now has Definitions, Normative rules (MUST/MUST NOT),
 Refusals, a worked example and a Testability note — and carry no placeholder text:
 `UVO-0000/0001/0001b/0011/0018b` were `draft`, `UVO-0008/0015/0018` were `not
-built`, `UVO-0012` was `partial`. Their **build** axis stays honest
-(`docs/limitations.md`): the network (UVO-0008), cross-domain finality (UVO-0015),
-the simulation (UVO-0018), the monetary model (UVO-0011) and accounting
-(UVO-0018b) are **not built**, the instruction set (UVO-0005) is **implemented**
-and settlement (UVO-0012) is **partial** — but build state is a separate axis and does not hold
-back Specification Ready.
+built`, `UVO-0012` was `partial`. Their **build** axis stays honest and has moved
+since (`spec/registry.json` is the authority; `docs/limitations.md` carries the
+detail): the network (UVO-0008), cross-domain finality (UVO-0015) and finality /
+conflict resolution (UVO-0007) are **partial** — a loopback carrier, the named
+protocol's driver and one hop of discovery are built, with no deployment — the
+simulation (UVO-0018) and accounting (UVO-0018b) are **implemented**, the monetary
+model (UVO-0011) is **not built**, the instruction set (UVO-0005) is **implemented**
+and settlement (UVO-0012) is **partial** — but build state is a separate axis and
+does not hold back Specification Ready.
 
 ## 3. Prototype Ready — Met
 
