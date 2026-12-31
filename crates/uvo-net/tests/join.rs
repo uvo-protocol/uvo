@@ -13,6 +13,7 @@
 //! same state commitment the live members agreed on, and is refused when the
 //! bootstrap's identity, its membership or the declared head do not check out.
 
+use std::sync::Mutex;
 use std::thread;
 
 use uvo_net::{
@@ -34,7 +35,26 @@ fn members() -> Vec<Member> {
 /// saturated machine (the mutation gate runs these suites beside other cargo
 /// jobs) must not be able to turn pacing into a failed member run. It costs no
 /// wall time since a clean run does not wait its deadline out.
+///
+/// A run that FAILS does wait: a protocol that can no longer certify a round
+/// gives up only after the view cap, sixteen views of ten seconds for four
+/// members, so about 160 s. Every test here builds its own world, and with two
+/// test threads five such waits passed the mutation gate's 300 s bound, so a
+/// mutant that silences the wire (`replace broadcast with ()`, `replace send_to
+/// with ()`) was recorded as a timeout instead of being caught (measured
+/// 2026-12-31 with `RUST_TEST_THREADS=2`: both at 300 s; CI run 52865322954 on
+/// its two-core runners: six timeouts in `wire.rs`). So the worlds run one at a
+/// time, and the first failure is kept: every later test fails at once on it
+/// instead of waiting the same deadlines out again. Clean runs lose nothing
+/// measurable to the queue (a clean world takes well under a second).
 fn run_world(plan: &WirePlan, members: &[Member]) -> (Vec<uvo_net::MemberOutcome>, Vec<String>) {
+    static FIRST_FAILURE: Mutex<Option<String>> = Mutex::new(None);
+    let mut first_failure = FIRST_FAILURE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(reason) = first_failure.as_ref() {
+        panic!("an earlier world in this test binary already failed ({reason}); not waiting the deadlines out again");
+    }
     let mut listeners = Vec::new();
     let mut addrs = Vec::new();
     for _ in 0..plan.nodes {
@@ -49,15 +69,28 @@ fn run_world(plan: &WirePlan, members: &[Member]) -> (Vec<uvo_net::MemberOutcome
             let members = members.to_vec();
             let addrs = addrs.clone();
             let plan = plan.clone();
-            thread::spawn(move || {
-                run_member_with(&plan, index, &members, &addrs, listener).expect("a member runs")
-            })
+            thread::spawn(move || run_member_with(&plan, index, &members, &addrs, listener))
         })
         .collect();
-    let outcomes: Vec<_> = handles
-        .into_iter()
-        .map(|handle| handle.join().expect("a member thread"))
-        .collect();
+    // Join EVERY member before judging the run, so no thread outlives it.
+    let mut outcomes = Vec::new();
+    let mut failure = None;
+    for (index, handle) in handles.into_iter().enumerate() {
+        match handle.join() {
+            Ok(Ok(outcome)) => outcomes.push(outcome),
+            Ok(Err(error)) => {
+                failure.get_or_insert(format!("member {index} did not run: {error:?}"));
+            }
+            Err(_) => {
+                failure.get_or_insert(format!("member {index}'s thread panicked"));
+            }
+        }
+    }
+    if let Some(reason) = failure {
+        *first_failure = Some(reason.clone());
+        drop(first_failure);
+        panic!("a member runs: {reason}");
+    }
     (outcomes, addrs)
 }
 

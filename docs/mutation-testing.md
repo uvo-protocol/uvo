@@ -37,8 +37,10 @@ forwards everything else to cargo-mutants, and exits `1` if any mutant survived,
 (cargo-mutants exited without a verdict, or the report holds an outcome for
 fewer mutants than the run listed: measured 2026-12-30, two gate runs shared
 `target/mutants.out`, the tool aborted at 1008 of 2041 mutants and the wrapper
-of that day still printed PASS; `--self-test` now pins the case). Run one gate
-at a time in a clone. **The bound also covers
+of that day still printed PASS; `--self-test` now pins the case). One gate at
+a time in a clone: the wrapper takes `target/mutants.gate.lock` before it
+removes the old report, and a second gate exits `2` naming the first instead of
+deleting its report directory under it. **The bound also covers
 the unmutated baseline**, which is one `cargo test --workspace`: it was raised
 from 120 s to 300 s in the wire round (GD-0023), when that suite began carrying
 real loopback sockets and a process-per-member test and 115 s of measured test

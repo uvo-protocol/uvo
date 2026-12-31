@@ -36,13 +36,18 @@
 //      cargo-mutants aborted with `Error: The file exists. (os error 80)` after
 //      1008 of 2041 mutants, and this wrapper printed PASS and exited 0, because
 //      it counted the outcome files and looked at nothing else.
+//      It also exits 2, before touching anything, when ANOTHER gate is running in
+//      this clone: the second wrapper of that day removed the first one's report
+//      directory under it (the `rmSync` below), which is what broke both runs.
+//      The lock is `target/mutants.gate.lock`; one left by a process that is gone
+//      is taken over.
 //
 //   node scripts/check-mutants.mjs --self-test
 // drives the verdict with fixtures (no cargo, no report), the measured truncated
 // run among them.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
@@ -51,6 +56,70 @@ const repoRoot = resolve(here, "..");
 // The report location matches `output = "target"` in .cargo/mutants.toml, so
 // it lands under the git-ignored /target directory rather than the repo root.
 const outDir = join(repoRoot, "target", "mutants.out");
+const lockPath = join(repoRoot, "target", "mutants.gate.lock");
+
+/**
+ * What to do about the gate lock, as a pure function so the self-test can drive
+ * it: `holder` is the parsed lock file (or null when there is none, or it does
+ * not parse), `alive` says whether a process id is still running.
+ */
+function lockDecision(holder, alive) {
+  if (!holder || !Number.isInteger(holder.pid)) return { take: true, stale: holder !== null };
+  if (alive(holder.pid)) return { take: false, holder };
+  return { take: true, stale: true };
+}
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: the process exists and belongs to someone else. Anything else
+    // (ESRCH) means it is gone.
+    return error.code === "EPERM";
+  }
+}
+
+function readLock() {
+  try {
+    return JSON.parse(readFileSync(lockPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** Take the gate lock or exit 2 naming the gate that holds it. */
+function takeLock(commandLine) {
+  mkdirSync(dirname(lockPath), { recursive: true });
+  const mine = JSON.stringify({ pid: process.pid, started: new Date().toISOString(), command: commandLine });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      // `wx`: fails when the file exists, so two wrappers starting together
+      // cannot both believe they hold it.
+      writeFileSync(lockPath, `${mine}\n`, { flag: "wx" });
+      process.on("exit", () => {
+        const held = readLock();
+        if (held && held.pid === process.pid) rmSync(lockPath, { force: true });
+      });
+      return;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const decision = lockDecision(readLock(), processAlive);
+      if (!decision.take) {
+        console.error(
+          `check-mutants: FAIL - another mutation gate is running in this clone (pid ${decision.holder.pid}, ` +
+            `started ${decision.holder.started}: ${decision.holder.command}). Two gates share ` +
+            "target/mutants.out and destroy each other's report. Wait for it, or stop it; nothing was touched.",
+        );
+        process.exit(2);
+      }
+      // Left behind by a process that is gone: remove it and try once more.
+      rmSync(lockPath, { force: true });
+    }
+  }
+  console.error(`check-mutants: FAIL - could not take ${lockPath}; nothing was touched.`);
+  process.exit(2);
+}
 
 // The statuses with which cargo-mutants reports a verdict over the whole list:
 // 0 every mutant caught, 2 at least one missed, 3 at least one timed out. Any
@@ -120,6 +189,22 @@ if (process.argv.includes("--self-test")) {
   if (fixtures.length < 9 || exits.size !== 3) {
     problems.push(`the self-test holds ${fixtures.length} fixture(s) over ${exits.size} exit code(s) (floor 9 over 3)`);
   }
+  // The gate lock: a live holder refuses, a dead or unreadable one is taken over.
+  const lockFixtures = [
+    { name: "no lock", holder: null, alive: () => false, take: true },
+    { name: "a live gate holds it", holder: { pid: 4242, started: "t", command: "c" }, alive: (pid) => pid === 4242, take: false },
+    { name: "the holder is gone", holder: { pid: 4242, started: "t", command: "c" }, alive: () => false, take: true },
+    { name: "a lock without a process id", holder: { started: "t" }, alive: () => true, take: true },
+  ];
+  for (const fixture of lockFixtures) {
+    const got = lockDecision(fixture.holder, fixture.alive).take;
+    if (got !== fixture.take) {
+      problems.push(`lock, ${fixture.name}: expected take=${fixture.take}, got ${got}`);
+    }
+  }
+  if (!lockFixtures.some((f) => !f.take) || !lockFixtures.some((f) => f.take)) {
+    problems.push("the lock self-test no longer holds both a refusal and a take-over");
+  }
   if (problems.length > 0) {
     console.error("check-mutants: SELF-TEST FAIL");
     for (const p of problems) console.error(`  ${p}`);
@@ -127,7 +212,8 @@ if (process.argv.includes("--self-test")) {
   }
   console.log(
     `check-mutants: SELF-TEST OK (${fixtures.length} fixtures over exit codes 0, 1 and 2: an aborted run, ` +
-      "a killed run and a short report fail; a complete run passes; a survivor is named even in an aborted run)",
+      "a killed run and a short report fail; a complete run passes; a survivor is named even in an aborted run; " +
+      `${lockFixtures.length} lock fixtures: a live gate refuses a second one, a dead holder is taken over)`,
   );
   process.exit(0);
 }
@@ -142,6 +228,9 @@ if (!hasFlag("-p", "--package", "--workspace")) args.push("--workspace");
 args.push(...userArgs);
 
 console.log(`check-mutants: cargo mutants ${args.join(" ")}\n`);
+
+// One gate per clone, decided BEFORE the report directory is removed.
+takeLock(`cargo mutants ${args.join(" ")}`);
 
 // Invalidate the previous report BEFORE the run, because the report directory
 // lives under `target/` and the CI cache restores it: a report from an earlier
@@ -195,12 +284,12 @@ const timeout = nonEmptyLines("timeout.txt");
 const generated = caught.length + survivors.length + unviable.length + timeout.length;
 
 // How many mutants this run set out to test: the rows of the `mutants.json` it
-// wrote, which is the list AFTER `-F`/`--re` filters (measured: 45 rows for a
-// 45-mutant filtered run, 2041 for the whole scope). A sharded run is left to the
-// exit status alone, because whether that file holds the shard or the whole list
-// was not measured.
+// wrote, which is the list AFTER `-F`/`--re` filters and AFTER `--shard`
+// (measured: 45 rows for a 45-mutant filtered run, 2041 for the whole scope, and
+// 511 for `--shard 0/4 --sharding round-robin` of that scope, the number the tool
+// itself announces as "Found 511 mutants to test"). So a shard that stops short
+// of its own list fails like any other run.
 function listedCount() {
-  if (hasFlag("--shard")) return null;
   const p = join(outDir, "mutants.json");
   if (!existsSync(p)) return null;
   try {
