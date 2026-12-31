@@ -72,24 +72,26 @@ fn run_world(plan: &WirePlan, members: &[Member]) -> (Vec<uvo_net::MemberOutcome
             thread::spawn(move || run_member_with(&plan, index, &members, &addrs, listener))
         })
         .collect();
-    // Join EVERY member before judging the run, so no thread outlives it.
+    // The first member that did not run ends the test AT ONCE, without joining
+    // the others: a member that died before it dialled leaves its peers blocked
+    // in `accept`, which has no deadline, so waiting for them is waiting for
+    // ever (measured on CI run 52883253777: `replace + with - in run_node`,
+    // which makes member 0 panic in its connect loop, went from caught to a
+    // 300 s timeout when an earlier revision of this function joined every
+    // member before judging the run).
     let mut outcomes = Vec::new();
-    let mut failure = None;
     for (index, handle) in handles.into_iter().enumerate() {
-        match handle.join() {
-            Ok(Ok(outcome)) => outcomes.push(outcome),
-            Ok(Err(error)) => {
-                failure.get_or_insert(format!("member {index} did not run: {error:?}"));
+        let failure = match handle.join() {
+            Ok(Ok(outcome)) => {
+                outcomes.push(outcome);
+                continue;
             }
-            Err(_) => {
-                failure.get_or_insert(format!("member {index}'s thread panicked"));
-            }
-        }
-    }
-    if let Some(reason) = failure {
-        *first_failure = Some(reason.clone());
+            Ok(Err(error)) => format!("member {index} did not run: {error:?}"),
+            Err(_) => format!("member {index}'s thread panicked"),
+        };
+        *first_failure = Some(failure.clone());
         drop(first_failure);
-        panic!("a member runs: {reason}");
+        panic!("a member runs: {failure}");
     }
     (outcomes, addrs)
 }
