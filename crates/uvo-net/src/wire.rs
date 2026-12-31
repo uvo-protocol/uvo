@@ -2411,6 +2411,42 @@ mod tests {
         let outcome = receive(0, &first, &mut store, &mut head, &mut pending, &mut voted);
         assert!(matches!(outcome, Ok(Reaction::RoundDone)), "{outcome:?}");
         assert_eq!((head.height, head.digest), (1, applied_digest));
+
+        // A certificate from an EARLIER round, for a height this node already
+        // holds, is a late message: it must not end the round the node is in
+        // now, even when its sender is that round's leader. (Ending it would
+        // leave the round without its own certificate.)
+        let (_, mut store, mut head) = genesis_world();
+        let mut pending = BTreeMap::new();
+        let mut voted = None;
+        let late = certificate(1, chain[0], 1);
+        let outcome = receive(1, &late, &mut store, &mut head, &mut pending, &mut voted);
+        assert!(matches!(outcome, Ok(Reaction::RoundDone)), "{outcome:?}");
+        assert_eq!((head.height, head.digest), (1, chain[0]));
+        // The node is now in round 1, which member 1 leads, and member 1's
+        // round-0 certificate arrives a second time.
+        let mut view = 0usize;
+        let mut committed = Vec::new();
+        let mut writers = BTreeMap::new();
+        let outcome = handle_as_follower(
+            1,
+            &late,
+            1,
+            1,
+            &mut view,
+            3,
+            &members,
+            &mut store,
+            &mut head,
+            &mut pending,
+            &mut committed,
+            &mut writers,
+            3,
+            &mut voted,
+            3,
+        );
+        assert!(matches!(outcome, Ok(Reaction::Idle)), "{outcome:?}");
+        assert_eq!((head.height, head.digest), (1, chain[0]));
     }
 
     /// `run_member` refuses a plan it cannot serve before it dials anything.
