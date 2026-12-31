@@ -57,7 +57,7 @@ distribution** - the heavy `uvo-net`/`uvo-transport` suites interleave instead o
 forming one slow shard - plus one aggregating job that keeps the exact name
 branch protection requires, `mutation testing (blocking)`; a matrix alone renames
 every produced check and would leave `main` waiting for a context that no longer
-exists. The reason for the split: the scope holds 2041 mutants (2020 at the
+exists. The reason for the split: the scope holds 2060 mutants (2041 at the 2026-12-30 record, 2020 at the
 2026-12-29 record, 2011 at the 2026-12-27 one, 2028 before the keystore
 platform-split exclusions) and the
 2026-12-17 single-job run was canceled at its bound with no verdict at all. The
@@ -220,46 +220,48 @@ copies the recorder names, then let the guards agree. A numbers change that
 skips the transcription fails `check-mutation-doc.mjs`; a scope change that skips
 the run fails `check-mutant-scope.mjs`.
 
-## Latest measured result -- 2026-12-30 (green)
+## Latest measured result -- 2026-12-31 (green)
 
 Command -- the gate, exactly as the wrapper runs it:
 
   node scripts/check-mutants.mjs
 
 Environment: cargo-mutants 27.1.0, the workspace's stable toolchain, a warm
-`target` directory, `-j 12`. Runtime: **112m for the whole 35-file scope** on
-2026-12-30, beside other sessions' builds on the same workstation, which stood at
-100 % CPU for part of the run (the tool's own summary line rounds it to **2h**);
-the same scope took **179m** on 2026-12-29, **154m** on 2026-12-27,
+`target` directory, `-j 12`. Runtime: **211m for the whole 35-file scope** on
+2026-12-31, beside other sessions' builds on the same workstation, which stood at
+90-100 % CPU when it was sampled during the run; the same scope took **112m** on
+2026-12-30, **179m** on 2026-12-29, **154m** on 2026-12-27,
 **85m** on 2026-12-24 and
 **43m** at `-j 12` on 2026-12-18, so the spread is what else the machine was
 doing, not the gate. The 26-file run of 2026-12-16 took **95 minutes** cold and
 **27 minutes** warm, the same lesson: a run's wall clock here is dominated by
 whether the first build is paid and by the machine's other load. Source: a local gate run
-on 2026-12-30 at `89fa014` -- the same numbers the machine-readable record
+on 2026-12-31 at `b5b7322` -- the same numbers the machine-readable record
 `docs/mutation-latest.json` holds, which `scripts/check-mutation-doc.mjs` checks
 this section against.
 
-Summary line (verbatim):
+Summary line (the tool's counts; the time is the wrapper's wall clock, from
+`target/mutants.out/duration.txt`):
 
-  2041 mutants tested in 2h: 1723 caught, 315 unviable, 3 timeouts
+  2060 mutants tested in 211m: 1745 caught, 315 unviable
 
 The wrapper's own summary (verbatim), and its exit status:
 
   check-mutants summary
-    generated : 2041
-    caught    : 1723
+    generated : 2060
+    caught    : 1745
     missed    : 0
     unviable  : 315
-    timeout   : 3
+    timeout   : 0
 
   check-mutants: PASS - every generated mutant was caught.
   GATE-EXIT=0
 
-This run carries three `timeout` entries, all in `crates/uvo-net`, and the
-wrapper's "every generated mutant was caught" line is therefore loose: a timeout
-is not a survivor, and it is not a verdict either. The three, with the tool's own
-timings:
+This run carries no `timeout` entry: each of the 2060 mutants returned a
+verdict, so the wrapper's "every generated mutant was caught" line holds for all
+1745 viable ones. The 2026-12-30 run at `89fa014` carried three, all in
+`crates/uvo-net` -- a timeout is not a survivor, and it is not a verdict either.
+Those three, with the tool's own timings:
 
 - `src/join.rs:466:16` `replace += with -= in serve_join` -- 190 s build + 300 s test;
 - `src/wire.rs:207:9` `replace WireReport::committed_logs -> Vec<&Vec<Hash32>> with vec![Box::leak(Box::new(vec![]))]` -- 260 s build + 307 s test;
@@ -272,24 +274,23 @@ documents. The 2026-12-27 run carried six of the same class, all in
 build, then 300-433 s of suite), and on 2026-12-29 those returned a verdict
 inside the bound; the 2026-12-29 run had no `timeout` entry at all.
 
-Run again alone right after the gate, at the same tree and with `-j 3`, each of
+Run again alone right after that gate, at the same tree and with `-j 3`, each of
 the three was **caught** (job `20261230-234235-c1d6`, a separate report under
-`.copilot-tmp/`, six minutes). That is a second measurement, kept apart on
-purpose: the record and the numbers in this section stay those of the one full
-run, timeouts included.
+`.copilot-tmp/`, six minutes). That was a second measurement, kept apart on
+purpose; the record and the numbers in this section are those of the one full
+2026-12-31 run, which needed no such re-run.
 
 | Outcome   | Count | Meaning                                                          |
 | --------- | ----- | ---------------------------------------------------------------- |
-| generated | 2041  | mutants the tool created from the 35 files in the scope           |
-| caught    | 1723  | the suite failed on the mutant -- the mutated behaviour is pinned |
+| generated | 2060  | mutants the tool created from the 35 files in the scope           |
+| caught    | 1745  | the suite failed on the mutant -- the mutated behaviour is pinned |
 | missed    | 0     | **no survivors** -- no mutant passed the suite                    |
 | unviable  | 315   | the mutated code did not compile (not a test-quality signal)      |
-| timeout   | 3     | hit the 300 s bound under load: no verdict from this run          |
+| timeout   | 0     | none hit the 300 s bound: every mutant returned a verdict         |
 
-Mutation score (caught / mutants that returned a verdict) = **1723 / 1723 =
-100.0 %**; with the three timeouts counted as viable and not caught, 1723 / 1726 =
-99.8 %. Counting the 315 unviable mutants as generated code, 1723 / 2041 = 84.4 %
-of all mutants were caught.
+Mutation score (caught / mutants that returned a verdict) = **1745 / 1745 =
+100.0 %**, with no timeout to set aside. Counting the 315 unviable mutants as
+generated code, 1745 / 2060 = 84.7 % of all mutants were caught.
 
 The **previous** record (1468 mutants, earlier on 2026-12-16) is the one that
 carried two timeouts rather than verdicts, named rather than hidden behind a
@@ -429,7 +430,7 @@ totals, each from its own run:
 | 7 | + `uvo-net`, `uvo-escrow` (the programme crates) | 73 | 47 | 26 | 0 |
 | 8 | + `uvo-hotstuff`, `uvo-transport` (the network crates, 2026-12-15) | 312 | 263 | 49 | 0 |
 | 9 | + `uvo-transport/src/stream.rs`, `uvo-net/src/wire.rs`, `uvo-net/src/join.rs` (the wire and join round, 2026-12-17) | 266 | 211 | 55 | 0 |
-| all | the 35 files, the gate itself | 2041 | 1723 | 315 | 0 |
+| all | the 35 files, the gate itself | 2060 | 1745 | 315 | 0 |
 
 Slices 1-5 are cumulative (slice 3 covers the nine files of slices 0-3), so the
 "all" row is the gate over the union of every slice. It is re-measured whenever
@@ -449,13 +450,16 @@ one of them. The 2026-12-24 run, after the keystore's platform-split exclusions
 removed the 17 mutants no test on the recorded platform could kill, had 2011
 mutants; the 2026-12-29 run at `f6b3348`, the first after
 `crates/uvo-storage/src/lib.rs` changed, had 2020 (1706 caught, 314 unviable).
-The current row is the 2026-12-30 run at `89fa014`, the first after
+The 2026-12-30 run at `89fa014`, the first after
 `crates/uvo-net/src/wire.rs` changed (a follower takes the block of the next
-view's leader): `cargo mutants --list` reports **2041
+view's leader), had 2041 (1723 caught, 315 unviable, three timeouts under load).
+The current row is the 2026-12-31 run at `b5b7322`, the first after `wire.rs`
+changed again (a held block for a round already behind frees its slot; the
+`round_is_already_held` predicate) and after `cargo fmt` and the clippy fixes
+touched the scope: `cargo mutants --list` reports **2060
 generated mutants over the 35 files**, and the full run over that scope caught
-**1723 of the 1723** that returned a verdict
-in **2h** (112m as the wrapper's wall clock), with no survivor anywhere and three
-timeouts under load, named in the section above. The date,
+**1745 of the 1745** viable ones
+in **211m** (the wrapper's wall clock), with no survivor and no timeout. The date,
 the numbers and the size of the scope are
 checked against `docs/mutation-latest.json` by `scripts/check-mutation-doc.mjs`
 in CI, so this table cannot drift from the recorded run unnoticed.
