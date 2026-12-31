@@ -391,7 +391,7 @@ fn apply_transfer(
             let active = state
                 .locks
                 .get(&lock_id)
-                .map_or(true, |lock| lock.is_active(tx.timestamp));
+                .is_none_or(|lock| lock.is_active(tx.timestamp));
             if active {
                 return Err(Rejection::new(
                     RejectionCode::ObjectLocked,
@@ -967,7 +967,7 @@ fn encumbrance_prelude(
         let active = state
             .locks
             .get(&lock_id)
-            .map_or(true, |lock| lock.is_active(tx.timestamp));
+            .is_none_or(|lock| lock.is_active(tx.timestamp));
         if active {
             return Err(Rejection::new(
                 RejectionCode::ObjectLocked,
@@ -1074,7 +1074,7 @@ fn apply_lend(
         let active = state
             .locks
             .get(&lock_id)
-            .map_or(true, |lock| lock.is_active(tx.timestamp));
+            .is_none_or(|lock| lock.is_active(tx.timestamp));
         if active {
             return Err(Rejection::new(
                 RejectionCode::ObjectLocked,
@@ -1285,7 +1285,7 @@ fn resolve_destroyable<'a>(
             let active = state
                 .locks
                 .get(&lock_id)
-                .map_or(true, |lock| lock.is_active(tx.timestamp));
+                .is_none_or(|lock| lock.is_active(tx.timestamp));
             if active {
                 return Err(Rejection::new(
                     RejectionCode::ObjectLocked,
@@ -1498,7 +1498,7 @@ fn resolve_leg(
             let active = state
                 .locks
                 .get(&lock_id)
-                .map_or(true, |lock| lock.is_active(tx.timestamp));
+                .is_none_or(|lock| lock.is_active(tx.timestamp));
             if active {
                 return Err(Rejection::new(
                     RejectionCode::ObjectLocked,

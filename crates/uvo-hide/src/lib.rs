@@ -225,9 +225,7 @@ impl Identity {
 
     /// True when `device` is trusted now.
     pub fn trusts(&self, device: &DeviceId) -> bool {
-        self.log
-            .membership()
-            .contains(&device.as_bytes().to_owned())
+        self.log.membership().contains(device.as_bytes())
     }
 
     /// Enrol a new device. `author` must itself be trusted now.

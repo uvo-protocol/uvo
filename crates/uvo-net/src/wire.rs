@@ -467,8 +467,8 @@ pub fn run_plan_with(plan: &WirePlan, members: &[Member]) -> Result<WireReport, 
     // never touches.
     let (reports, outcomes_rx) = std::sync::mpsc::channel();
     let mut handles: Vec<JoinHandle<()>> = Vec::new();
-    for index in 0..plan.nodes {
-        let listener = listeners[index].take().expect("one listener per node");
+    for (index, slot) in listeners.iter_mut().enumerate() {
+        let listener = slot.take().expect("one listener per node");
         let members = members.to_vec();
         let plan = plan.clone();
         let addrs = addrs.clone();
@@ -612,8 +612,8 @@ fn run_node(
     // Connect phase: dial every higher member first (the backlog holds the
     // connections until the peer accepts), then accept every lower one.
     let mut links: Vec<(usize, Connection, Dial)> = Vec::with_capacity(n - 1);
-    for peer in (index + 1)..n {
-        let connection = Connection::connect(&addrs[peer])?;
+    for (peer, addr) in addrs.iter().enumerate().skip(index + 1) {
+        let connection = Connection::connect(addr)?;
         connection.set_deadline_ms(plan.deadline_ms)?;
         links.push((peer, connection, Dial::Out(peer)));
     }
@@ -865,7 +865,7 @@ fn run_protocol(
         // A catch-up (see `catch_up`) can carry this node past rounds: a round
         // whose height it already holds has nothing left to do and, as its
         // leader, nothing left to propose.
-        if head.height >= round as u64 + 1 {
+        if head.height > round as u64 {
             continue;
         }
         let mut view = 0usize;
@@ -913,7 +913,6 @@ fn run_protocol(
                     let Some(remaining) = remaining else { break };
                     match inbound.recv_timeout(remaining) {
                         Ok(Inbound::Envelope(peer, envelope)) => {
-                            let peer = peer as usize;
                             if envelope.body.round != round as u64 {
                                 continue;
                             }
@@ -943,7 +942,7 @@ fn run_protocol(
                         }
                         Ok(Inbound::Broken(peer)) => {
                             // The link is closed: stop writing into it.
-                            writers.remove(&(peer as usize));
+                            writers.remove(&peer);
                         }
                         Err(RecvTimeoutError::Timeout) => break,
                         Err(RecvTimeoutError::Disconnected) => break,
@@ -1021,9 +1020,12 @@ fn run_protocol(
                             rounds as u64,
                         )?;
                         done = matches!(action, Reaction::RoundDone);
-                    } else {
-                        // A block for a round beyond the next one cannot be
-                        // used (its parent is not the head this node will hold).
+                    } else if held_block_is_ahead(envelope.body.round, round as u64) {
+                        // A block for a round this node has yet to reach
+                        // cannot be used now (its parent is not the head this
+                        // node holds): it stays held. One for a round already
+                        // behind - a certificate carried the node past it -
+                        // is dropped here, so the single slot is free again.
                         held = Some(envelope);
                     }
                 }
@@ -1052,7 +1054,7 @@ fn run_protocol(
                                 Reaction::Idle
                             } else {
                                 handle_as_follower(
-                                    peer as usize,
+                                    peer,
                                     &envelope,
                                     leader,
                                     round as u64,
@@ -1472,6 +1474,20 @@ fn leads_a_later_view(
 /// certified yet.
 fn held_block_is_current(held_round: u64, round: u64) -> bool {
     held_round == round
+}
+
+/// Whether the held block is for a round this node has yet to reach.
+///
+/// A certificate can carry a node past rounds (see `catch_up`), and the block
+/// it was holding for one of them is then of no use: the height it proposes is
+/// already certified. Putting it back would keep the hold's ONE slot occupied
+/// for the rest of the run, and the next block that arrives before its round's
+/// certificate would be dropped instead of held - the loss the hold exists to
+/// prevent. Seen 2026-12-31 in the trace of a join run: a member caught up from
+/// height 0 to 2 while holding round 1's block, and still held it when it
+/// reached round 2. That plan had three rounds, so nothing came of it there.
+fn held_block_is_ahead(held_round: u64, round: u64) -> bool {
+    held_round > round
 }
 
 /// True when a vote names the block the collector is certifying - **both** the
@@ -2113,6 +2129,18 @@ mod tests {
         assert!(
             !held_block_is_current(2, 3),
             "an earlier round is not replayed"
+        );
+    }
+
+    /// A held block that is not for this round stays held only while its round
+    /// is still to come: one for a round already behind frees the slot.
+    #[test]
+    fn a_held_block_for_a_round_already_behind_frees_the_slot() {
+        assert!(held_block_is_ahead(4, 3), "a later round stays held");
+        assert!(!held_block_is_ahead(2, 3), "an earlier round is dropped");
+        assert!(
+            !held_block_is_ahead(3, 3),
+            "its own round is replayed, not kept for later"
         );
     }
 

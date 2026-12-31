@@ -472,6 +472,7 @@ pub fn serve_join(service: &JoinService<'_>) -> Result<usize, JoinError> {
 ///
 /// The thread owns the listener and returns the number of connections it
 /// served, so a caller can join the handle and see the count.
+#[allow(clippy::too_many_arguments)]
 pub fn serve_join_in_thread(
     listener: Listener,
     members: Vec<Member>,

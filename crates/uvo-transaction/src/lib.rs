@@ -161,6 +161,13 @@ pub struct Leg {
 }
 
 /// The body of a transaction. One variant per instruction.
+// `Delegate` carries a whole `Mandate` (at least 320 bytes) and the next
+// largest variant 96, which clippy 1.99 reports as `large_enum_variant`. The
+// lint's remedy is `Box<Mandate>`, which changes the type of a public field
+// that the CLI, the SDK bindings and the conformance harness all build and
+// match on, to save bytes in a value that lives for one transaction. Allowed
+// here on purpose; boxing it is an interface decision, not a lint fix.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum TxBody {
     /// Issue new value of an asset class to an owner.
@@ -533,7 +540,7 @@ impl Decode for TxBody {
                         4 => identity = Some(EntityId::decode(decoder)?),
                         5 => objects = Some(Vec::<ObjectId>::decode(decoder)?),
                         6 => lock = Some(LockId::decode(decoder)?),
-                        7 | 8 | 9 => objects = Some(Vec::<ObjectId>::decode(decoder)?),
+                        7..=9 => objects = Some(Vec::<ObjectId>::decode(decoder)?),
                         10 => inputs_a = Some(Vec::<ObjectId>::decode(decoder)?),
                         11 => lease_object = Some(ObjectId::decode(decoder)?),
                         12 => lease_object = Some(ObjectId::decode(decoder)?),
