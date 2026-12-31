@@ -115,15 +115,15 @@ impl Ctx {
     fn issue(&mut self, to: u8, amount: u128) -> ObjectId {
         let id = self
             .post(
-            TxBody::Issue {
-                asset: asset(),
-                to: eid(to),
-                amount: Quantity::new(amount),
-            },
-            &[(1, 1)],
-        )
-        .expect("the issuer may issue")
-        .0;
+                TxBody::Issue {
+                    asset: asset(),
+                    to: eid(to),
+                    amount: Quantity::new(amount),
+                },
+                &[(1, 1)],
+            )
+            .expect("the issuer may issue")
+            .0;
         derive_object_id(asset(), Quantity::new(amount), eid(to), id, 0)
     }
 

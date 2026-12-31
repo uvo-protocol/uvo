@@ -60,7 +60,9 @@ fn a_registered_verifier_is_resolved_by_its_own_identifier() {
     registry.register(Box::new(FakeVerifier {
         suite: SUITE_HYBRID_ED25519_ML_DSA_65,
     }));
-    let resolved = registry.get(SUITE_HYBRID_ED25519_ML_DSA_65).expect("registered");
+    let resolved = registry
+        .get(SUITE_HYBRID_ED25519_ML_DSA_65)
+        .expect("registered");
     assert_eq!(resolved.algorithm(), SUITE_HYBRID_ED25519_ML_DSA_65);
     // An identifier that was never registered is still refused.
     assert!(registry.get(2).is_err());

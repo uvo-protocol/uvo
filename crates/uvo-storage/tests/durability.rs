@@ -131,18 +131,17 @@ fn a_stale_lock_can_be_broken_explicitly_and_a_live_one_cannot() {
     // is a holder that no longer exists, and may be broken.
     fs::write(
         dir.path().join("store.lock"),
-        format!("pid {}\nstart not-the-real-start-marker\n", std::process::id()),
+        format!(
+            "pid {}\nstart not-the-real-start-marker\n",
+            std::process::id()
+        ),
     )
     .unwrap();
     Store::break_lock(dir.path()).expect("a lock with a mismatched start marker is stale");
     assert!(!dir.path().join("store.lock").exists());
 
     // Stale (process gone): a pid that cannot be a live process is broken.
-    fs::write(
-        dir.path().join("store.lock"),
-        "pid 4000000000\nstart 1\n",
-    )
-    .unwrap();
+    fs::write(dir.path().join("store.lock"), "pid 4000000000\nstart 1\n").unwrap();
     Store::break_lock(dir.path()).expect("a lock whose holder process is gone is stale");
     assert!(!dir.path().join("store.lock").exists());
 }

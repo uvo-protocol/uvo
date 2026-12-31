@@ -41,6 +41,16 @@ const { values } = parseArgs({
 /** One step: a name, the command, and why it is in the Definition of Done. */
 const steps = [
   {
+    name: "fmt",
+    command: ["cargo", "fmt", "--all", "--", "--check"],
+    why: "every Rust file is formatted (CI runs the same step with the pinned 1.88.0 toolchain)",
+  },
+  {
+    name: "clippy",
+    command: ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+    why: "clippy accepts every target with warnings as errors (CI pins 1.88.0; the two toolchains do not report the same set, so a local pass with a newer one is not CI's verdict)",
+  },
+  {
     name: "cargo",
     command: ["cargo", "test", "--workspace"],
     why: "the Rust suite: unit, invariant, property and integration tests",

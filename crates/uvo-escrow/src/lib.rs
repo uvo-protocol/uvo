@@ -358,15 +358,11 @@ impl Escrow {
     /// the caller): open while the object is owned by the payer, unspent and
     /// encumbered by this escrow's lock; closed otherwise.
     pub fn status(&self, state: &State) -> EscrowStatus {
-        let held = state
-            .objects
-            .get(&self.object)
-            .is_some_and(|object| {
-                object.state == ObjectState::Unspent
-                    && object.owner == self.payer
-                    && object.lock == Some(self.lock)
-            })
-            && state.locks.contains_key(&self.lock);
+        let held = state.objects.get(&self.object).is_some_and(|object| {
+            object.state == ObjectState::Unspent
+                && object.owner == self.payer
+                && object.lock == Some(self.lock)
+        }) && state.locks.contains_key(&self.lock);
         if held {
             EscrowStatus::Open
         } else {
@@ -400,10 +396,7 @@ impl Escrow {
                 devices: vec![device],
                 via_recovery: false,
             },
-            vec![SignerRef {
-                identity,
-                device,
-            }],
+            vec![SignerRef { identity, device }],
         );
 
         // 2 — The payer grants the escrow identity a bounded `Transfer`
@@ -455,7 +448,13 @@ impl Escrow {
                 at,
             });
         }
-        self.release_plan(state, Transition::Release, self.arbiter, self.arbiter_device, at)
+        self.release_plan(
+            state,
+            Transition::Release,
+            self.arbiter,
+            self.arbiter_device,
+            at,
+        )
     }
 
     /// Plan a refund: the **arbiter**, acting **before** the deadline, removes
@@ -471,16 +470,19 @@ impl Escrow {
                 at,
             });
         }
-        let unlock = self.unlock_transaction(at, vec![
-            SignerRef {
-                identity: self.identity,
-                device: self.device,
-            },
-            SignerRef {
-                identity: self.arbiter,
-                device: self.arbiter_device,
-            },
-        ]);
+        let unlock = self.unlock_transaction(
+            at,
+            vec![
+                SignerRef {
+                    identity: self.identity,
+                    device: self.device,
+                },
+                SignerRef {
+                    identity: self.arbiter,
+                    device: self.arbiter_device,
+                },
+            ],
+        );
         let transactions = vec![unlock];
         dry_run(state, &transactions)?;
         Ok(Plan {
@@ -707,8 +709,7 @@ impl Escrow {
             b"UVO/1.0 escrow device",
             &[id.as_bytes()],
         ));
-        let root =
-            uvo_crypto::tagged_hash(b"UVO/1.0 escrow root", &[id.as_bytes()]);
+        let root = uvo_crypto::tagged_hash(b"UVO/1.0 escrow root", &[id.as_bytes()]);
         // The lock the engine derives for PLEDGE: reason "pledge", the pledge
         // transaction's nonce, and the escrow identity as holder.
         let lock = Lock::derive_id(&[params.object], identity, "pledge", params.nonce);

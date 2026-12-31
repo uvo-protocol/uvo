@@ -376,7 +376,7 @@ fn simulate(resolution: Resolution) -> Result<String, String> {
     trace.push(format!("final_commitment={}", final_state.commitment()));
 
     let digest = trace_digest(&trace);
-    let report = vec![
+    let report = [
         format!("escrow-prototype: resolve={}", resolution.name()),
         format!("escrow_id = {}", escrow.id()),
         format!("identity = {}", escrow.identity()),
@@ -413,7 +413,7 @@ fn refuse(case: RefusalCase) -> Result<String, String> {
 
     trace.push(format!("refused={}: {}", error_name(&refused), refused));
     let digest = trace_digest(&trace);
-    let report = vec![
+    let report = [
         format!("escrow-prototype: refuse={}", case.name()),
         location,
         format!("refused = {}: {}", error_name(&refused), refused),

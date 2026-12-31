@@ -67,33 +67,54 @@ fn every_deny_reason_is_produced_by_its_own_condition() {
     // Domain mismatch.
     let mut r = req();
     r.domain = DomainId::from_bytes([8u8; 32]);
-    assert_eq!(evaluate(&m, &r, Quantity::ZERO), Decision::Deny(DenyReason::DomainMismatch));
+    assert_eq!(
+        evaluate(&m, &r, Quantity::ZERO),
+        Decision::Deny(DenyReason::DomainMismatch)
+    );
     // Principal mismatch.
     let mut r = req();
     r.principal = eid(7);
-    assert_eq!(evaluate(&m, &r, Quantity::ZERO), Decision::Deny(DenyReason::PrincipalMismatch));
+    assert_eq!(
+        evaluate(&m, &r, Quantity::ZERO),
+        Decision::Deny(DenyReason::PrincipalMismatch)
+    );
     // Delegate mismatch.
     let mut r = req();
     r.delegate = eid(7);
-    assert_eq!(evaluate(&m, &r, Quantity::ZERO), Decision::Deny(DenyReason::NotDelegated));
+    assert_eq!(
+        evaluate(&m, &r, Quantity::ZERO),
+        Decision::Deny(DenyReason::NotDelegated)
+    );
     // Permission not granted.
     let mut r = req();
     r.permission = Permission::Issue;
-    assert_eq!(evaluate(&m, &r, Quantity::ZERO), Decision::Deny(DenyReason::PermissionNotGranted));
+    assert_eq!(
+        evaluate(&m, &r, Quantity::ZERO),
+        Decision::Deny(DenyReason::PermissionNotGranted)
+    );
     // Not yet valid.
     let mut m2 = base();
     m2.valid_from = 100;
-    assert_eq!(evaluate(&m2, &req(), Quantity::ZERO), Decision::Deny(DenyReason::NotYetValid));
+    assert_eq!(
+        evaluate(&m2, &req(), Quantity::ZERO),
+        Decision::Deny(DenyReason::NotYetValid)
+    );
     // `valid_from` is INCLUSIVE: a request at exactly `valid_from` is allowed
     // (kills `replace < with <= in evaluate`).
     let mut at_boundary = req();
     at_boundary.now = 100;
     assert_eq!(evaluate(&m2, &at_boundary, Quantity::ZERO), Decision::Allow);
     // Expired (at and after the expiry).
-    assert_eq!(evaluate(&m, &req(), Quantity::ZERO).clone(), Decision::Allow);
+    assert_eq!(
+        evaluate(&m, &req(), Quantity::ZERO).clone(),
+        Decision::Allow
+    );
     let mut r = req();
     r.now = 1000;
-    assert_eq!(evaluate(&m, &r, Quantity::ZERO), Decision::Deny(DenyReason::Expired));
+    assert_eq!(
+        evaluate(&m, &r, Quantity::ZERO),
+        Decision::Deny(DenyReason::Expired)
+    );
 }
 
 /// Kills the asset and recipient mutants: with a non-zero amount, a restricted
@@ -105,20 +126,29 @@ fn a_nonzero_amount_enforces_the_asset_and_recipient_rules() {
     let mut r = req();
     r.amount = Quantity::new(1);
     r.asset = Some(asset(9));
-    assert_eq!(evaluate(&m, &r, Quantity::ZERO), Decision::Deny(DenyReason::AssetNotAllowed));
+    assert_eq!(
+        evaluate(&m, &r, Quantity::ZERO),
+        Decision::Deny(DenyReason::AssetNotAllowed)
+    );
     r.asset = Some(asset(1));
     assert_eq!(evaluate(&m, &r, Quantity::ZERO), Decision::Allow);
 
     let mut only = base();
     only.recipients = Recipient::Only(vec![eid(9)]);
-    assert_eq!(evaluate(&only, &req(), Quantity::ZERO), Decision::Deny(DenyReason::RecipientNotAllowed));
+    assert_eq!(
+        evaluate(&only, &req(), Quantity::ZERO),
+        Decision::Deny(DenyReason::RecipientNotAllowed)
+    );
     let mut only_ok = base();
     only_ok.recipients = Recipient::Only(vec![eid(3)]);
     assert_eq!(evaluate(&only_ok, &req(), Quantity::ZERO), Decision::Allow);
 
     let mut not = base();
     not.recipients = Recipient::Not(vec![eid(3)]);
-    assert_eq!(evaluate(&not, &req(), Quantity::ZERO), Decision::Deny(DenyReason::RecipientNotAllowed));
+    assert_eq!(
+        evaluate(&not, &req(), Quantity::ZERO),
+        Decision::Deny(DenyReason::RecipientNotAllowed)
+    );
     let mut not_ok = base();
     not_ok.recipients = Recipient::Not(vec![eid(9)]);
     assert_eq!(evaluate(&not_ok, &req(), Quantity::ZERO), Decision::Allow);
@@ -136,10 +166,17 @@ fn the_limit_is_inclusive_and_counts_prior_spending() {
     let m = base(); // limit 50
     let mut r = req();
     r.amount = Quantity::new(50);
-    assert_eq!(evaluate(&m, &r, Quantity::ZERO), Decision::Allow, "exactly the limit is allowed");
+    assert_eq!(
+        evaluate(&m, &r, Quantity::ZERO),
+        Decision::Allow,
+        "exactly the limit is allowed"
+    );
     let mut r = req();
     r.amount = Quantity::new(51);
-    assert_eq!(evaluate(&m, &r, Quantity::ZERO), Decision::Deny(DenyReason::LimitExceeded));
+    assert_eq!(
+        evaluate(&m, &r, Quantity::ZERO),
+        Decision::Deny(DenyReason::LimitExceeded)
+    );
     let mut r = req();
     r.amount = Quantity::new(30);
     assert_eq!(
@@ -178,12 +215,18 @@ fn a_sub_mandate_may_not_amplify_any_axis() {
     // A permission the parent does not hold.
     let mut child = parent.clone();
     child.permissions = vec![Permission::Issue];
-    assert_eq!(check_no_amplification(&parent, &child), Err(DenyReason::PermissionNotGranted));
+    assert_eq!(
+        check_no_amplification(&parent, &child),
+        Err(DenyReason::PermissionNotGranted)
+    );
 
     // A larger limit.
     let mut child = parent.clone();
     child.limit = Some(Quantity::new(51));
-    assert_eq!(check_no_amplification(&parent, &child), Err(DenyReason::LimitExceeded));
+    assert_eq!(
+        check_no_amplification(&parent, &child),
+        Err(DenyReason::LimitExceeded)
+    );
     // An equal limit is allowed.
     let mut child = parent.clone();
     child.limit = Some(Quantity::new(50));
@@ -191,16 +234,25 @@ fn a_sub_mandate_may_not_amplify_any_axis() {
     // A child limit when the parent is unbounded.
     let mut unbounded = parent.clone();
     unbounded.limit = None;
-    assert_eq!(check_no_amplification(&unbounded, &child), Err(DenyReason::LimitExceeded));
+    assert_eq!(
+        check_no_amplification(&unbounded, &child),
+        Err(DenyReason::LimitExceeded)
+    );
 
     // A later expiry.
     let mut child = parent.clone();
     child.expires_at = Some(2000);
-    assert_eq!(check_no_amplification(&parent, &child), Err(DenyReason::Expired));
+    assert_eq!(
+        check_no_amplification(&parent, &child),
+        Err(DenyReason::Expired)
+    );
     // An unbounded child when the parent is bounded.
     let mut child = parent.clone();
     child.expires_at = None;
-    assert_eq!(check_no_amplification(&parent, &child), Err(DenyReason::Expired));
+    assert_eq!(
+        check_no_amplification(&parent, &child),
+        Err(DenyReason::Expired)
+    );
     // Both unbounded is not amplification (kills `replace && with || in
     // check_no_amplification`: that mutant denies whenever the child is
     // unbounded, even when the parent is unbounded too).
@@ -208,7 +260,10 @@ fn a_sub_mandate_may_not_amplify_any_axis() {
     unbounded_parent.expires_at = None;
     let mut unbounded_child = parent.clone();
     unbounded_child.expires_at = None;
-    assert_eq!(check_no_amplification(&unbounded_parent, &unbounded_child), Ok(()));
+    assert_eq!(
+        check_no_amplification(&unbounded_parent, &unbounded_child),
+        Ok(())
+    );
 }
 
 /// Kills the `Mandate::derive_id` mutants: the identifier binds every field.
@@ -267,7 +322,10 @@ fn every_permission_round_trips() {
         assert_eq!(bytes, vec![discriminant]);
         assert_eq!(from_canonical::<Permission>(&bytes).unwrap(), permission);
     }
-    assert_eq!(from_canonical::<Permission>(&[7]), Err(UvoError::Malformed("unknown Permission")));
+    assert_eq!(
+        from_canonical::<Permission>(&[7]),
+        Err(UvoError::Malformed("unknown Permission"))
+    );
 }
 
 /// Kills the `Recipient` codec mutants: all three forms round-trip, including
@@ -314,11 +372,17 @@ fn a_mandate_round_trips_with_a_parent() {
 /// A dummy signature: the chain check pins *presence*, not the crypto
 /// (signature verification lives in `uvo-hide` and is a separate layer).
 fn sig() -> Signature {
-    Signature { algorithm: 1, bytes: vec![1, 2, 3, 4] }
+    Signature {
+        algorithm: 1,
+        bytes: vec![1, 2, 3, 4],
+    }
 }
 
 fn signed(m: Mandate) -> SignedMandate {
-    SignedMandate { mandate: m, signature: Some(sig()) }
+    SignedMandate {
+        mandate: m,
+        signature: Some(sig()),
+    }
 }
 
 /// Build `n` signed mandates forming a **valid** chain, root first. Hop `i` has
@@ -456,7 +520,10 @@ fn an_unknown_hop_is_refused() {
     let chain = build(3);
     let claimed = chain[2].clone();
     // The root and the middle hop are both absent.
-    assert_eq!(verify_delegation_chain(&claimed, &[], 10), Err(ChainDeny::MissingAncestor));
+    assert_eq!(
+        verify_delegation_chain(&claimed, &[], 10),
+        Err(ChainDeny::MissingAncestor)
+    );
     // The middle hop is present but the root is absent.
     assert_eq!(
         verify_delegation_chain(&claimed, &chain[1..2], 10),
@@ -473,11 +540,17 @@ fn an_unsigned_link_is_refused() {
     let mut pool = base.clone();
     let claimed = base[2].clone();
     pool[1].signature = None;
-    assert_eq!(verify_delegation_chain(&claimed, &pool, 10), Err(ChainDeny::UnsignedLink));
+    assert_eq!(
+        verify_delegation_chain(&claimed, &pool, 10),
+        Err(ChainDeny::UnsignedLink)
+    );
     // Unsigned root.
     let mut pool = base.clone();
     pool[0].signature = None;
-    assert_eq!(verify_delegation_chain(&claimed, &pool, 10), Err(ChainDeny::UnsignedLink));
+    assert_eq!(
+        verify_delegation_chain(&claimed, &pool, 10),
+        Err(ChainDeny::UnsignedLink)
+    );
     // Unsigned claimed mandate.
     let mut claimed_unsigned = claimed.clone();
     claimed_unsigned.signature = None;
@@ -494,11 +567,20 @@ fn an_expired_hop_is_refused() {
     // At exactly the expiry of the (single) mandate: `now >= expires_at`.
     let chain = build(1);
     let claimed = chain[0].clone();
-    assert_eq!(verify_delegation_chain(&claimed, &chain, 10_000), Err(ChainDeny::Expired));
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain, 10_000),
+        Err(ChainDeny::Expired)
+    );
     // Past the expiry.
-    assert_eq!(verify_delegation_chain(&claimed, &chain, 10_001), Err(ChainDeny::Expired));
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain, 10_001),
+        Err(ChainDeny::Expired)
+    );
     // Valid just before the expiry.
-    assert_eq!(verify_delegation_chain(&claimed, &chain, 9_999).map(|c| c.len()), Ok(1));
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain, 9_999).map(|c| c.len()),
+        Ok(1)
+    );
 
     // A middle hop set to expire while the claimed mandate is still bounded
     // later: in a telescoping chain the child outliving the parent IS the
@@ -518,11 +600,20 @@ fn an_expired_hop_is_refused() {
 fn a_not_yet_valid_middle_hop_is_refused() {
     let chain = build_chain(3, Some(1), |m| m.valid_from = 50);
     let claimed = chain[2].clone();
-    assert_eq!(verify_delegation_chain(&claimed, &chain, 49), Err(ChainDeny::NotYetValid));
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain, 49),
+        Err(ChainDeny::NotYetValid)
+    );
     // Exactly at `valid_from` the hop is valid: `now < valid_from` is strict.
-    assert_eq!(verify_delegation_chain(&claimed, &chain, 50).map(|c| c.len()), Ok(3));
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain, 50).map(|c| c.len()),
+        Ok(3)
+    );
     // Well past it, still valid.
-    assert_eq!(verify_delegation_chain(&claimed, &chain, 100).map(|c| c.len()), Ok(3));
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain, 100).map(|c| c.len()),
+        Ok(3)
+    );
 }
 
 /// Kills the `!=` linkage mutant: a sub-mandate whose principal is not its
@@ -533,7 +624,10 @@ fn a_broken_linkage_is_refused() {
     // parent's delegate.
     let chain = build_chain(2, Some(1), |m| m.principal = eid(200));
     let claimed = chain[1].clone();
-    assert_eq!(verify_delegation_chain(&claimed, &chain, 10), Err(ChainDeny::BrokenLinkage));
+    assert_eq!(
+        verify_delegation_chain(&claimed, &chain, 10),
+        Err(ChainDeny::BrokenLinkage)
+    );
 }
 
 /// Kills the depth-bound mutants: a chain of exactly `max_depth` hops passes,
@@ -541,14 +635,20 @@ fn a_broken_linkage_is_refused() {
 #[test]
 fn the_depth_cap_is_enforced() {
     let c2 = build(2);
-    assert_eq!(verify_delegation_chain_bounded(&c2[1], &c2, 10, 2).map(|c| c.len()), Ok(2));
+    assert_eq!(
+        verify_delegation_chain_bounded(&c2[1], &c2, 10, 2).map(|c| c.len()),
+        Ok(2)
+    );
     let c3 = build(3);
     assert_eq!(
         verify_delegation_chain_bounded(&c3[2], &c3, 10, 2),
         Err(ChainDeny::DepthExceeded)
     );
     let c1 = build(1);
-    assert_eq!(verify_delegation_chain_bounded(&c1[0], &c1, 10, 1).map(|c| c.len()), Ok(1));
+    assert_eq!(
+        verify_delegation_chain_bounded(&c1[0], &c1, 10, 1).map(|c| c.len()),
+        Ok(1)
+    );
     assert_eq!(
         verify_delegation_chain_bounded(&c1[0], &c1, 10, 0),
         Err(ChainDeny::DepthExceeded)
@@ -595,7 +695,10 @@ fn a_cycle_is_refused() {
     // Make the A -> B link well-formed: A's principal is B's delegate.
     b.delegate = a.principal;
     let pool = vec![signed(a.clone()), signed(b)];
-    assert_eq!(verify_delegation_chain(&signed(a), &pool, 10), Err(ChainDeny::Cycle));
+    assert_eq!(
+        verify_delegation_chain(&signed(a), &pool, 10),
+        Err(ChainDeny::Cycle)
+    );
 }
 
 // ---------------------------------------------------------------------------

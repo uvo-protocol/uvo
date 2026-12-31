@@ -62,7 +62,12 @@ pub struct Signature {
 
 impl core::fmt::Debug for Signature {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "Signature(alg={}, {} bytes)", self.algorithm, self.bytes.len())
+        write!(
+            f,
+            "Signature(alg={}, {} bytes)",
+            self.algorithm,
+            self.bytes.len()
+        )
     }
 }
 
@@ -125,7 +130,9 @@ pub struct VerifierRegistry {
 impl VerifierRegistry {
     /// An empty registry.
     pub fn new() -> Self {
-        VerifierRegistry { verifiers: Vec::new() }
+        VerifierRegistry {
+            verifiers: Vec::new(),
+        }
     }
 
     /// Register a verifier.

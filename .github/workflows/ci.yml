@@ -73,6 +73,17 @@ jobs:
             ${{ runner.os }}-cargo-msrv-
             ${{ runner.os }}-cargo-
 
+      - name: rustfmt (the tree is formatted)
+        # The job installed rustfmt and clippy and ran neither. Measured on
+        # 2026-12-31: rustfmt 1.88.0 wanted changes in 34 files, and clippy
+        # stopped at the first crate it refused, so the crates after it were
+        # never linted. Both now block, with the pinned 1.88.0 toolchain above.
+        # A newer local clippy knows more lints than this step does.
+        run: cargo fmt --all -- --check
+
+      - name: clippy (every target, warnings are errors)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
       - name: cargo test --workspace
         run: cargo test --workspace
 

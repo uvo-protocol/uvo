@@ -1132,7 +1132,7 @@ fn the_anchor_verifies_before_and_after_compaction() {
     // The same refusal through the entry point callers use: `Snapshot::verify`
     // must not answer Ok for a tampered pair.
     let tampered_pair = Snapshot {
-        anchor: reloaded.anchor.clone(),
+        anchor: reloaded.anchor,
         compacted: tampered.clone(),
     };
     assert!(

@@ -18,7 +18,9 @@ fn tx(lock: u8, nonce: u64) -> Transaction {
         chain: ChainId::from_bytes([1u8; 32]),
         timestamp: nonce,
         nonce,
-        body: TxBody::Unlock { lock: LockId::from_bytes([lock; 32]) },
+        body: TxBody::Unlock {
+            lock: LockId::from_bytes([lock; 32]),
+        },
         signers: vec![],
     }
 }
@@ -65,7 +67,10 @@ fn only_a_missing_file_means_absence() {
     std::fs::create_dir(dir.path().join("state.commit")).unwrap();
     std::fs::create_dir(dir.path().join("transactions.log")).unwrap();
     assert!(matches!(store.load_state(), Err(UvoError::Malformed(_))));
-    assert!(matches!(store.load_commitment(), Err(UvoError::Malformed(_))));
+    assert!(matches!(
+        store.load_commitment(),
+        Err(UvoError::Malformed(_))
+    ));
     assert!(matches!(store.read_log(), Err(UvoError::Malformed(_))));
 }
 
@@ -79,7 +84,10 @@ fn the_saved_commitment_matches_the_state() {
     state.applied.insert(TxId::from_bytes([3u8; 32]));
     state.seq = 4;
     store.save_state(&state).unwrap();
-    assert_eq!(store.load_commitment().unwrap().unwrap(), state.commitment());
+    assert_eq!(
+        store.load_commitment().unwrap().unwrap(),
+        state.commitment()
+    );
     assert_eq!(store.load_state().unwrap().unwrap(), state);
 }
 

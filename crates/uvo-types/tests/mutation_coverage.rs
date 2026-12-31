@@ -40,7 +40,9 @@ fn hash32_display_is_the_lower_case_hex() {
     let text = Hash32::from_bytes([0xab; HASH_LEN]).to_string();
     assert_eq!(text, "ab".repeat(HASH_LEN));
     assert_eq!(text.len(), 2 * HASH_LEN);
-    assert!(text.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+    assert!(text
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
 }
 
 /// Kills `replace <impl Debug for Hash32>::fmt with Ok(Default::default())`:

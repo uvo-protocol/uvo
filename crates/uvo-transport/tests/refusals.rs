@@ -118,13 +118,19 @@ fn the_bytes_a_message_hashes_equal_the_bytes_it_sends() {
     let sent = frame::encode(&tx);
     let hashed = uvo_format::to_canonical(&tx);
     assert_eq!(sent.as_bytes(), hashed.as_slice());
-    assert_eq!(uvo_crypto::sha256(sent.as_bytes()).to_hex(), tx.id().to_hex());
+    assert_eq!(
+        uvo_crypto::sha256(sent.as_bytes()).to_hex(),
+        tx.id().to_hex()
+    );
 }
 
 #[test]
 fn the_worked_example_frame_and_id_match_the_specification() {
     let tx = unlock_tx();
-    assert_eq!(frame::encode(&tx).as_bytes(), hex::decode(UNLOCK_FRAME_HEX).unwrap());
+    assert_eq!(
+        frame::encode(&tx).as_bytes(),
+        hex::decode(UNLOCK_FRAME_HEX).unwrap()
+    );
     assert_eq!(tx.id().to_hex(), UNLOCK_FRAME_ID);
     assert_eq!(
         frame::decode::<Transaction>(&hex::decode(UNLOCK_FRAME_HEX).unwrap()).unwrap(),
@@ -161,7 +167,9 @@ fn r3_a_replayed_challenge_is_refused() {
     let responder = peer(2);
     let challenge = verifier.issue_challenge([1u8; 32]);
     let response = responder.respond(&challenge);
-    verifier.verify_response(&response).expect("the first authentication succeeds");
+    verifier
+        .verify_response(&response)
+        .expect("the first authentication succeeds");
     let refusal = verifier.verify_response(&response).unwrap_err();
     assert!(matches!(refusal, Refusal::R3ReplayedChallenge { .. }));
     assert_eq!(refusal.row(), "R-3");
@@ -211,8 +219,7 @@ fn r5_a_forbidden_tag_is_refused() {
 #[test]
 fn r5_unsorted_map_keys_are_refused() {
     // a2 02 00 01 00 : a map whose keys descend (2 then 1).
-    let refusal =
-        frame::decode::<Transaction>(&hex::decode("a202000100").unwrap()).unwrap_err();
+    let refusal = frame::decode::<Transaction>(&hex::decode("a202000100").unwrap()).unwrap_err();
     assert!(matches!(refusal, Refusal::R5CodecRefused { .. }));
     assert_eq!(refusal.row(), "R-5");
 }
@@ -220,8 +227,7 @@ fn r5_unsorted_map_keys_are_refused() {
 #[test]
 fn r6_a_declared_length_over_max_bytes_is_refused() {
     // 5a 00200000 : a byte string declaring 2_097_152 bytes, over MAX_BYTES.
-    let refusal =
-        frame::decode::<Transaction>(&hex::decode("5a00200000").unwrap()).unwrap_err();
+    let refusal = frame::decode::<Transaction>(&hex::decode("5a00200000").unwrap()).unwrap_err();
     assert!(matches!(
         refusal,
         Refusal::R6ResourceBound {
@@ -235,8 +241,7 @@ fn r6_a_declared_length_over_max_bytes_is_refused() {
 #[test]
 fn r6_an_item_count_over_max_items_is_refused() {
     // 9a 00020000 : an array declaring 131_072 items, over MAX_ITEMS.
-    let refusal =
-        frame::decode::<Transaction>(&hex::decode("9a00020000").unwrap()).unwrap_err();
+    let refusal = frame::decode::<Transaction>(&hex::decode("9a00020000").unwrap()).unwrap_err();
     assert!(matches!(
         refusal,
         Refusal::R6ResourceBound {
@@ -274,9 +279,10 @@ fn r7_a_frame_with_two_top_level_values_is_refused() {
 fn r8_a_replayed_transaction_is_refused() {
     let state = world();
     let tx = issue_tx();
-    let applied =
-        replay_log(&state, std::slice::from_ref(&tx), |tx| Ok(auth_for(tx))).expect("the log replays");
-    let refusal = replay_log(&applied, std::slice::from_ref(&tx), |tx| Ok(auth_for(tx))).unwrap_err();
+    let applied = replay_log(&state, std::slice::from_ref(&tx), |tx| Ok(auth_for(tx)))
+        .expect("the log replays");
+    let refusal =
+        replay_log(&applied, std::slice::from_ref(&tx), |tx| Ok(auth_for(tx))).unwrap_err();
     assert!(matches!(refusal, Refusal::R8ReplayedTransaction { .. }));
     assert_eq!(refusal.row(), "R-8");
 }
@@ -285,7 +291,10 @@ fn r8_a_replayed_transaction_is_refused() {
 fn r9_a_snapshot_commitment_mismatch_is_refused() {
     let state = world();
     let refusal = accept_snapshot(&state.to_bytes(), Hash32::ZERO).unwrap_err();
-    assert!(matches!(refusal, Refusal::R9SnapshotCommitmentMismatch { .. }));
+    assert!(matches!(
+        refusal,
+        Refusal::R9SnapshotCommitmentMismatch { .. }
+    ));
     assert_eq!(refusal.row(), "R-9");
 }
 
@@ -294,8 +303,7 @@ fn r10_a_transaction_from_another_domain_is_refused() {
     let state = world();
     let mut tx = issue_tx();
     tx.domain = DomainId::from_bytes([2u8; 32]);
-    let refusal =
-        replay_log(&state, std::slice::from_ref(&tx), |tx| Ok(auth_for(tx))).unwrap_err();
+    let refusal = replay_log(&state, std::slice::from_ref(&tx), |tx| Ok(auth_for(tx))).unwrap_err();
     assert!(matches!(refusal, Refusal::R10ForeignDomain { .. }));
     assert_eq!(refusal.row(), "R-10");
 }
@@ -339,10 +347,15 @@ fn a_clean_log_replays_and_reaches_a_new_state() {
 
 #[test]
 fn a_snapshot_whose_commitment_is_trusted_commits() {
-    let applied = replay_log(&world(), std::slice::from_ref(&issue_tx()), |tx| Ok(auth_for(tx)))
-        .expect("the clean log replays");
+    let applied = replay_log(&world(), std::slice::from_ref(&issue_tx()), |tx| {
+        Ok(auth_for(tx))
+    })
+    .expect("the clean log replays");
     let snapshot = applied.to_bytes();
-    assert_eq!(accept_snapshot(&snapshot, applied.commitment()).unwrap(), applied);
+    assert_eq!(
+        accept_snapshot(&snapshot, applied.commitment()).unwrap(),
+        applied
+    );
 }
 
 #[test]
@@ -363,6 +376,8 @@ fn a_signed_directory_verifies_and_a_tampered_one_does_not() {
     let signed = SignedDirectory::sign(directory.clone(), &authority);
     assert!(signed.verify(&authority.verifying().to_bytes()));
     let mut tampered = signed.clone();
-    tampered.directory.insert(NodeId::from_bytes([3u8; 32]), vec![7]);
+    tampered
+        .directory
+        .insert(NodeId::from_bytes([3u8; 32]), vec![7]);
     assert!(!tampered.verify(&authority.verifying().to_bytes()));
 }

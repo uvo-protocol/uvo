@@ -800,7 +800,10 @@ fn a_long_motion_run_pins_the_arrival_amount_arithmetic() {
     let mut config = motion_config(1);
     config.steps = 40;
     let report = run(&config).expect("run");
-    assert_eq!(report.metrics.transfers, 13, "the arrival arithmetic changed");
+    assert_eq!(
+        report.metrics.transfers, 13,
+        "the arrival arithmetic changed"
+    );
     assert_eq!(
         report.final_commitment.to_hex(),
         "033b8908bce11e6a70bf22bb02690167c14d6349de6037fc4f6970d9fcc17785"

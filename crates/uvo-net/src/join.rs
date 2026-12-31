@@ -431,11 +431,10 @@ pub fn serve_join(service: &JoinService<'_>) -> Result<usize, JoinError> {
             false,
             *nonce,
         )?;
-        if service
+        if !service
             .members
             .iter()
-            .position(|member| member.auth_id == peer.id)
-            .is_none()
+            .any(|member| member.auth_id == peer.id)
         {
             return Err(JoinError::Refused("the peer is not a member of this world"));
         }

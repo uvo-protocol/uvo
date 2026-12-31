@@ -76,6 +76,21 @@ gates.
 
     node scripts/check-mutants.mjs -F apps/uvo-cli
 
+  **A trap when a flaky network test is measured by repetition** (measured
+  2026-12-31 on the Windows development machine, while looking for the cause of
+  a `uvo-net` join failure). Every world of the join suite opens real loopback
+  connections, and a closed connection keeps its port in TimeWait for a while.
+  Running the join test binary in many parallel lanes, back to back, used up the
+  machine's 13977 dynamic ports: 12318 connections were in TimeWait after 49 s.
+  From then on `connect` returns WSAEADDRINUSE (10048), which the suite reports
+  as `Link(Io { op: "connect" })` -- a failure of the measurement, not of the
+  protocol. The first comparisons made that way (150 failures of 480 runs) were
+  discarded for this reason. A repetition count is valid only when each batch
+  starts after the TimeWait count has fallen back (the runs that were kept waited
+  for fewer than 1500), and a failure that names `connect` is checked against the
+  port count before it is counted. The same applies to several mutation gates or
+  shards run side by side on one machine.
+
 The report is written to `target/mutants.out/` (see Configuration). The two
 files that matter are `missed.txt` (survivors) and `caught.txt`. Transcribing the
 summary into this document is what `scripts/check-mutation-doc.mjs` checks, in

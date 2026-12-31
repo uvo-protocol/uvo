@@ -22,7 +22,7 @@ const UVO_SIG_HEX: &str = "3b00bcef81e479f7ac41785d7bcb8af4ebbfe9fd87b7966ed91dd
 const UVO_MESSAGE: [u8; 32] = *b"UVO/1.0 transaction vector msg01";
 
 fn from_hex(text: &str) -> Vec<u8> {
-    assert!(text.len() % 2 == 0, "hex length is even");
+    assert!(text.len().is_multiple_of(2), "hex length is even");
     (0..text.len() / 2)
         .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).expect("hex pair"))
         .collect()
@@ -51,7 +51,10 @@ fn the_frozen_cross_repo_vector_verifies_through_the_adapter() {
 
     // The adapter reproduces the exact signature bytes (signing is deterministic).
     let reproduced = device.sign(TX_CONTEXT, &UVO_MESSAGE);
-    assert_eq!(reproduced.bytes, signature, "the UVO signature no longer reproduces");
+    assert_eq!(
+        reproduced.bytes, signature,
+        "the UVO signature no longer reproduces"
+    );
 
     // The context and the message are both pinned: neither a different context
     // nor a different id may be accepted with these bytes.

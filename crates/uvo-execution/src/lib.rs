@@ -180,7 +180,11 @@ fn trusted(state: &State, identity: EntityId, device: DeviceId) -> bool {
 }
 
 /// True when some signer is `identity` with a trusted device.
-fn identity_authorised(state: &State, identity: EntityId, signers: &[uvo_transaction::SignerRef]) -> bool {
+fn identity_authorised(
+    state: &State,
+    identity: EntityId,
+    signers: &[uvo_transaction::SignerRef],
+) -> bool {
     signers
         .iter()
         .any(|signer| signer.identity == identity && trusted(state, identity, signer.device))
@@ -215,7 +219,10 @@ pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State
         if !auth.is_verified(signer.identity, signer.device) {
             return Err(Rejection::new(
                 RejectionCode::SignatureMissing,
-                format!("no verified signature for {}::{}", signer.identity, signer.device),
+                format!(
+                    "no verified signature for {}::{}",
+                    signer.identity, signer.device
+                ),
             ));
         }
     }
@@ -230,7 +237,10 @@ pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State
             {
                 return Err(Rejection::new(
                     RejectionCode::UntrustedDevice,
-                    format!("device {} is not trusted by {}", signer.device, signer.identity),
+                    format!(
+                        "device {} is not trusted by {}",
+                        signer.device, signer.identity
+                    ),
                 ));
             }
         }
@@ -253,7 +263,15 @@ pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State
             root,
             devices,
             via_recovery,
-        } => apply_bind_identity(state, &mut next, tx, *identity, *root, devices, *via_recovery)?,
+        } => apply_bind_identity(
+            state,
+            &mut next,
+            tx,
+            *identity,
+            *root,
+            devices,
+            *via_recovery,
+        )?,
         TxBody::Lock {
             objects,
             reason,
@@ -269,7 +287,9 @@ pub fn apply(state: &State, tx: &Transaction, auth: &AuthReport) -> Result<State
             lessee,
             expires_at,
         } => apply_lease(state, &mut next, tx, *object, *lessee, *expires_at)?,
-        TxBody::Pledge { object, pledgee } => apply_pledge(state, &mut next, tx, *object, *pledgee)?,
+        TxBody::Pledge { object, pledgee } => {
+            apply_pledge(state, &mut next, tx, *object, *pledgee)?
+        }
         TxBody::Lend {
             object,
             borrower,
@@ -315,7 +335,10 @@ fn apply_issue(
     amount: Quantity,
 ) -> Result<(), Rejection> {
     let class = state.assets.get(&asset).ok_or_else(|| {
-        Rejection::new(RejectionCode::UnknownAsset, format!("asset class {asset} is not known"))
+        Rejection::new(
+            RejectionCode::UnknownAsset,
+            format!("asset class {asset} is not known"),
+        )
     })?;
     let issuer = class.issuer.ok_or_else(|| {
         Rejection::new(
@@ -373,7 +396,10 @@ fn apply_transfer(
     let mut asset: Option<AssetClassId> = None;
     for input in inputs {
         let object = state.objects.get(input).ok_or_else(|| {
-            Rejection::new(RejectionCode::ObjectNotFound, format!("object {input} does not exist"))
+            Rejection::new(
+                RejectionCode::ObjectNotFound,
+                format!("object {input} does not exist"),
+            )
         })?;
         if object.domain != state.domain {
             return Err(Rejection::new(
@@ -514,7 +540,12 @@ fn authorise_input_by_mandate(
     }
     let mut spent: Vec<Quantity> = chain
         .iter()
-        .map(|mandate| new_spent.get(&mandate.id).copied().unwrap_or(Quantity::ZERO))
+        .map(|mandate| {
+            new_spent
+                .get(&mandate.id)
+                .copied()
+                .unwrap_or(Quantity::ZERO)
+        })
         .collect();
     // Only payments that leave the owner count against the limit; change back to
     // the owner does not.
@@ -666,7 +697,10 @@ fn apply_delegate(
     }
     if let Some(parent_id) = mandate.parent {
         let parent = state.mandates.get(&parent_id).ok_or_else(|| {
-            Rejection::new(RejectionCode::MandateMissing, "parent mandate does not exist")
+            Rejection::new(
+                RejectionCode::MandateMissing,
+                "parent mandate does not exist",
+            )
         })?;
         if state.revoked_mandates.contains(&parent_id) {
             return Err(Rejection::new(
@@ -694,7 +728,9 @@ fn apply_delegate(
         })?;
     }
     next.mandates.insert(mandate.id, mandate.clone());
-    next.mandate_spent.entry(mandate.id).or_insert(Quantity::ZERO);
+    next.mandate_spent
+        .entry(mandate.id)
+        .or_insert(Quantity::ZERO);
     Ok(())
 }
 
@@ -705,9 +741,10 @@ fn apply_revoke_mandate(
     _auth: &AuthReport,
     mandate_id: uvo_types::MandateId,
 ) -> Result<(), Rejection> {
-    let mandate = state.mandates.get(&mandate_id).ok_or_else(|| {
-        Rejection::new(RejectionCode::MandateMissing, "mandate does not exist")
-    })?;
+    let mandate = state
+        .mandates
+        .get(&mandate_id)
+        .ok_or_else(|| Rejection::new(RejectionCode::MandateMissing, "mandate does not exist"))?;
     if !identity_authorised(state, mandate.principal, &tx.signers) {
         return Err(Rejection::new(
             RejectionCode::NoAuthority,
@@ -737,9 +774,10 @@ fn apply_bind_identity(
         None => {
             // Creation: the founder device must be one of the declared devices
             // and must have signed (continuity starts here, as in HIDE Create).
-            let self_authored = tx.signers.iter().any(|signer| {
-                signer.identity == identity && devices.contains(&signer.device)
-            });
+            let self_authored = tx
+                .signers
+                .iter()
+                .any(|signer| signer.identity == identity && devices.contains(&signer.device));
             if !self_authored {
                 return Err(Rejection::new(
                     RejectionCode::InvalidIdentityUpdate,
@@ -771,9 +809,9 @@ fn apply_bind_identity(
                     .any(|signer| signer.identity == identity && devices.contains(&signer.device))
             } else {
                 // Ordinary update: a currently-trusted device must have signed.
-                tx.signers.iter().any(|signer| {
-                    signer.identity == identity && existing.trusts(&signer.device)
-                })
+                tx.signers
+                    .iter()
+                    .any(|signer| signer.identity == identity && existing.trusts(&signer.device))
             };
             if !authorised {
                 return Err(Rejection::new(
@@ -813,7 +851,10 @@ fn apply_lock(
     let mut holder: Option<EntityId> = None;
     for id in objects {
         let object = state.objects.get(id).ok_or_else(|| {
-            Rejection::new(RejectionCode::ObjectNotFound, format!("object {id} does not exist"))
+            Rejection::new(
+                RejectionCode::ObjectNotFound,
+                format!("object {id} does not exist"),
+            )
         })?;
         match holder {
             None => holder = Some(object.owner),
@@ -859,9 +900,10 @@ fn apply_unlock(
     _auth: &AuthReport,
     lock_id: uvo_types::LockId,
 ) -> Result<(), Rejection> {
-    let lock = state.locks.get(&lock_id).ok_or_else(|| {
-        Rejection::new(RejectionCode::LockNotFound, "lock does not exist")
-    })?;
+    let lock = state
+        .locks
+        .get(&lock_id)
+        .ok_or_else(|| Rejection::new(RejectionCode::LockNotFound, "lock does not exist"))?;
     if !identity_authorised(state, lock.holder, &tx.signers) {
         return Err(Rejection::new(
             RejectionCode::NotLockOwner,
@@ -1143,7 +1185,12 @@ fn apply_lend(
 /// enforced, so comparing the recipient and the quantity is enough. Spending the
 /// object to anyone **other** than the lender is allowed and discharges nothing:
 /// the debt survives the object, which is what a loan means.
-fn discharge_repaid_loans(state: &State, next: &mut State, inputs: &[ObjectId], outputs: &[Output]) {
+fn discharge_repaid_loans(
+    state: &State,
+    next: &mut State,
+    inputs: &[ObjectId],
+    outputs: &[Output],
+) {
     for object_id in inputs {
         let Some(loan) = state.loans.get(object_id) else {
             continue;
@@ -1267,7 +1314,10 @@ fn resolve_destroyable<'a>(
     let mut resolved = Vec::with_capacity(objects.len());
     for id in objects {
         let object = state.objects.get(id).ok_or_else(|| {
-            Rejection::new(RejectionCode::ObjectNotFound, format!("object {id} does not exist"))
+            Rejection::new(
+                RejectionCode::ObjectNotFound,
+                format!("object {id} does not exist"),
+            )
         })?;
         if object.domain != state.domain {
             return Err(Rejection::new(
@@ -1326,7 +1376,10 @@ fn apply_burn(
     }
     let asset = asset.expect("resolved is non-empty");
     let class = state.assets.get(&asset).ok_or_else(|| {
-        Rejection::new(RejectionCode::UnknownAsset, format!("asset class {asset} is not known"))
+        Rejection::new(
+            RejectionCode::UnknownAsset,
+            format!("asset class {asset} is not known"),
+        )
     })?;
     let issuer = class.issuer.ok_or_else(|| {
         Rejection::new(
@@ -1434,7 +1487,10 @@ fn apply_redeem(
     let asset = asset.expect("resolved is non-empty");
     let owner = owner.expect("resolved is non-empty");
     let class = state.assets.get(&asset).ok_or_else(|| {
-        Rejection::new(RejectionCode::UnknownAsset, format!("asset class {asset} is not known"))
+        Rejection::new(
+            RejectionCode::UnknownAsset,
+            format!("asset class {asset} is not known"),
+        )
     })?;
     let issuer = class.issuer.ok_or_else(|| {
         Rejection::new(
@@ -1480,7 +1536,10 @@ fn resolve_leg(
     let mut asset: Option<AssetClassId> = None;
     for input in inputs {
         let object = state.objects.get(input).ok_or_else(|| {
-            Rejection::new(RejectionCode::ObjectNotFound, format!("object {input} does not exist"))
+            Rejection::new(
+                RejectionCode::ObjectNotFound,
+                format!("object {input} does not exist"),
+            )
         })?;
         if object.domain != state.domain {
             return Err(Rejection::new(

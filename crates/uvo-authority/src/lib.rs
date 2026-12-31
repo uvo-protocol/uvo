@@ -112,8 +112,12 @@ impl Decode for Recipient {
         reader.finish()?;
         match kind.ok_or(UvoError::MissingField("Recipient.kind"))? {
             0 => Ok(Recipient::Any),
-            1 => Ok(Recipient::Only(list.ok_or(UvoError::MissingField("Recipient.list"))?)),
-            2 => Ok(Recipient::Not(list.ok_or(UvoError::MissingField("Recipient.list"))?)),
+            1 => Ok(Recipient::Only(
+                list.ok_or(UvoError::MissingField("Recipient.list"))?,
+            )),
+            2 => Ok(Recipient::Not(
+                list.ok_or(UvoError::MissingField("Recipient.list"))?,
+            )),
             _ => Err(UvoError::Malformed("unknown Recipient kind")),
         }
     }
@@ -663,7 +667,10 @@ mod tests {
 
     #[test]
     fn allows_within_limit() {
-        assert_eq!(evaluate(&base_mandate(), &req(40, 10), Quantity::new(0)), Decision::Allow);
+        assert_eq!(
+            evaluate(&base_mandate(), &req(40, 10), Quantity::new(0)),
+            Decision::Allow
+        );
     }
 
     #[test]
@@ -698,7 +705,10 @@ mod tests {
         let mut child = parent.clone();
         child.limit = Some(Quantity::new(500));
         child.id = Mandate::derive_id(&child);
-        assert_eq!(check_no_amplification(&parent, &child), Err(DenyReason::LimitExceeded));
+        assert_eq!(
+            check_no_amplification(&parent, &child),
+            Err(DenyReason::LimitExceeded)
+        );
     }
 
     #[test]

@@ -299,7 +299,10 @@ mod tests {
     #[test]
     fn quantity_overflow_is_an_error_not_a_wrap() {
         let max = Quantity::new(u128::MAX);
-        assert_eq!(max.checked_add(Quantity::new(1)), Err(UvoError::QuantityOverflow));
+        assert_eq!(
+            max.checked_add(Quantity::new(1)),
+            Err(UvoError::QuantityOverflow)
+        );
     }
 
     #[test]

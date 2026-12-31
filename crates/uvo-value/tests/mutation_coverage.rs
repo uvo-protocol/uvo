@@ -17,12 +17,32 @@ fn domain(n: u8) -> DomainId {
 #[test]
 fn asset_class_id_depends_on_every_field() {
     let base = AssetClass::derive_id("TEST", 0, Some(EntityId::from_bytes([9u8; 32])), domain(3));
-    assert_ne!(base, AssetClass::derive_id("TESU", 0, Some(EntityId::from_bytes([9u8; 32])), domain(3)), "symbol");
-    assert_ne!(base, AssetClass::derive_id("TEST", 1, Some(EntityId::from_bytes([9u8; 32])), domain(3)), "decimals");
-    assert_ne!(base, AssetClass::derive_id("TEST", 0, Some(EntityId::from_bytes([8u8; 32])), domain(3)), "issuer identity");
-    assert_ne!(base, AssetClass::derive_id("TEST", 0, Some(EntityId::from_bytes([9u8; 32])), domain(4)), "domain");
+    assert_ne!(
+        base,
+        AssetClass::derive_id("TESU", 0, Some(EntityId::from_bytes([9u8; 32])), domain(3)),
+        "symbol"
+    );
+    assert_ne!(
+        base,
+        AssetClass::derive_id("TEST", 1, Some(EntityId::from_bytes([9u8; 32])), domain(3)),
+        "decimals"
+    );
+    assert_ne!(
+        base,
+        AssetClass::derive_id("TEST", 0, Some(EntityId::from_bytes([8u8; 32])), domain(3)),
+        "issuer identity"
+    );
+    assert_ne!(
+        base,
+        AssetClass::derive_id("TEST", 0, Some(EntityId::from_bytes([9u8; 32])), domain(4)),
+        "domain"
+    );
     // An absent issuer is a distinct class from one issued by identity 9.
-    assert_ne!(AssetClass::derive_id("TEST", 0, None, domain(3)), base, "issued vs unissued");
+    assert_ne!(
+        AssetClass::derive_id("TEST", 0, None, domain(3)),
+        base,
+        "issued vs unissued"
+    );
     // Known collapse, deliberate and documented here so it does not surprise a
     // reader: `derive_id` encodes an absent issuer as the all-zero bytes, so
     // `None` and `Some(EntityId::ZERO)` derive the SAME identifier. The all-zero
@@ -37,7 +57,10 @@ fn asset_class_id_depends_on_every_field() {
 #[test]
 fn asset_class_debug_names_the_symbol() {
     let class = AssetClass::new("EUR", 2, None, domain(3));
-    assert_eq!(format!("{class:?}"), format!("AssetClass(EUR {})", class.id));
+    assert_eq!(
+        format!("{class:?}"),
+        format!("AssetClass(EUR {})", class.id)
+    );
 }
 
 /// Kills the `is_spendable` mutants (`&&` -> `||`, `==` -> `!=`,
@@ -57,11 +80,21 @@ fn is_spendable_requires_unspent_and_unlocked() {
         index: 0,
     };
     assert!(base.is_spendable());
-    let spent = ValueObject { state: ObjectState::Spent, ..base.clone() };
+    let spent = ValueObject {
+        state: ObjectState::Spent,
+        ..base.clone()
+    };
     assert!(!spent.is_spendable(), "a spent object is not spendable");
-    let locked = ValueObject { lock: Some(LockId::from_bytes([6u8; 32])), ..base.clone() };
+    let locked = ValueObject {
+        lock: Some(LockId::from_bytes([6u8; 32])),
+        ..base.clone()
+    };
     assert!(!locked.is_spendable(), "a locked object is not spendable");
-    let both = ValueObject { state: ObjectState::Spent, lock: Some(LockId::from_bytes([6u8; 32])), ..base };
+    let both = ValueObject {
+        state: ObjectState::Spent,
+        lock: Some(LockId::from_bytes([6u8; 32])),
+        ..base
+    };
     assert!(!both.is_spendable());
 }
 
@@ -83,7 +116,10 @@ fn value_object_debug_names_owner_and_amount() {
     assert!(text.starts_with("ValueObject("), "{text}");
     assert!(text.contains("1000"), "{text}");
     assert!(text.contains(&format!("owner={}", object.owner)), "{text}");
-    assert!(text.contains("01010101"), "the asset id is truncated to 8 hex chars: {text}");
+    assert!(
+        text.contains("01010101"),
+        "the asset id is truncated to 8 hex chars: {text}"
+    );
 }
 
 /// Kills the `ObjectState` encode/decode mutants: unspent encodes as 0, spent as
@@ -92,9 +128,18 @@ fn value_object_debug_names_owner_and_amount() {
 fn object_state_round_trips_to_its_discriminant() {
     assert_eq!(to_canonical(&ObjectState::Unspent), vec![0]);
     assert_eq!(to_canonical(&ObjectState::Spent), vec![1]);
-    assert_eq!(from_canonical::<ObjectState>(&[0]).unwrap(), ObjectState::Unspent);
-    assert_eq!(from_canonical::<ObjectState>(&[1]).unwrap(), ObjectState::Spent);
-    assert_eq!(from_canonical::<ObjectState>(&[2]), Err(UvoError::Malformed("unknown ObjectState")));
+    assert_eq!(
+        from_canonical::<ObjectState>(&[0]).unwrap(),
+        ObjectState::Unspent
+    );
+    assert_eq!(
+        from_canonical::<ObjectState>(&[1]).unwrap(),
+        ObjectState::Spent
+    );
+    assert_eq!(
+        from_canonical::<ObjectState>(&[2]),
+        Err(UvoError::Malformed("unknown ObjectState"))
+    );
 }
 
 /// Kills mutants of `derive_object_id` that ignore a field.
@@ -107,11 +152,61 @@ fn object_id_depends_on_every_field() {
         TxId::from_bytes([4u8; 32]),
         0,
     );
-    assert_ne!(base, derive_object_id(AssetClassId::from_bytes([9u8; 32]), Quantity::new(10), EntityId::from_bytes([2u8; 32]), TxId::from_bytes([4u8; 32]), 0), "asset");
-    assert_ne!(base, derive_object_id(AssetClassId::from_bytes([1u8; 32]), Quantity::new(11), EntityId::from_bytes([2u8; 32]), TxId::from_bytes([4u8; 32]), 0), "amount");
-    assert_ne!(base, derive_object_id(AssetClassId::from_bytes([1u8; 32]), Quantity::new(10), EntityId::from_bytes([3u8; 32]), TxId::from_bytes([4u8; 32]), 0), "owner");
-    assert_ne!(base, derive_object_id(AssetClassId::from_bytes([1u8; 32]), Quantity::new(10), EntityId::from_bytes([2u8; 32]), TxId::from_bytes([5u8; 32]), 0), "creating transaction");
-    assert_ne!(base, derive_object_id(AssetClassId::from_bytes([1u8; 32]), Quantity::new(10), EntityId::from_bytes([2u8; 32]), TxId::from_bytes([4u8; 32]), 1), "index");
+    assert_ne!(
+        base,
+        derive_object_id(
+            AssetClassId::from_bytes([9u8; 32]),
+            Quantity::new(10),
+            EntityId::from_bytes([2u8; 32]),
+            TxId::from_bytes([4u8; 32]),
+            0
+        ),
+        "asset"
+    );
+    assert_ne!(
+        base,
+        derive_object_id(
+            AssetClassId::from_bytes([1u8; 32]),
+            Quantity::new(11),
+            EntityId::from_bytes([2u8; 32]),
+            TxId::from_bytes([4u8; 32]),
+            0
+        ),
+        "amount"
+    );
+    assert_ne!(
+        base,
+        derive_object_id(
+            AssetClassId::from_bytes([1u8; 32]),
+            Quantity::new(10),
+            EntityId::from_bytes([3u8; 32]),
+            TxId::from_bytes([4u8; 32]),
+            0
+        ),
+        "owner"
+    );
+    assert_ne!(
+        base,
+        derive_object_id(
+            AssetClassId::from_bytes([1u8; 32]),
+            Quantity::new(10),
+            EntityId::from_bytes([2u8; 32]),
+            TxId::from_bytes([5u8; 32]),
+            0
+        ),
+        "creating transaction"
+    );
+    assert_ne!(
+        base,
+        derive_object_id(
+            AssetClassId::from_bytes([1u8; 32]),
+            Quantity::new(10),
+            EntityId::from_bytes([2u8; 32]),
+            TxId::from_bytes([4u8; 32]),
+            1
+        ),
+        "index"
+    );
 }
 
 /// Kills the `index > u32::MAX` guard in `ValueObject::decode`: an object index
@@ -136,8 +231,15 @@ fn a_value_object_index_beyond_u32_is_refused() {
     // Replace the single-byte index (`0x1a ff ff ff ff` is the 4-byte form of
     // u32::MAX) with the 8-byte form `0x1b 00 00 00 01 00 00 00 00` (2^32).
     let n = widened.len();
-    assert_eq!(&widened[n - 5..], &[0x1a, 0xff, 0xff, 0xff, 0xff], "index is the last field");
+    assert_eq!(
+        &widened[n - 5..],
+        &[0x1a, 0xff, 0xff, 0xff, 0xff],
+        "index is the last field"
+    );
     widened.truncate(n - 5);
     widened.extend_from_slice(&[0x1b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00]);
-    assert_eq!(from_canonical::<ValueObject>(&widened), Err(UvoError::Malformed("object index out of range")));
+    assert_eq!(
+        from_canonical::<ValueObject>(&widened),
+        Err(UvoError::Malformed("object index out of range"))
+    );
 }

@@ -64,8 +64,8 @@ pub mod stream;
 pub mod sync;
 
 pub use auth::{
-    derive_identity_root, derive_session, identity_root_of, AuthenticatedPeer, Authenticator,
-    AuthResponse, Challenge, HandshakeMessage, NodeId, PeerIdentity, Proof,
+    derive_identity_root, derive_session, identity_root_of, AuthResponse, AuthenticatedPeer,
+    Authenticator, Challenge, HandshakeMessage, NodeId, PeerIdentity, Proof,
 };
 pub use discovery::{PeerDirectory, PeerRecord, SignedDirectory};
 pub use frame::{encode, Frame, MAX_FRAME_BYTES, MAX_FRAME_DEPTH, MAX_FRAME_ITEMS};

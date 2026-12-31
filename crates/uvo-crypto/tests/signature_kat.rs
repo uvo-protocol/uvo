@@ -249,7 +249,7 @@ const KAT_SIGNATURE_HEX: &str = concat!(
 /// Decode lowercase hex into bytes. Panics on a bad pair, which can only be a
 /// corrupt KAT in this file rather than an external input.
 fn from_hex(text: &str) -> Vec<u8> {
-    assert!(text.len() % 2 == 0, "hex length is even");
+    assert!(text.len().is_multiple_of(2), "hex length is even");
     (0..text.len() / 2)
         .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).expect("hex pair"))
         .collect()
@@ -413,7 +413,12 @@ fn a_changed_public_key_is_refused() {
     other_seed[0] ^= 0x01;
     let other = Device::from_seed(&other_seed).expect("the modified seed is still 32 bytes");
     assert!(
-        verify_tx(&other.verifying().to_bytes(), Hash32(KAT_MESSAGE), &signature).is_err(),
+        verify_tx(
+            &other.verifying().to_bytes(),
+            Hash32(KAT_MESSAGE),
+            &signature
+        )
+        .is_err(),
         "the frozen signature must not verify under a different device's key"
     );
 }

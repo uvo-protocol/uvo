@@ -195,7 +195,9 @@ pub fn class_net(entries: &[JournalEntry], class: AssetClassId) -> Result<i128, 
     let mut net: i128 = 0;
     for entry in entries {
         if entry.account.class == class {
-            net = net.checked_add(entry.delta).ok_or(AccountingError::DeltaOverflow)?;
+            net = net
+                .checked_add(entry.delta)
+                .ok_or(AccountingError::DeltaOverflow)?;
         }
     }
     Ok(net)
@@ -248,7 +250,10 @@ mod tests {
 
     #[test]
     fn assert_balanced_rejects_a_nonzero_net() {
-        let entries = [entry(2, AccountKind::Asset, 100), entry(1, AccountKind::Liability, -99)];
+        let entries = [
+            entry(2, AccountKind::Asset, 100),
+            entry(1, AccountKind::Liability, -99),
+        ];
         assert_eq!(class_net(&entries, class()), Ok(1));
         assert_eq!(
             assert_balanced(&entries, class()),

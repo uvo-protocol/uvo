@@ -64,7 +64,10 @@ fn a_signer_that_is_not_a_device_can_sign_every_entry_point() {
     let device = Device::from_seed(&seed).expect("valid seed");
 
     // Same secret, two different signer types: same public half, same identity.
-    assert_eq!(wrapped.verifying().to_bytes(), device.verifying().to_bytes());
+    assert_eq!(
+        wrapped.verifying().to_bytes(),
+        device.verifying().to_bytes()
+    );
     assert_eq!(DeviceSigner::id(&wrapped), device.id());
 
     // The two crate-level entry points take the abstraction, and what they
@@ -85,8 +88,12 @@ fn a_signer_that_is_not_a_device_can_sign_every_entry_point() {
     .expect("a wrapped signer's mandate signature verifies");
 
     // A concrete `Device` reaches the same two entry points unchanged.
-    verify_tx(&device.verifying().to_bytes(), tx_id, &sign_tx(&device, tx_id).bytes)
-        .expect("a concrete device still signs through the same entry points");
+    verify_tx(
+        &device.verifying().to_bytes(),
+        tx_id,
+        &sign_tx(&device, tx_id).bytes,
+    )
+    .expect("a concrete device still signs through the same entry points");
 }
 
 /// The signature carries both halves, and the verifier is sensitive to the whole

@@ -153,9 +153,9 @@ impl fmt::Display for Refusal {
                     "R-1 unauthenticated: no peer has completed the challenge-response; \
                      the message claimed {claimed}"
                 ),
-                None => f.write_str(
-                    "R-1 unauthenticated: no peer has completed the challenge-response",
-                ),
+                None => {
+                    f.write_str("R-1 unauthenticated: no peer has completed the challenge-response")
+                }
             },
             Refusal::R2OneHalfSuite { defect } => match defect {
                 SuiteDefect::Ed25519Only => f.write_str(

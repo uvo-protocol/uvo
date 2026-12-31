@@ -480,7 +480,12 @@ fn the_display_impls_render_their_text() {
         "the audit log already exists: some/log.bin"
     );
     assert_eq!(
-        format!("{}", AuditError::Io { op: "append the audit entry" }),
+        format!(
+            "{}",
+            AuditError::Io {
+                op: "append the audit entry"
+            }
+        ),
         "cannot append the audit entry"
     );
 

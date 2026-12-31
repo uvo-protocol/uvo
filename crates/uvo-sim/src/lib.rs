@@ -821,7 +821,6 @@ impl Driver {
             }
         }
     }
-
 }
 
 // ---------------------------------------------------------------------------
@@ -1783,11 +1782,23 @@ mod tests {
             .next()
             .expect("an object exists");
         assert_eq!(
-            driver.state.objects.get(&object).expect("object").amount.value(),
+            driver
+                .state
+                .objects
+                .get(&object)
+                .expect("object")
+                .amount
+                .value(),
             500
         );
         driver
-            .record(2, TxBody::Burn { objects: vec![object] }, issuer_signs())
+            .record(
+                2,
+                TxBody::Burn {
+                    objects: vec![object],
+                },
+                issuer_signs(),
+            )
             .expect("burn applies");
         assert_eq!(driver.burned.get(&c1), Some(&500));
         assert_eq!(driver.burned.get(&c2), None);

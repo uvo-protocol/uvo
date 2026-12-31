@@ -68,7 +68,7 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     }
     message.extend_from_slice(&bit_len.to_be_bytes());
 
-    for block in message.chunks_exact(64) {
+    for block in message.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for (i, word) in w.iter_mut().take(16).enumerate() {
             *word = u32::from_be_bytes([
@@ -241,7 +241,7 @@ impl SplitMix64 {
 
     fn bytes32(&mut self) -> [u8; 32] {
         let mut out = [0u8; 32];
-        for chunk in out.chunks_exact_mut(8) {
+        for chunk in out.as_chunks_mut::<8>().0 {
             chunk.copy_from_slice(&self.next_u64().to_be_bytes());
         }
         out
@@ -366,7 +366,7 @@ fn permissions_for(rng: &mut SplitMix64, i: u32) -> Vec<Permission> {
     ];
     // Ascending, duplicate-free subsets: every bit set on a third of the
     // draws, plus the empty set and the full set as fixed cases.
-    if i % 32 == 0 {
+    if i.is_multiple_of(32) {
         return Vec::new();
     }
     if i % 32 == 1 {
@@ -374,7 +374,7 @@ fn permissions_for(rng: &mut SplitMix64, i: u32) -> Vec<Permission> {
     }
     ALL.iter()
         .copied()
-        .filter(|_| rng.next_u64() % 3 == 0)
+        .filter(|_| rng.next_u64().is_multiple_of(3))
         .collect()
 }
 
@@ -397,23 +397,27 @@ fn mandate_for(rng: &mut SplitMix64, i: u32) -> Mandate {
         principal: rng.entity(),
         delegate: rng.entity(),
         permissions: permissions_for(rng, i),
-        limit: if i % 3 == 0 {
+        limit: if i.is_multiple_of(3) {
             None
         } else {
             Some(Quantity::new(amount_for(rng, i)))
         },
-        asset: if i % 4 == 0 { None } else { Some(rng.asset()) },
+        asset: if i.is_multiple_of(4) {
+            None
+        } else {
+            Some(rng.asset())
+        },
         domain: rng.domain(),
         recipients: recipient_for(rng, i),
         valid_from: nonce_for(rng, i),
-        expires_at: if i % 3 == 0 {
+        expires_at: if i.is_multiple_of(3) {
             None
         } else {
             Some(nonce_for(rng, i))
         },
         nonce: nonce_for(rng, i),
-        delegatable: i % 2 == 0,
-        parent: if i % 5 == 0 {
+        delegatable: i.is_multiple_of(2),
+        parent: if i.is_multiple_of(5) {
             None
         } else {
             Some(MandateId::from_bytes(rng.bytes32()))
@@ -789,7 +793,6 @@ fn signers_for(rng: &mut SplitMix64, count: u64) -> Vec<SignerRef> {
 /// One transaction body per instruction kind, field values drawn from the
 /// deterministic generator so every variant is compared over varied content.
 fn transaction_for(rng: &mut SplitMix64, kind: u64, i: u32) -> Transaction {
-    let mut rng = rng;
     let body = match kind {
         0 => TxBody::Issue {
             asset: rng.asset(),
@@ -812,29 +815,29 @@ fn transaction_for(rng: &mut SplitMix64, kind: u64, i: u32) -> Transaction {
             },
         },
         2 => TxBody::Delegate {
-            mandate: mandate_for(&mut rng, i),
+            mandate: mandate_for(rng, i),
         },
         3 => TxBody::RevokeMandate {
             mandate: MandateId::from_bytes(rng.bytes32()),
-            reason: if i % 3 == 0 {
+            reason: if i.is_multiple_of(3) {
                 None
             } else {
-                Some(reason_for(&mut rng, i))
+                Some(reason_for(rng, i))
             },
         },
         4 => TxBody::BindIdentity {
             identity: rng.entity(),
             root: rng.hash32(),
             devices: (0..(i % 4)).map(|_| rng.device()).collect(),
-            via_recovery: i % 2 == 0,
+            via_recovery: i.is_multiple_of(2),
         },
         5 => TxBody::Lock {
             objects: (0..(1 + i % 3)).map(|_| rng.object()).collect(),
-            reason: reason_for(&mut rng, i),
-            expires_at: if i % 3 == 0 {
+            reason: reason_for(rng, i),
+            expires_at: if i.is_multiple_of(3) {
                 None
             } else {
-                Some(nonce_for(&mut rng, i))
+                Some(nonce_for(rng, i))
             },
         },
         6 => TxBody::Unlock {
@@ -859,14 +862,14 @@ fn transaction_for(rng: &mut SplitMix64, kind: u64, i: u32) -> Transaction {
                     })
                     .collect(),
             };
-            let leg_a = leg(&mut rng, i);
-            let leg_b = leg(&mut rng, i + 1);
+            let leg_a = leg(rng, i);
+            let leg_b = leg(rng, i + 1);
             TxBody::Exchange { leg_a, leg_b }
         }
         11 => TxBody::Lease {
             object: rng.object(),
             lessee: rng.entity(),
-            expires_at: nonce_for(&mut rng, i),
+            expires_at: nonce_for(rng, i),
         },
         12 => TxBody::Pledge {
             object: rng.object(),
@@ -875,7 +878,7 @@ fn transaction_for(rng: &mut SplitMix64, kind: u64, i: u32) -> Transaction {
         13 => TxBody::Lend {
             object: rng.object(),
             borrower: rng.entity(),
-            due: nonce_for(&mut rng, i),
+            due: nonce_for(rng, i),
         },
         14 => TxBody::Attest {
             attester: rng.entity(),
@@ -889,10 +892,10 @@ fn transaction_for(rng: &mut SplitMix64, kind: u64, i: u32) -> Transaction {
     Transaction {
         domain: rng.domain(),
         chain: ChainId::from_bytes(rng.bytes32()),
-        timestamp: nonce_for(&mut rng, i.wrapping_mul(7)),
-        nonce: nonce_for(&mut rng, i),
+        timestamp: nonce_for(rng, i.wrapping_mul(7)),
+        nonce: nonce_for(rng, i),
         body,
-        signers: signers_for(&mut rng, (i % 3) as u64),
+        signers: signers_for(rng, (i % 3) as u64),
     }
 }
 

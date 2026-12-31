@@ -423,18 +423,18 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
             .unwrap_or(&name)
             .to_owned();
         let decimals = asset.get("decimals").and_then(Value::as_u64).unwrap_or(0) as u8;
-        let issuer = match asset.get("issuer").and_then(Value::as_str) {
-            Some(entity_name) => Some(entity_of(entity_name)),
-            None => None,
-        };
+        let issuer = asset.get("issuer").and_then(Value::as_str).map(entity_of);
         let class = AssetClass::new(&symbol, decimals, issuer, domain);
         ctx.assets.insert(name, class.id);
         state.register_asset(class);
     }
 
+    /// The outputs an earlier op created, by the op's id: the asset, each
+    /// output's amount and owner, and the transaction that created them.
+    type CreatedOutputs = BTreeMap<String, (AssetClassId, Vec<(Quantity, EntityId)>, TxId)>;
+
     // Track created outputs so later operations can reference them.
-    let mut refs: BTreeMap<String, (AssetClassId, Vec<(Quantity, EntityId)>, TxId)> =
-        BTreeMap::new();
+    let mut refs: CreatedOutputs = BTreeMap::new();
     // Track recorded attestations so a `prove` op can reference one by the op
     // that recorded it, instead of embedding a hash in the scenario.
     let mut attested: BTreeMap<String, Hash32> = BTreeMap::new();
@@ -450,7 +450,7 @@ fn run_scenario(root: &Value) -> (bool, Vec<Value>) {
     /// resolution and the `transfer` output resolution.
     fn build_exchange_leg(
         leg: &Value,
-        refs: &BTreeMap<String, (AssetClassId, Vec<(Quantity, EntityId)>, TxId)>,
+        refs: &CreatedOutputs,
         ctx: &mut Ctx,
     ) -> Result<Leg, String> {
         let mut inputs = Vec::new();

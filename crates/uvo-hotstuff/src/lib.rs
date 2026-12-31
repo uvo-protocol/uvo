@@ -391,10 +391,7 @@ impl ChainStore {
             .map(|held| held.height)
             .ok_or(HotStuffError::UnknownBlock { block })?;
         let entry = self.votes.entry((height, validator)).or_default();
-        if !self.byzantine.contains(&validator)
-            && !entry.is_empty()
-            && !entry.contains(&block)
-        {
+        if !self.byzantine.contains(&validator) && !entry.is_empty() && !entry.contains(&block) {
             return Err(HotStuffError::Equivocation {
                 voter: voter_id(validator),
                 height,
@@ -706,7 +703,11 @@ mod tests {
         vote_range(&mut store, 0, 2, digest);
 
         let qc = store.certify(digest).expect("three voters are a quorum");
-        assert_eq!(qc.signers_count(), 3, "a quorum certificate holds every signer");
+        assert_eq!(
+            qc.signers_count(),
+            3,
+            "a quorum certificate holds every signer"
+        );
         assert_eq!(qc.signers, vec![voter_id(0), voter_id(1), voter_id(2)]);
         assert!(
             qc.reaches_quorum(&set),
@@ -732,7 +733,11 @@ mod tests {
         let set = ValidatorSet::new(4).expect("n = 4");
 
         assert_eq!(set.voter(0), Some(voter_id(0)));
-        assert_eq!(set.voter(3), Some(voter_id(3)), "index n - 1 is a validator");
+        assert_eq!(
+            set.voter(3),
+            Some(voter_id(3)),
+            "index n - 1 is a validator"
+        );
         assert_eq!(set.voter(4), None, "index n is outside the set");
         assert_eq!(set.voter(usize::MAX), None);
 
@@ -760,7 +765,11 @@ mod tests {
         assert_eq!(store.children(root_digest), vec![child_digest]);
         assert_eq!(store.children(child_digest), Vec::<Hash32>::new());
         assert_eq!(store.block(child_digest).map(|held| held.height), Some(2));
-        assert_eq!(store.block(payload(9)), None, "an unknown digest has no block");
+        assert_eq!(
+            store.block(payload(9)),
+            None,
+            "an unknown digest has no block"
+        );
 
         // A certificate exists only where one was formed.
         assert!(store.qc(root_digest).is_none());
@@ -805,7 +814,10 @@ mod tests {
             !store.is_committed(root_digest),
             "an uncertified block is not the root of a certified chain"
         );
-        assert!(!store.is_committed(child_digest), "a 2-chain is not a 3-chain");
+        assert!(
+            !store.is_committed(child_digest),
+            "a 2-chain is not a 3-chain"
+        );
         assert!(!store.is_committed(grandchild_digest));
         assert!(store.commit_rule().is_none());
     }
@@ -848,7 +860,11 @@ mod tests {
         // the greater digest must.
         assert!(store.is_committed(first[0]));
         assert!(store.is_committed(second[0]));
-        let expected = if first[0] > second[0] { first[0] } else { second[0] };
+        let expected = if first[0] > second[0] {
+            first[0]
+        } else {
+            second[0]
+        };
         let committed = store.commit_rule().expect("both chains commit something");
         assert_eq!(committed.block, expected, "the greater digest wins the tie");
         assert_eq!(committed.height, 1);
@@ -896,8 +912,14 @@ mod tests {
         assert!(store.is_committed(short));
         assert!(store.is_committed(mid));
         assert!(store.is_committed(tall));
-        assert!(tall > short, "fixture: the tallest root sorts after the shortest");
-        assert!(mid > tall, "fixture: the middle chain sorts after the tallest");
+        assert!(
+            tall > short,
+            "fixture: the tallest root sorts after the shortest"
+        );
+        assert!(
+            mid > tall,
+            "fixture: the middle chain sorts after the tallest"
+        );
 
         let committed = store.commit_rule().expect("a 3-chain commits");
         assert_eq!(

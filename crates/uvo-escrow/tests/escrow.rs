@@ -399,7 +399,11 @@ fn an_escrow_id_renders_as_its_lower_case_hex() {
     let id = escrow.id();
 
     let expected: String = id.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
-    assert_eq!(id.to_hex(), expected, "to_hex is exactly the lower-case hex");
+    assert_eq!(
+        id.to_hex(),
+        expected,
+        "to_hex is exactly the lower-case hex"
+    );
     assert_eq!(id.to_hex().len(), 64, "a hash renders as 64 hex characters");
     assert_eq!(id.to_string(), expected, "Display is the hex form");
     assert_eq!(
@@ -421,7 +425,11 @@ fn the_escrow_reports_the_parameters_it_opened_with() {
     assert_eq!(escrow.payer(), eid(2));
     assert_eq!(escrow.payee(), eid(3));
     assert_eq!(escrow.arbiter(), eid(4));
-    assert_eq!(escrow.opened_at(), 5, "the opening tick is the one asked for");
+    assert_eq!(
+        escrow.opened_at(),
+        5,
+        "the opening tick is the one asked for"
+    );
     assert_eq!(escrow.deadline(), 100, "the deadline is the one asked for");
 }
 
@@ -467,7 +475,11 @@ fn expire_is_allowed_at_the_deadline_and_refused_before_it() {
     ctx.submit(plan.transactions());
 
     let returned = ctx.state.objects.get(&object).expect("object exists");
-    assert_eq!(returned.owner, eid(2), "an expiry returns the object to the payer");
+    assert_eq!(
+        returned.owner,
+        eid(2),
+        "an expiry returns the object to the payer"
+    );
     assert_eq!(returned.state, ObjectState::Unspent);
     assert!(returned.lock.is_none(), "the hold is released on an expiry");
     assert_eq!(escrow.status(&ctx.state), EscrowStatus::Closed);
@@ -538,7 +550,11 @@ fn submit_returns_every_leg_and_verify_refuses_a_drifted_state() {
     let (escrow, _object) = open_escrow(&mut ctx);
 
     let plan = escrow.release(&ctx.state, eid(4), 50).expect("release");
-    assert_eq!(plan.transactions().len(), 2, "a release unlocks, then transfers");
+    assert_eq!(
+        plan.transactions().len(),
+        2,
+        "a release unlocks, then transfers"
+    );
     let legs = plan.submit(&ctx.state).expect("the plan re-verifies");
     let ids: Vec<_> = legs.iter().map(|tx| tx.id()).collect();
     let planned: Vec<_> = plan.transactions().iter().map(|tx| tx.id()).collect();

@@ -50,7 +50,11 @@ fn base_tx() -> Transaction {
         chain: ChainId::from_bytes([1u8; 32]),
         timestamp: 7,
         nonce: 1,
-        body: TxBody::Issue { asset: asset(2), to: eid(3), amount: Quantity::new(1000) },
+        body: TxBody::Issue {
+            asset: asset(2),
+            to: eid(3),
+            amount: Quantity::new(1000),
+        },
         signers: vec![],
     }
 }
@@ -82,13 +86,19 @@ fn every_instruction_round_trips() {
         assert_eq!(bytes, vec![discriminant]);
         assert_eq!(from_canonical::<Instruction>(&bytes).unwrap(), instruction);
     }
-    assert_eq!(from_canonical::<Instruction>(&[16]), Err(UvoError::Malformed("unknown Instruction")));
+    assert_eq!(
+        from_canonical::<Instruction>(&[16]),
+        Err(UvoError::Malformed("unknown Instruction"))
+    );
 }
 
 /// Kills the `Output` codec mutants.
 #[test]
 fn an_output_round_trips() {
-    let output = Output { to: eid(3), amount: Quantity::new(42) };
+    let output = Output {
+        to: eid(3),
+        amount: Quantity::new(42),
+    };
     let bytes = to_canonical(&output);
     let back: Output = from_canonical(&bytes).unwrap();
     assert_eq!(back, output);
@@ -100,14 +110,24 @@ fn an_output_round_trips() {
 #[test]
 fn every_tx_body_variant_round_trips() {
     let bodies = vec![
-        TxBody::Issue { asset: asset(2), to: eid(3), amount: Quantity::new(5) },
+        TxBody::Issue {
+            asset: asset(2),
+            to: eid(3),
+            amount: Quantity::new(5),
+        },
         TxBody::Transfer {
             inputs: vec![ObjectId::from_bytes([1u8; 32])],
-            outputs: vec![Output { to: eid(4), amount: Quantity::new(5) }],
+            outputs: vec![Output {
+                to: eid(4),
+                amount: Quantity::new(5),
+            }],
             memo: Some("memo".to_owned()),
         },
         TxBody::Delegate { mandate: mandate() },
-        TxBody::RevokeMandate { mandate: MandateId::from_bytes([6u8; 32]), reason: Some("why".to_owned()) },
+        TxBody::RevokeMandate {
+            mandate: MandateId::from_bytes([6u8; 32]),
+            reason: Some("why".to_owned()),
+        },
         TxBody::BindIdentity {
             identity: eid(1),
             root: Hash32::from_bytes([2u8; 32]),
@@ -119,20 +139,35 @@ fn every_tx_body_variant_round_trips() {
             reason: "escrow".to_owned(),
             expires_at: Some(999),
         },
-        TxBody::Unlock { lock: LockId::from_bytes([5u8; 32]) },
-        TxBody::Burn {
-            objects: vec![ObjectId::from_bytes([7u8; 32]), ObjectId::from_bytes([8u8; 32])],
+        TxBody::Unlock {
+            lock: LockId::from_bytes([5u8; 32]),
         },
-        TxBody::Consume { objects: vec![ObjectId::from_bytes([9u8; 32])] },
-        TxBody::Redeem { objects: vec![ObjectId::from_bytes([10u8; 32])] },
+        TxBody::Burn {
+            objects: vec![
+                ObjectId::from_bytes([7u8; 32]),
+                ObjectId::from_bytes([8u8; 32]),
+            ],
+        },
+        TxBody::Consume {
+            objects: vec![ObjectId::from_bytes([9u8; 32])],
+        },
+        TxBody::Redeem {
+            objects: vec![ObjectId::from_bytes([10u8; 32])],
+        },
         TxBody::Exchange {
             leg_a: Leg {
                 inputs: vec![ObjectId::from_bytes([11u8; 32])],
-                outputs: vec![Output { to: eid(5), amount: Quantity::new(5) }],
+                outputs: vec![Output {
+                    to: eid(5),
+                    amount: Quantity::new(5),
+                }],
             },
             leg_b: Leg {
                 inputs: vec![ObjectId::from_bytes([12u8; 32])],
-                outputs: vec![Output { to: eid(6), amount: Quantity::new(5) }],
+                outputs: vec![Output {
+                    to: eid(6),
+                    amount: Quantity::new(5),
+                }],
             },
         },
         TxBody::Lease {
@@ -185,22 +220,35 @@ fn the_transaction_id_binds_every_field() {
     changed.nonce = 2;
     assert_ne!(base.id(), changed.id(), "nonce");
     let mut changed = base.clone();
-    changed.body = TxBody::Issue { asset: asset(2), to: eid(3), amount: Quantity::new(1001) };
+    changed.body = TxBody::Issue {
+        asset: asset(2),
+        to: eid(3),
+        amount: Quantity::new(1001),
+    };
     assert_ne!(base.id(), changed.id(), "body");
     let mut changed = base.clone();
-    changed.signers = vec![uvo_transaction::SignerRef { identity: eid(1), device: DeviceId::from_bytes([1u8; 32]) }];
+    changed.signers = vec![uvo_transaction::SignerRef {
+        identity: eid(1),
+        device: DeviceId::from_bytes([1u8; 32]),
+    }];
     assert_ne!(base.id(), changed.id(), "signers");
     // Deterministic.
     assert_eq!(base.id(), base.clone().id());
     // A known anchor: the id is the SHA-256 of the canonical body.
-    assert_eq!(base.id(), TxId::from_hash(uvo_crypto::sha256(&to_canonical(&base))));
+    assert_eq!(
+        base.id(),
+        TxId::from_hash(uvo_crypto::sha256(&to_canonical(&base)))
+    );
 }
 
 /// Kills a `Transaction` codec mutant that drops a field.
 #[test]
 fn a_transaction_round_trips() {
     let mut tx = base_tx();
-    tx.signers = vec![uvo_transaction::SignerRef { identity: eid(1), device: DeviceId::from_bytes([1u8; 32]) }];
+    tx.signers = vec![uvo_transaction::SignerRef {
+        identity: eid(1),
+        device: DeviceId::from_bytes([1u8; 32]),
+    }];
     let back = from_canonical::<Transaction>(&to_canonical(&tx)).unwrap();
     assert_eq!(back, tx);
     assert_eq!(back.signers, tx.signers);
@@ -212,10 +260,19 @@ fn a_signed_transaction_round_trips() {
     let signature = TxSignature {
         identity: eid(1),
         device: DeviceId::from_bytes([2u8; 32]),
-        signature: Signature { algorithm: SUITE_HYBRID_ED25519_ML_DSA_65, bytes: vec![9, 9, 9] },
+        signature: Signature {
+            algorithm: SUITE_HYBRID_ED25519_ML_DSA_65,
+            bytes: vec![9, 9, 9],
+        },
     };
-    let signed = SignedTransaction { tx: base_tx(), signatures: vec![signature.clone()] };
+    let signed = SignedTransaction {
+        tx: base_tx(),
+        signatures: vec![signature.clone()],
+    };
     let back: SignedTransaction = from_canonical(&to_canonical(&signed)).unwrap();
     assert_eq!(back, signed);
-    assert_eq!(back.signatures[0].signature.algorithm, SUITE_HYBRID_ED25519_ML_DSA_65);
+    assert_eq!(
+        back.signatures[0].signature.algorithm,
+        SUITE_HYBRID_ED25519_ML_DSA_65
+    );
 }

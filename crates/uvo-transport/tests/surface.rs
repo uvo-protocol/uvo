@@ -161,7 +161,10 @@ fn a_node_identity_encodes_as_one_byte_string() {
 
     // A byte string of the wrong length is a decode error, not a truncated value.
     assert!(from_canonical::<NodeId>(&[0x58, 0x1f]).is_err());
-    assert!(from_canonical::<NodeId>(&[0x58, 0x20]).is_err(), "no payload");
+    assert!(
+        from_canonical::<NodeId>(&[0x58, 0x20]).is_err(),
+        "no payload"
+    );
 }
 
 /// The class this kills: `to_hex` returning an empty or fixed string, and the two
@@ -206,7 +209,10 @@ fn a_challenge_binds_its_session_to_its_nonce() {
 /// proof names WHICH half, and a complete hybrid proof names nothing.
 #[test]
 fn a_half_proof_names_its_defect() {
-    assert_eq!(Proof::Ed25519Only(vec![0; 64]).defect(), Some(SuiteDefect::Ed25519Only));
+    assert_eq!(
+        Proof::Ed25519Only(vec![0; 64]).defect(),
+        Some(SuiteDefect::Ed25519Only)
+    );
     assert_eq!(
         Proof::MlDsa65Only(vec![0; 3309]).defect(),
         Some(SuiteDefect::MlDsa65Only)
@@ -271,23 +277,23 @@ fn a_frame_reports_its_own_bytes() {
 #[test]
 fn the_scanner_accepts_every_shortest_integer_form() {
     for bytes in [
-        vec![0x00u8],                     // 0, inline
-        vec![0x17],                       // 23, the largest inline
-        vec![0x18, 0x18],                 // 24, the smallest 1-byte form
-        vec![0x18, 0xff],                 // 255
-        vec![0x19, 0x01, 0x00],           // 256, the smallest 2-byte form
-        vec![0x19, 0xff, 0xff],           // 65535
+        vec![0x00u8],                       // 0, inline
+        vec![0x17],                         // 23, the largest inline
+        vec![0x18, 0x18],                   // 24, the smallest 1-byte form
+        vec![0x18, 0xff],                   // 255
+        vec![0x19, 0x01, 0x00],             // 256, the smallest 2-byte form
+        vec![0x19, 0xff, 0xff],             // 65535
         vec![0x1a, 0x00, 0x01, 0x00, 0x00], // 65536
         vec![0x1b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00],
-        vec![0xf4],                       // false
-        vec![0xf5],                       // true
-        vec![0xf6],                       // null
-        vec![0x40],                       // empty byte string
-        vec![0x80],                       // empty array
-        vec![0xa0],                       // empty map
-        vec![0x43, 1, 2, 3],              // a 3-byte string
-        vec![0x82, 0x01, 0x02],           // a 2-item array
-        vec![0xa1, 0x01, 0x02],           // a 1-pair map
+        vec![0xf4],             // false
+        vec![0xf5],             // true
+        vec![0xf6],             // null
+        vec![0x40],             // empty byte string
+        vec![0x80],             // empty array
+        vec![0xa0],             // empty map
+        vec![0x43, 1, 2, 3],    // a 3-byte string
+        vec![0x82, 0x01, 0x02], // a 2-item array
+        vec![0xa1, 0x01, 0x02], // a 1-pair map
     ] {
         assert!(
             frame::validate(&bytes).is_ok(),
@@ -302,7 +308,12 @@ fn the_scanner_accepts_every_shortest_integer_form() {
 #[test]
 fn the_scanner_refuses_each_malformed_form_apart() {
     // Non-shortest integers: a value that fits in fewer bytes than it used.
-    for bytes in [vec![0x18u8, 0x17], vec![0x19, 0x00, 0xff], vec![0x1a, 0x00, 0x00, 0xff, 0xff], vec![0x1b, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]] {
+    for bytes in [
+        vec![0x18u8, 0x17],
+        vec![0x19, 0x00, 0xff],
+        vec![0x1a, 0x00, 0x00, 0xff, 0xff],
+        vec![0x1b, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff],
+    ] {
         match frame::validate(&bytes) {
             Err(Refusal::R5CodecRefused { reason, .. }) => {
                 assert_eq!(reason, "non-shortest integer encoding", "{bytes:02x?}")
@@ -313,7 +324,9 @@ fn the_scanner_refuses_each_malformed_form_apart() {
 
     // Reserved additional information (28..=30) and the indefinite-length head.
     match frame::validate(&[0x1c]) {
-        Err(Refusal::R5CodecRefused { reason, .. }) => assert_eq!(reason, "reserved additional information"),
+        Err(Refusal::R5CodecRefused { reason, .. }) => {
+            assert_eq!(reason, "reserved additional information")
+        }
         other => panic!("0x1c: {other:?}"),
     }
     match frame::validate(&[0x1f]) {
@@ -331,10 +344,7 @@ fn the_scanner_refuses_each_malformed_form_apart() {
     // float whose argument is short enough is caught by the SHORTEST-FORM rule
     // first, so the value here has to be one a 4-byte argument is the shortest
     // form of (`0xf9` with a small payload is "non-shortest", not a float).
-    for bytes in [
-        vec![0xfau8, 0x00, 0x01, 0x00, 0x00],
-        vec![0xf7],
-    ] {
+    for bytes in [vec![0xfau8, 0x00, 0x01, 0x00, 0x00], vec![0xf7]] {
         match frame::validate(&bytes) {
             Err(Refusal::R5CodecRefused { reason, .. }) => {
                 assert_eq!(reason, "floats and unsupported simple values are forbidden")
@@ -390,7 +400,11 @@ fn the_depth_bound_is_a_boundary() {
         "depth {MAX_FRAME_DEPTH} must be accepted"
     );
     match frame::validate(&nested_arrays(MAX_FRAME_DEPTH + 1)) {
-        Err(Refusal::R6ResourceBound { bound, limit, found }) => {
+        Err(Refusal::R6ResourceBound {
+            bound,
+            limit,
+            found,
+        }) => {
             assert_eq!(bound, Bound::Depth);
             assert_eq!(limit, MAX_FRAME_DEPTH as u64);
             assert_eq!(found, (MAX_FRAME_DEPTH + 1) as u64);
@@ -412,7 +426,11 @@ fn the_declared_length_bounds_are_boundaries() {
     ));
     at_bound = head(2, MAX_BYTES + 1);
     match frame::validate(&at_bound) {
-        Err(Refusal::R6ResourceBound { bound, limit, found }) => {
+        Err(Refusal::R6ResourceBound {
+            bound,
+            limit,
+            found,
+        }) => {
             assert_eq!(bound, Bound::Bytes);
             assert_eq!(limit, MAX_BYTES);
             assert_eq!(found, MAX_BYTES + 1);
@@ -430,7 +448,11 @@ fn the_declared_length_bounds_are_boundaries() {
             "an array or map at the limit is truncated, not over the bound"
         );
         match frame::validate(&head(major, MAX_ITEMS + 1)) {
-            Err(Refusal::R6ResourceBound { bound, limit, found }) => {
+            Err(Refusal::R6ResourceBound {
+                bound,
+                limit,
+                found,
+            }) => {
                 assert_eq!(bound, Bound::Items);
                 assert_eq!(limit, MAX_ITEMS);
                 assert_eq!(found, MAX_ITEMS + 1);
@@ -476,7 +498,10 @@ fn the_scanned_length_covers_the_whole_frame() {
     }
     match frame::validate(&[0xc2, 0x41, 0x00]) {
         Err(Refusal::R5CodecRefused { reason, .. }) => {
-            assert!(reason.contains("leading zero byte") || reason.contains("bignum"), "{reason}")
+            assert!(
+                reason.contains("leading zero byte") || reason.contains("bignum"),
+                "{reason}"
+            )
         }
         other => panic!("a zero bignum: {other:?}"),
     }
@@ -494,7 +519,10 @@ fn a_frame_of_the_wrong_shape_is_r4() {
         Err(Refusal::R4NotCanonical { .. })
     ));
     // The same bytes DO decode as the type they are.
-    assert_eq!(frame::decode::<u64>(not_a_node.as_bytes()).expect("a uint"), 1024);
+    assert_eq!(
+        frame::decode::<u64>(not_a_node.as_bytes()).expect("a uint"),
+        1024
+    );
 }
 
 // --- a real hybrid proof, the peer surface, and the two-state rule ------
@@ -639,7 +667,10 @@ fn every_refusal_names_its_row() {
             text.starts_with(row),
             "the message must open with its row: {text}"
         );
-        assert!(text.len() > row.len() + 4, "the message says something: {text}");
+        assert!(
+            text.len() > row.len() + 4,
+            "the message says something: {text}"
+        );
         messages.insert(text);
     }
     // Eleven rows, thirteen distinct messages: the two `claimed`/`defect` shapes
@@ -669,9 +700,7 @@ fn every_bound_names_the_constant_it_is() {
 #[test]
 fn a_peer_reports_its_identity_and_who_authenticated() {
     let device_a = device(21);
-    let expected_root = NodeId::from_hash(derive_identity_root(
-        &device_a.verifying().to_bytes(),
-    ));
+    let expected_root = NodeId::from_hash(derive_identity_root(&device_a.verifying().to_bytes()));
 
     let mut directory = PeerDirectory::new();
     directory.insert(node(99), vec![99; 4]);
@@ -751,7 +780,7 @@ fn the_depth_bound_is_reached_through_maps() {
     // close.)
     let chain_by_key = |levels: usize| {
         let mut bytes = vec![0xa1u8; levels];
-        bytes.extend(std::iter::repeat(0x00).take(levels + 1));
+        bytes.extend(std::iter::repeat_n(0x00, levels + 1));
         bytes
     };
     assert!(
@@ -780,7 +809,7 @@ fn a_bignum_head_is_read_in_every_length_width() {
         let mut bytes = vec![0xc2u8];
         bytes.extend_from_slice(head);
         bytes.push(1); // a non-zero first payload byte
-        bytes.extend(std::iter::repeat(0).take(length - 1));
+        bytes.extend(std::iter::repeat_n(0, length - 1));
         bytes
     }
 
@@ -814,7 +843,7 @@ fn a_bignum_head_is_read_in_every_length_width() {
     // below are the arm's arithmetic made visible (2 + 1, 2 + 2, 2 + 4, 2 + 8).
     let mut one_byte = vec![0xc2, 0x58, 24];
     one_byte.push(1);
-    one_byte.extend(std::iter::repeat(0).take(23));
+    one_byte.extend(std::iter::repeat_n(0, 23));
     assert!(
         matches!(
             frame::validate(&one_byte),
@@ -829,7 +858,7 @@ fn a_bignum_head_is_read_in_every_length_width() {
     // then names the payload offset itself.
     let mut two_bytes = vec![0xc2, 0x59, 0x01, 0x00];
     two_bytes.push(1);
-    two_bytes.extend(std::iter::repeat(0).take(255));
+    two_bytes.extend(std::iter::repeat_n(0, 255));
     assert!(
         matches!(
             frame::validate(&two_bytes),
@@ -840,7 +869,7 @@ fn a_bignum_head_is_read_in_every_length_width() {
 
     let mut four_bytes = vec![0xc2, 0x5a, 0x00, 0x01, 0x00, 0x00];
     four_bytes.push(1);
-    four_bytes.extend(std::iter::repeat(0).take(65_535));
+    four_bytes.extend(std::iter::repeat_n(0, 65_535));
     assert!(
         matches!(
             frame::validate(&four_bytes),

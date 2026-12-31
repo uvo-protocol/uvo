@@ -76,7 +76,10 @@ fn main() -> ExitCode {
     let mut checks = 0usize;
     for case in cases {
         checks += 1;
-        let id = case.get("id").and_then(Value::as_str).unwrap_or("<unnamed>");
+        let id = case
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("<unnamed>");
         let row = case.get("row").and_then(Value::as_str).unwrap_or("");
         let outcome: Result<(), String> = match case.get("trigger") {
             None => Err("the case has no trigger".to_owned()),

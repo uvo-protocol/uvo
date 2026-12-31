@@ -65,7 +65,12 @@ impl Ctx {
             .collect()
     }
 
-    fn at(&mut self, body: TxBody, pairs: &[(u8, u8)], timestamp: u64) -> Result<TxId, RejectionCode> {
+    fn at(
+        &mut self,
+        body: TxBody,
+        pairs: &[(u8, u8)],
+        timestamp: u64,
+    ) -> Result<TxId, RejectionCode> {
         self.nonce += 1;
         let signers = Self::signers(pairs);
         let tx = Transaction {
@@ -95,7 +100,11 @@ impl Ctx {
     }
 
     /// Submit without marking any signature verified (to exercise INV-03).
-    fn submit_unverified(&mut self, body: TxBody, pairs: &[(u8, u8)]) -> Result<TxId, RejectionCode> {
+    fn submit_unverified(
+        &mut self,
+        body: TxBody,
+        pairs: &[(u8, u8)],
+    ) -> Result<TxId, RejectionCode> {
         self.nonce += 1;
         let tx = Transaction {
             domain: domain(),
@@ -128,7 +137,12 @@ impl Ctx {
         derive_object_id(asset(), Quantity::new(amount), eid(to), id, 0)
     }
 
-    fn transfer(&mut self, inputs: Vec<ObjectId>, outputs: Vec<(u8, u128)>, by: (u8, u8)) -> Result<TxId, RejectionCode> {
+    fn transfer(
+        &mut self,
+        inputs: Vec<ObjectId>,
+        outputs: Vec<(u8, u128)>,
+        by: (u8, u8),
+    ) -> Result<TxId, RejectionCode> {
         self.submit(
             TxBody::Transfer {
                 inputs,
@@ -170,7 +184,8 @@ fn mandate(limit: u128, expires_at: Option<u64>, parent: Option<MandateId>) -> M
 fn inv01_conservation_positive() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    ctx.transfer(vec![o], vec![(3, 300), (2, 700)], (2, 2)).unwrap();
+    ctx.transfer(vec![o], vec![(3, 300), (2, 700)], (2, 2))
+        .unwrap();
     assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1000));
     assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::new(700));
     assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(300));
@@ -229,7 +244,10 @@ fn inv03_authorization_negative() {
         ctx.submit_unverified(
             TxBody::Transfer {
                 inputs: vec![o],
-                outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+                outputs: vec![Output {
+                    to: eid(3),
+                    amount: Quantity::new(1000)
+                }],
                 memo: None,
             },
             &[(2, 2)],
@@ -251,7 +269,11 @@ fn inv04_issuance_negative() {
     let mut ctx = Ctx::new();
     assert_eq!(
         ctx.submit(
-            TxBody::Issue { asset: asset(), to: eid(2), amount: Quantity::new(1000) },
+            TxBody::Issue {
+                asset: asset(),
+                to: eid(2),
+                amount: Quantity::new(1000)
+            },
             &[(2, 2)],
         ),
         Err(RejectionCode::UnauthorizedIssuance)
@@ -264,7 +286,8 @@ fn inv05_determinism_positive() {
     let build = || {
         let mut ctx = Ctx::new();
         let o = ctx.issue(2, 1000);
-        ctx.transfer(vec![o], vec![(3, 300), (2, 700)], (2, 2)).unwrap();
+        ctx.transfer(vec![o], vec![(3, 300), (2, 700)], (2, 2))
+            .unwrap();
         ctx
     };
     let a = build();
@@ -279,12 +302,20 @@ fn inv05_determinism_negative() {
         chain: chain(),
         timestamp: 5,
         nonce: 5,
-        body: TxBody::Issue { asset: asset(), to: eid(2), amount: Quantity::new(1000) },
+        body: TxBody::Issue {
+            asset: asset(),
+            to: eid(2),
+            amount: Quantity::new(1000),
+        },
         signers: Ctx::signers(&[(1, 1)]),
     };
     let mut other = tx.clone();
     other.timestamp = 6;
-    assert_ne!(tx.id(), other.id(), "a different transaction must have a different id");
+    assert_ne!(
+        tx.id(),
+        other.id(),
+        "a different transaction must have a different id"
+    );
 }
 
 // INV-06 — atomicity of local transactions.
@@ -292,7 +323,8 @@ fn inv05_determinism_negative() {
 fn inv06_atomicity_positive() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    ctx.transfer(vec![o], vec![(3, 400), (2, 600)], (2, 2)).unwrap();
+    ctx.transfer(vec![o], vec![(3, 400), (2, 600)], (2, 2))
+        .unwrap();
     assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::new(600));
 }
 
@@ -300,7 +332,9 @@ fn inv06_atomicity_positive() {
 fn inv06_atomicity_negative() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    let tx = ctx.transfer(vec![o], vec![(3, 400), (2, 600)], (2, 2)).unwrap();
+    let tx = ctx
+        .transfer(vec![o], vec![(3, 400), (2, 600)], (2, 2))
+        .unwrap();
     let alice_obj = derive_object_id(asset(), Quantity::new(600), eid(2), tx, 1);
     // One input is already spent: the whole transaction must be refused, and
     // the still-unspent input must NOT have been marked spent.
@@ -308,7 +342,10 @@ fn inv06_atomicity_negative() {
         ctx.transfer(vec![o, alice_obj], vec![(3, 600)], (2, 2)),
         Err(RejectionCode::DoubleSpend)
     );
-    assert_eq!(ctx.state.objects.get(&alice_obj).unwrap().state, ObjectState::Unspent);
+    assert_eq!(
+        ctx.state.objects.get(&alice_obj).unwrap().state,
+        ObjectState::Unspent
+    );
 }
 
 // INV-07 — history integrity (hash-linked).
@@ -319,10 +356,18 @@ fn inv07_history_positive() {
         chain: chain(),
         timestamp: 1,
         nonce: 1,
-        body: TxBody::Issue { asset: asset(), to: eid(2), amount: Quantity::new(10) },
+        body: TxBody::Issue {
+            asset: asset(),
+            to: eid(2),
+            amount: Quantity::new(10),
+        },
         signers: Ctx::signers(&[(1, 1)]),
     };
-    assert_eq!(tx.id(), tx.clone().id(), "the id is a pure function of the body");
+    assert_eq!(
+        tx.id(),
+        tx.clone().id(),
+        "the id is a pure function of the body"
+    );
 }
 
 #[test]
@@ -332,15 +377,27 @@ fn inv07_history_negative() {
         chain: chain(),
         timestamp: 1,
         nonce: 1,
-        body: TxBody::Issue { asset: asset(), to: eid(2), amount: Quantity::new(10) },
+        body: TxBody::Issue {
+            asset: asset(),
+            to: eid(2),
+            amount: Quantity::new(10),
+        },
         signers: Ctx::signers(&[(1, 1)]),
     };
     let mut changed = base.clone();
-    changed.body = TxBody::Issue { asset: asset(), to: eid(2), amount: Quantity::new(11) };
+    changed.body = TxBody::Issue {
+        asset: asset(),
+        to: eid(2),
+        amount: Quantity::new(11),
+    };
     assert_ne!(base.id(), changed.id());
     let mut moved = base.clone();
     moved.chain = ChainId::from_bytes([2u8; 32]);
-    assert_ne!(base.id(), moved.id(), "the chain is inside the hashed bytes");
+    assert_ne!(
+        base.id(),
+        moved.id(),
+        "the chain is inside the hashed bytes"
+    );
 }
 
 // INV-08 — revocations are respected.
@@ -383,7 +440,10 @@ fn inv08_revocation_negative() {
         ctx.submit_unverified(
             TxBody::Transfer {
                 inputs: vec![o],
-                outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+                outputs: vec![Output {
+                    to: eid(3),
+                    amount: Quantity::new(1000)
+                }],
                 memo: None,
             },
             &[(2, 7)],
@@ -394,7 +454,10 @@ fn inv08_revocation_negative() {
         ctx.submit(
             TxBody::Transfer {
                 inputs: vec![o],
-                outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+                outputs: vec![Output {
+                    to: eid(3),
+                    amount: Quantity::new(1000)
+                }],
                 memo: None,
             },
             &[(2, 7)],
@@ -408,8 +471,16 @@ fn inv08_revocation_negative() {
 fn inv09_delegation_positive() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    ctx.submit(TxBody::Delegate { mandate: mandate(50, None, None) }, &[(2, 2)]).unwrap();
-    let tx = ctx.transfer(vec![o], vec![(4, 40), (2, 960)], (3, 3)).unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: mandate(50, None, None),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
+    let tx = ctx
+        .transfer(vec![o], vec![(4, 40), (2, 960)], (3, 3))
+        .unwrap();
     assert!(ctx.state.applied.contains(&tx));
 }
 
@@ -417,7 +488,13 @@ fn inv09_delegation_positive() {
 fn inv09_delegation_negative() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    ctx.submit(TxBody::Delegate { mandate: mandate(50, None, None) }, &[(2, 2)]).unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: mandate(50, None, None),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     assert_eq!(
         ctx.transfer(vec![o], vec![(4, 60), (2, 940)], (3, 3)),
         Err(RejectionCode::MandateDenied)
@@ -440,14 +517,19 @@ fn inv10_domain_negative() {
         chain: chain(),
         timestamp: 1,
         nonce: 1,
-        body: TxBody::Unlock { lock: uvo_types::LockId::from_bytes([1u8; 32]) },
+        body: TxBody::Unlock {
+            lock: uvo_types::LockId::from_bytes([1u8; 32]),
+        },
         signers: Ctx::signers(&[(1, 1)]),
     };
     let mut auth = AuthReport::new();
     for signer in &tx.signers {
         auth.mark_verified(signer.identity, signer.device);
     }
-    assert_eq!(apply(&ctx.state, &tx, &auth).unwrap_err().code, RejectionCode::DomainMismatch);
+    assert_eq!(
+        apply(&ctx.state, &tx, &auth).unwrap_err().code,
+        RejectionCode::DomainMismatch
+    );
 }
 
 // INV-11 — no unauthorized negative balances.
@@ -491,7 +573,10 @@ fn inv12_replay_negative() {
         nonce: 55,
         body: TxBody::Transfer {
             inputs: vec![o],
-            outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+            outputs: vec![Output {
+                to: eid(3),
+                amount: Quantity::new(1000),
+            }],
             memo: None,
         },
         signers: Ctx::signers(&[(2, 2)]),
@@ -499,7 +584,10 @@ fn inv12_replay_negative() {
     let mut auth = AuthReport::new();
     auth.mark_verified(eid(2), did(2));
     let first = apply(&ctx.state, &tx, &auth).unwrap();
-    assert_eq!(apply(&first, &tx, &auth).unwrap_err().code, RejectionCode::Replay);
+    assert_eq!(
+        apply(&first, &tx, &auth).unwrap_err().code,
+        RejectionCode::Replay
+    );
 }
 
 // INV-13 — locks and encumbrances are respected.
@@ -515,7 +603,11 @@ fn inv13_locks_negative() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
     ctx.submit(
-        TxBody::Lock { objects: vec![o], reason: "escrow".to_owned(), expires_at: None },
+        TxBody::Lock {
+            objects: vec![o],
+            reason: "escrow".to_owned(),
+            expires_at: None,
+        },
         &[(2, 2)],
     )
     .unwrap();
@@ -540,8 +632,15 @@ fn inv14_asset_distinct_negative() {
     let o = ctx.issue(2, 1000);
     // Fabricate a second object of a different asset class in the same state.
     let other_asset = AssetClass::new("OTHER", 0, Some(eid(1)), domain()).id;
-    ctx.state.register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
-    let foreign = derive_object_id(other_asset, Quantity::new(100), eid(2), TxId::from_bytes([1u8; 32]), 9);
+    ctx.state
+        .register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
+    let foreign = derive_object_id(
+        other_asset,
+        Quantity::new(100),
+        eid(2),
+        TxId::from_bytes([1u8; 32]),
+        9,
+    );
     ctx.state.objects.insert(
         foreign,
         ValueObject {
@@ -606,26 +705,67 @@ fn inv15_binary_negative() {
 fn inv16_expiry_positive() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    ctx.submit(TxBody::Delegate { mandate: mandate(50, Some(1000), None) }, &[(2, 2)]).unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: mandate(50, Some(1000), None),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     let at = 10;
-    assert!(ctx.at(TxBody::Transfer {
-        inputs: vec![o],
-        outputs: vec![Output { to: eid(4), amount: Quantity::new(40) }, Output { to: eid(2), amount: Quantity::new(960) }],
-        memo: None,
-    }, &[(3, 3)], at).is_ok());
+    assert!(ctx
+        .at(
+            TxBody::Transfer {
+                inputs: vec![o],
+                outputs: vec![
+                    Output {
+                        to: eid(4),
+                        amount: Quantity::new(40)
+                    },
+                    Output {
+                        to: eid(2),
+                        amount: Quantity::new(960)
+                    }
+                ],
+                memo: None,
+            },
+            &[(3, 3)],
+            at
+        )
+        .is_ok());
 }
 
 #[test]
 fn inv16_expiry_negative() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    ctx.submit(TxBody::Delegate { mandate: mandate(50, Some(100), None) }, &[(2, 2)]).unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: mandate(50, Some(100), None),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     assert_eq!(
-        ctx.at(TxBody::Transfer {
-            inputs: vec![o],
-            outputs: vec![Output { to: eid(4), amount: Quantity::new(40) }, Output { to: eid(2), amount: Quantity::new(960) }],
-            memo: None,
-        }, &[(3, 3)], 100).err(),
+        ctx.at(
+            TxBody::Transfer {
+                inputs: vec![o],
+                outputs: vec![
+                    Output {
+                        to: eid(4),
+                        amount: Quantity::new(40)
+                    },
+                    Output {
+                        to: eid(2),
+                        amount: Quantity::new(960)
+                    }
+                ],
+                memo: None,
+            },
+            &[(3, 3)],
+            100
+        )
+        .err(),
         Some(RejectionCode::MandateDenied)
     );
 }
@@ -635,7 +775,13 @@ fn inv16_expiry_negative() {
 fn inv17_amplification_positive() {
     let mut ctx = Ctx::new();
     let parent = mandate(50, None, None);
-    ctx.submit(TxBody::Delegate { mandate: parent.clone() }, &[(2, 2)]).unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: parent.clone(),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     let mut child = parent.clone();
     child.principal = eid(3);
     child.delegate = eid(4);
@@ -644,7 +790,8 @@ fn inv17_amplification_positive() {
     child.nonce = 2;
     child.id = Mandate::derive_id(&child);
     assert!(
-        ctx.submit(TxBody::Delegate { mandate: child }, &[(3, 3)]).is_ok(),
+        ctx.submit(TxBody::Delegate { mandate: child }, &[(3, 3)])
+            .is_ok(),
         "a sub-mandate within the parent's limits is allowed"
     );
 }
@@ -653,7 +800,13 @@ fn inv17_amplification_positive() {
 fn inv17_amplification_negative() {
     let mut ctx = Ctx::new();
     let parent = mandate(50, None, None);
-    ctx.submit(TxBody::Delegate { mandate: parent.clone() }, &[(2, 2)]).unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: parent.clone(),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     let mut child = parent.clone();
     child.principal = eid(3);
     child.delegate = eid(4);
@@ -683,7 +836,10 @@ fn inv18_recovery_positive() {
         &[(2, 20)],
     )
     .unwrap();
-    assert_eq!(ctx.state.identities.get(&eid(2)).unwrap().devices, vec![did(20)]);
+    assert_eq!(
+        ctx.state.identities.get(&eid(2)).unwrap().devices,
+        vec![did(20)]
+    );
     // Ownership is preserved because the object never named a device.
     assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::new(1000));
     assert!(ctx.state.objects.contains_key(&o));
@@ -713,11 +869,23 @@ fn inv18_recovery_negative() {
 fn inv19_accounting_positive() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    let before: Vec<u128> = (1..=6).map(|n| ctx.state.balance_of(eid(n), asset()).value()).collect();
-    ctx.transfer(vec![o], vec![(3, 300), (2, 700)], (2, 2)).unwrap();
-    let after: Vec<u128> = (1..=6).map(|n| ctx.state.balance_of(eid(n), asset()).value()).collect();
-    let delta: i128 = after.iter().zip(before.iter()).map(|(a, b)| *a as i128 - *b as i128).sum();
-    assert_eq!(delta, 0, "a transfer moves value, it never creates or destroys it");
+    let before: Vec<u128> = (1..=6)
+        .map(|n| ctx.state.balance_of(eid(n), asset()).value())
+        .collect();
+    ctx.transfer(vec![o], vec![(3, 300), (2, 700)], (2, 2))
+        .unwrap();
+    let after: Vec<u128> = (1..=6)
+        .map(|n| ctx.state.balance_of(eid(n), asset()).value())
+        .collect();
+    let delta: i128 = after
+        .iter()
+        .zip(before.iter())
+        .map(|(a, b)| *a as i128 - *b as i128)
+        .sum();
+    assert_eq!(
+        delta, 0,
+        "a transfer moves value, it never creates or destroys it"
+    );
 }
 
 #[test]
@@ -747,7 +915,13 @@ fn inv20_cross_domain_positive() {
 fn inv20_cross_domain_negative() {
     let mut ctx = Ctx::new();
     let foreign_domain = DomainId::from_bytes([7u8; 32]);
-    let foreign = derive_object_id(asset(), Quantity::new(100), eid(2), TxId::from_bytes([3u8; 32]), 0);
+    let foreign = derive_object_id(
+        asset(),
+        Quantity::new(100),
+        eid(2),
+        TxId::from_bytes([3u8; 32]),
+        0,
+    );
     ctx.state.objects.insert(
         foreign,
         ValueObject {
@@ -815,7 +989,10 @@ fn a_rejection_renders_as_code_and_detail() {
     let tx = tx_at(
         TxBody::Transfer {
             inputs: vec![o],
-            outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+            outputs: vec![Output {
+                to: eid(3),
+                amount: Quantity::new(1000),
+            }],
             memo: None,
         },
         &[(2, 2)],
@@ -823,8 +1000,14 @@ fn a_rejection_renders_as_code_and_detail() {
     );
     let rejection = apply(&ctx.state, &tx, &auth_for(&[(2, 2)])).unwrap_err();
     let text = rejection.to_string();
-    assert!(text.starts_with("DoubleSpend: "), "log parsers depend on this: {text:?}");
-    assert!(text.len() > "DoubleSpend: ".len(), "the detail must not be empty: {text:?}");
+    assert!(
+        text.starts_with("DoubleSpend: "),
+        "log parsers depend on this: {text:?}"
+    );
+    assert!(
+        text.len() > "DoubleSpend: ".len(),
+        "the detail must not be empty: {text:?}"
+    );
 }
 
 /// Kills `replace validate -> Result<(), Rejection> with Ok(())`: `validate`
@@ -838,15 +1021,24 @@ fn validate_rejects_exactly_what_apply_rejects() {
     let tx = tx_at(
         TxBody::Transfer {
             inputs: vec![o],
-            outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+            outputs: vec![Output {
+                to: eid(3),
+                amount: Quantity::new(1000),
+            }],
             memo: None,
         },
         &[(2, 2)],
         500_001,
     );
     let auth = auth_for(&[(2, 2)]);
-    assert_eq!(apply(&ctx.state, &tx, &auth).unwrap_err().code, RejectionCode::DoubleSpend);
-    assert_eq!(validate(&ctx.state, &tx, &auth).unwrap_err().code, RejectionCode::DoubleSpend);
+    assert_eq!(
+        apply(&ctx.state, &tx, &auth).unwrap_err().code,
+        RejectionCode::DoubleSpend
+    );
+    assert_eq!(
+        validate(&ctx.state, &tx, &auth).unwrap_err().code,
+        RejectionCode::DoubleSpend
+    );
 }
 
 /// Kills `replace require_known -> Result<(), Rejection> with Ok(())`: an output
@@ -923,7 +1115,8 @@ fn a_mandate_authorises_only_its_principals_objects() {
         parent: None,
     }
     .with_id();
-    ctx.submit(TxBody::Delegate { mandate: foreign }, &[(4, 4)]).unwrap();
+    ctx.submit(TxBody::Delegate { mandate: foreign }, &[(4, 4)])
+        .unwrap();
     assert_eq!(
         ctx.transfer(vec![o], vec![(4, 1000)], (3, 3)),
         Err(RejectionCode::NoAuthority)
@@ -939,7 +1132,11 @@ fn a_lock_may_cover_two_objects_of_one_owner() {
     let a = ctx.issue(2, 1000);
     let b = ctx.issue(2, 500);
     ctx.submit(
-        TxBody::Lock { objects: vec![a, b], reason: "escrow".to_owned(), expires_at: None },
+        TxBody::Lock {
+            objects: vec![a, b],
+            reason: "escrow".to_owned(),
+            expires_at: None,
+        },
         &[(2, 2)],
     )
     .unwrap();
@@ -958,7 +1155,11 @@ fn a_lock_may_not_cover_objects_of_different_owners() {
     let c = ctx.issue(3, 300);
     assert_eq!(
         ctx.submit(
-            TxBody::Lock { objects: vec![a, c], reason: "mixed".to_owned(), expires_at: None },
+            TxBody::Lock {
+                objects: vec![a, c],
+                reason: "mixed".to_owned(),
+                expires_at: None
+            },
             &[(2, 2)],
         ),
         Err(RejectionCode::NoAuthority),
@@ -974,7 +1175,11 @@ fn unlock_by_the_holder_frees_the_object() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
     ctx.submit(
-        TxBody::Lock { objects: vec![o], reason: "escrow".to_owned(), expires_at: None },
+        TxBody::Lock {
+            objects: vec![o],
+            reason: "escrow".to_owned(),
+            expires_at: None,
+        },
         &[(2, 2)],
     )
     .unwrap();
@@ -985,7 +1190,8 @@ fn unlock_by_the_holder_frees_the_object() {
         Err(RejectionCode::NotLockOwner),
     );
     // The holder may, and then the object is free again.
-    ctx.submit(TxBody::Unlock { lock: lock_id }, &[(2, 2)]).unwrap();
+    ctx.submit(TxBody::Unlock { lock: lock_id }, &[(2, 2)])
+        .unwrap();
     assert!(ctx.state.locks.is_empty());
     assert!(ctx.state.objects[&o].lock.is_none());
     assert!(ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).is_ok());
@@ -998,16 +1204,31 @@ fn unlock_by_the_holder_frees_the_object() {
 fn revoking_a_mandate_stops_the_delegate() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    ctx.submit(TxBody::Delegate { mandate: mandate(500, None, None) }, &[(2, 2)]).unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: mandate(500, None, None),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     let id = *ctx.state.mandates.keys().next().unwrap();
     // A non-principal may not revoke.
     assert_eq!(
-        ctx.submit(TxBody::RevokeMandate { mandate: id, reason: None }, &[(5, 5)]),
+        ctx.submit(
+            TxBody::RevokeMandate {
+                mandate: id,
+                reason: None
+            },
+            &[(5, 5)]
+        ),
         Err(RejectionCode::NoAuthority),
     );
     // The principal revokes, and the authority is gone.
     ctx.submit(
-        TxBody::RevokeMandate { mandate: id, reason: Some("no longer needed".to_owned()) },
+        TxBody::RevokeMandate {
+            mandate: id,
+            reason: Some("no longer needed".to_owned()),
+        },
         &[(2, 2)],
     )
     .unwrap();
@@ -1117,7 +1338,8 @@ fn delta_and_total_supply_all_report_the_movement() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
     let before = ctx.state.clone();
-    ctx.transfer(vec![o], vec![(3, 300), (2, 700)], (2, 2)).unwrap();
+    ctx.transfer(vec![o], vec![(3, 300), (2, 700)], (2, 2))
+        .unwrap();
     let after = ctx.state.clone();
     assert_eq!(delta(&before, &after, eid(2), asset()), -300);
     assert_eq!(delta(&before, &after, eid(3), asset()), 300);
@@ -1139,7 +1361,13 @@ fn burn_by_the_issuer_reduces_the_supply() {
     let a = ctx.issue(2, 1000);
     let b = ctx.issue(3, 400);
     assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1400));
-    ctx.submit(TxBody::Burn { objects: vec![a, b] }, &[(1, 1)]).unwrap();
+    ctx.submit(
+        TxBody::Burn {
+            objects: vec![a, b],
+        },
+        &[(1, 1)],
+    )
+    .unwrap();
     assert_eq!(ctx.state.objects[&a].state, ObjectState::Spent);
     assert_eq!(ctx.state.objects[&b].state, ObjectState::Spent);
     assert_eq!(ctx.state.total_supply(asset()), Quantity::ZERO);
@@ -1168,8 +1396,15 @@ fn a_burn_may_not_mix_asset_classes() {
     let mut ctx = Ctx::new();
     let a = ctx.issue(2, 1000);
     let other = AssetClass::new("OTHER", 0, Some(eid(1)), domain()).id;
-    ctx.state.register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
-    let b = derive_object_id(other, Quantity::new(7), eid(2), TxId::from_bytes([1u8; 32]), 3);
+    ctx.state
+        .register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
+    let b = derive_object_id(
+        other,
+        Quantity::new(7),
+        eid(2),
+        TxId::from_bytes([1u8; 32]),
+        3,
+    );
     ctx.state.objects.insert(
         b,
         ValueObject {
@@ -1185,7 +1420,12 @@ fn a_burn_may_not_mix_asset_classes() {
         },
     );
     assert_eq!(
-        ctx.submit(TxBody::Burn { objects: vec![a, b] }, &[(1, 1)]),
+        ctx.submit(
+            TxBody::Burn {
+                objects: vec![a, b]
+            },
+            &[(1, 1)]
+        ),
         Err(RejectionCode::AssetClassMismatch),
     );
 }
@@ -1205,7 +1445,12 @@ fn a_burn_of_nothing_is_refused() {
 fn a_burn_of_an_unknown_object_is_refused() {
     let mut ctx = Ctx::new();
     assert_eq!(
-        ctx.submit(TxBody::Burn { objects: vec![ObjectId::from_bytes([42u8; 32])] }, &[(1, 1)]),
+        ctx.submit(
+            TxBody::Burn {
+                objects: vec![ObjectId::from_bytes([42u8; 32])]
+            },
+            &[(1, 1)]
+        ),
         Err(RejectionCode::ObjectNotFound),
     );
 }
@@ -1229,7 +1474,11 @@ fn a_burn_of_a_locked_object_is_refused() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
     ctx.submit(
-        TxBody::Lock { objects: vec![o], reason: "escrow".to_owned(), expires_at: None },
+        TxBody::Lock {
+            objects: vec![o],
+            reason: "escrow".to_owned(),
+            expires_at: None,
+        },
         &[(2, 2)],
     )
     .unwrap();
@@ -1260,7 +1509,12 @@ fn a_burn_of_a_foreign_domain_object_is_refused() {
         },
     );
     assert_eq!(
-        ctx.submit(TxBody::Burn { objects: vec![foreign] }, &[(1, 1)]),
+        ctx.submit(
+            TxBody::Burn {
+                objects: vec![foreign]
+            },
+            &[(1, 1)]
+        ),
         Err(RejectionCode::DomainMismatch),
     );
 }
@@ -1273,7 +1527,13 @@ fn a_burn_on_a_class_without_an_issuer_is_refused() {
     let klass = AssetClass::new("NONE", 0, None, domain());
     let none = klass.id;
     ctx.state.register_asset(klass);
-    let o = derive_object_id(none, Quantity::new(9), eid(2), TxId::from_bytes([1u8; 32]), 1);
+    let o = derive_object_id(
+        none,
+        Quantity::new(9),
+        eid(2),
+        TxId::from_bytes([1u8; 32]),
+        1,
+    );
     ctx.state.objects.insert(
         o,
         ValueObject {
@@ -1314,7 +1574,8 @@ fn a_burn_of_an_object_with_a_dangling_lock_is_refused() {
 fn consume_by_the_owner_reduces_the_supply() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    ctx.submit(TxBody::Consume { objects: vec![o] }, &[(2, 2)]).unwrap();
+    ctx.submit(TxBody::Consume { objects: vec![o] }, &[(2, 2)])
+        .unwrap();
     assert_eq!(ctx.state.objects[&o].state, ObjectState::Spent);
     assert_eq!(ctx.state.total_supply(asset()), Quantity::ZERO);
 }
@@ -1327,8 +1588,15 @@ fn a_consume_may_span_asset_classes() {
     let mut ctx = Ctx::new();
     let a = ctx.issue(2, 1000);
     let other = AssetClass::new("OTHER", 0, Some(eid(1)), domain()).id;
-    ctx.state.register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
-    let b = derive_object_id(other, Quantity::new(7), eid(2), TxId::from_bytes([1u8; 32]), 3);
+    ctx.state
+        .register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
+    let b = derive_object_id(
+        other,
+        Quantity::new(7),
+        eid(2),
+        TxId::from_bytes([1u8; 32]),
+        3,
+    );
     ctx.state.objects.insert(
         b,
         ValueObject {
@@ -1343,7 +1611,13 @@ fn a_consume_may_span_asset_classes() {
             index: 3,
         },
     );
-    ctx.submit(TxBody::Consume { objects: vec![a, b] }, &[(2, 2)]).unwrap();
+    ctx.submit(
+        TxBody::Consume {
+            objects: vec![a, b],
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     assert_eq!(ctx.state.objects[&a].state, ObjectState::Spent);
     assert_eq!(ctx.state.objects[&b].state, ObjectState::Spent);
 }
@@ -1373,7 +1647,12 @@ fn a_consume_may_not_mix_owners() {
     let a = ctx.issue(2, 1000);
     let b = ctx.issue(3, 500);
     assert_eq!(
-        ctx.submit(TxBody::Consume { objects: vec![a, b] }, &[(2, 2)]),
+        ctx.submit(
+            TxBody::Consume {
+                objects: vec![a, b]
+            },
+            &[(2, 2)]
+        ),
         Err(RejectionCode::NoAuthority),
     );
 }
@@ -1396,7 +1675,13 @@ fn redeem_by_the_owner_and_the_issuer_reduces_the_supply() {
     let a = ctx.issue(2, 1000);
     let b = ctx.issue(2, 400);
     assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1400));
-    ctx.submit(TxBody::Redeem { objects: vec![a, b] }, &[(1, 1), (2, 2)]).unwrap();
+    ctx.submit(
+        TxBody::Redeem {
+            objects: vec![a, b],
+        },
+        &[(1, 1), (2, 2)],
+    )
+    .unwrap();
     assert_eq!(ctx.state.objects[&a].state, ObjectState::Spent);
     assert_eq!(ctx.state.objects[&b].state, ObjectState::Spent);
     assert_eq!(ctx.state.total_supply(asset()), Quantity::ZERO);
@@ -1438,7 +1723,13 @@ fn a_redeem_on_a_class_without_an_issuer_is_refused() {
     let klass = AssetClass::new("NONE", 0, None, domain());
     let none = klass.id;
     ctx.state.register_asset(klass);
-    let o = derive_object_id(none, Quantity::new(9), eid(2), TxId::from_bytes([1u8; 32]), 1);
+    let o = derive_object_id(
+        none,
+        Quantity::new(9),
+        eid(2),
+        TxId::from_bytes([1u8; 32]),
+        1,
+    );
     ctx.state.objects.insert(
         o,
         ValueObject {
@@ -1466,8 +1757,15 @@ fn a_redeem_may_not_mix_asset_classes() {
     let mut ctx = Ctx::new();
     let a = ctx.issue(2, 1000);
     let other = AssetClass::new("OTHER", 0, Some(eid(1)), domain()).id;
-    ctx.state.register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
-    let b = derive_object_id(other, Quantity::new(7), eid(2), TxId::from_bytes([1u8; 32]), 3);
+    ctx.state
+        .register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
+    let b = derive_object_id(
+        other,
+        Quantity::new(7),
+        eid(2),
+        TxId::from_bytes([1u8; 32]),
+        3,
+    );
     ctx.state.objects.insert(
         b,
         ValueObject {
@@ -1483,7 +1781,12 @@ fn a_redeem_may_not_mix_asset_classes() {
         },
     );
     assert_eq!(
-        ctx.submit(TxBody::Redeem { objects: vec![a, b] }, &[(1, 1), (2, 2)]),
+        ctx.submit(
+            TxBody::Redeem {
+                objects: vec![a, b]
+            },
+            &[(1, 1), (2, 2)]
+        ),
         Err(RejectionCode::AssetClassMismatch),
     );
 }
@@ -1496,7 +1799,12 @@ fn a_redeem_may_not_mix_owners() {
     let a = ctx.issue(2, 1000);
     let b = ctx.issue(3, 400);
     assert_eq!(
-        ctx.submit(TxBody::Redeem { objects: vec![a, b] }, &[(1, 1), (2, 2), (3, 3)]),
+        ctx.submit(
+            TxBody::Redeem {
+                objects: vec![a, b]
+            },
+            &[(1, 1), (2, 2), (3, 3)]
+        ),
         Err(RejectionCode::UnauthorizedRedemption),
     );
 }
@@ -1529,7 +1837,11 @@ fn a_redeem_of_a_locked_object_is_refused() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
     ctx.submit(
-        TxBody::Lock { objects: vec![o], reason: "escrow".to_owned(), expires_at: None },
+        TxBody::Lock {
+            objects: vec![o],
+            reason: "escrow".to_owned(),
+            expires_at: None,
+        },
         &[(2, 2)],
     )
     .unwrap();
@@ -1560,7 +1872,12 @@ fn a_redeem_of_a_foreign_domain_object_is_refused() {
         },
     );
     assert_eq!(
-        ctx.submit(TxBody::Redeem { objects: vec![foreign] }, &[(1, 1), (2, 2)]),
+        ctx.submit(
+            TxBody::Redeem {
+                objects: vec![foreign]
+            },
+            &[(1, 1), (2, 2)]
+        ),
         Err(RejectionCode::DomainMismatch),
     );
 }
@@ -1580,7 +1897,10 @@ fn leg(inputs: Vec<ObjectId>, outputs: Vec<(u8, u128)>) -> Leg {
         inputs,
         outputs: outputs
             .into_iter()
-            .map(|(to, amount)| Output { to: eid(to), amount: Quantity::new(amount) })
+            .map(|(to, amount)| Output {
+                to: eid(to),
+                amount: Quantity::new(amount),
+            })
             .collect(),
     }
 }
@@ -1588,10 +1908,15 @@ fn leg(inputs: Vec<ObjectId>, outputs: Vec<(u8, u128)>) -> Leg {
 /// Register OTHER (issuer eid(1)) and issue `amount` of it to `to`.
 fn issue_other(ctx: &mut Ctx, to: u8, amount: u128) -> ObjectId {
     let class = other_class();
-    ctx.state.register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
+    ctx.state
+        .register_asset(AssetClass::new("OTHER", 0, Some(eid(1)), domain()));
     let id = ctx
         .submit(
-            TxBody::Issue { asset: class, to: eid(to), amount: Quantity::new(amount) },
+            TxBody::Issue {
+                asset: class,
+                to: eid(to),
+                amount: Quantity::new(amount),
+            },
             &[(1, 1)],
         )
         .expect("issuer may issue");
@@ -1618,7 +1943,10 @@ fn an_exchange_swaps_two_classes_atomically() {
     assert_eq!(ctx.state.objects[&b].state, ObjectState::Spent);
     assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::ZERO);
     assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
-    assert_eq!(ctx.state.balance_of(eid(2), other_class()), Quantity::new(500));
+    assert_eq!(
+        ctx.state.balance_of(eid(2), other_class()),
+        Quantity::new(500)
+    );
     assert_eq!(ctx.state.balance_of(eid(3), other_class()), Quantity::ZERO);
 }
 
@@ -1632,7 +1960,10 @@ fn an_exchange_with_an_empty_leg_is_refused() {
         ctx.submit(
             TxBody::Exchange {
                 leg_a: leg(vec![a], vec![(3, 1000)]),
-                leg_b: Leg { inputs: vec![], outputs: vec![] },
+                leg_b: Leg {
+                    inputs: vec![],
+                    outputs: vec![]
+                },
             },
             &[(2, 2), (3, 3)],
         ),
@@ -1705,7 +2036,11 @@ fn an_exchange_locked_input_is_refused() {
     let a = ctx.issue(2, 1000);
     let b = issue_other(&mut ctx, 3, 500);
     ctx.submit(
-        TxBody::Lock { objects: vec![a], reason: "escrow".to_owned(), expires_at: None },
+        TxBody::Lock {
+            objects: vec![a],
+            reason: "escrow".to_owned(),
+            expires_at: None,
+        },
         &[(2, 2)],
     )
     .unwrap();
@@ -1795,7 +2130,10 @@ fn an_exchange_leg_may_merge_two_inputs_of_one_class() {
     )
     .unwrap();
     assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
-    assert_eq!(ctx.state.balance_of(eid(2), other_class()), Quantity::new(500));
+    assert_eq!(
+        ctx.state.balance_of(eid(2), other_class()),
+        Quantity::new(500)
+    );
     assert_eq!(ctx.state.total_supply(asset()), Quantity::new(1000));
     assert_eq!(ctx.state.total_supply(other_class()), Quantity::new(500));
 }
@@ -1810,7 +2148,13 @@ fn an_exchange_may_be_authorised_by_a_transfer_mandate() {
     let mut ctx = Ctx::new();
     let a = ctx.issue(2, 1000);
     let b = issue_other(&mut ctx, 3, 500);
-    ctx.submit(TxBody::Delegate { mandate: mandate(5000, None, None) }, &[(2, 2)]).unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: mandate(5000, None, None),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     let mandate_id = *ctx.state.mandates.keys().next().unwrap();
     ctx.submit(
         TxBody::Exchange {
@@ -1821,7 +2165,10 @@ fn an_exchange_may_be_authorised_by_a_transfer_mandate() {
     )
     .unwrap();
     assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
-    assert_eq!(ctx.state.balance_of(eid(2), other_class()), Quantity::new(500));
+    assert_eq!(
+        ctx.state.balance_of(eid(2), other_class()),
+        Quantity::new(500)
+    );
     // The 1000 leaving alice is charged against her mandate's limit.
     assert_eq!(
         ctx.state
@@ -1857,7 +2204,8 @@ fn an_exchange_ignores_a_mandate_from_another_principal() {
         parent: None,
     }
     .with_id();
-    ctx.submit(TxBody::Delegate { mandate: foreign }, &[(4, 4)]).unwrap();
+    ctx.submit(TxBody::Delegate { mandate: foreign }, &[(4, 4)])
+        .unwrap();
     assert_eq!(
         ctx.submit(
             TxBody::Exchange {
@@ -1877,9 +2225,22 @@ fn an_exchange_ignores_a_revoked_mandate() {
     let mut ctx = Ctx::new();
     let a = ctx.issue(2, 1000);
     let b = issue_other(&mut ctx, 3, 500);
-    ctx.submit(TxBody::Delegate { mandate: mandate(5000, None, None) }, &[(2, 2)]).unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: mandate(5000, None, None),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     let id = *ctx.state.mandates.keys().next().unwrap();
-    ctx.submit(TxBody::RevokeMandate { mandate: id, reason: None }, &[(2, 2)]).unwrap();
+    ctx.submit(
+        TxBody::RevokeMandate {
+            mandate: id,
+            reason: None,
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     assert_eq!(
         ctx.submit(
             TxBody::Exchange {
@@ -1916,7 +2277,8 @@ fn an_exchange_ignores_a_mandate_without_transfer_permission() {
         parent: None,
     }
     .with_id();
-    ctx.submit(TxBody::Delegate { mandate: lock_only }, &[(2, 2)]).unwrap();
+    ctx.submit(TxBody::Delegate { mandate: lock_only }, &[(2, 2)])
+        .unwrap();
     assert_eq!(
         ctx.submit(
             TxBody::Exchange {
@@ -1938,7 +2300,13 @@ fn an_exchange_charges_the_mandate_for_value_leaving_the_owner() {
     let mut ctx = Ctx::new();
     let a = ctx.issue(2, 1000);
     let b = issue_other(&mut ctx, 3, 500);
-    ctx.submit(TxBody::Delegate { mandate: mandate(400, None, None) }, &[(2, 2)]).unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: mandate(400, None, None),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     assert_eq!(
         ctx.submit(
             TxBody::Exchange {
@@ -1970,7 +2338,10 @@ fn an_exchange_numbers_equal_outputs_apart() {
     )
     .unwrap();
     assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(100));
-    assert_eq!(ctx.state.balance_of(eid(2), other_class()), Quantity::new(100));
+    assert_eq!(
+        ctx.state.balance_of(eid(2), other_class()),
+        Quantity::new(100)
+    );
     assert_eq!(ctx.state.total_supply(asset()), Quantity::new(100));
     assert_eq!(ctx.state.total_supply(other_class()), Quantity::new(100));
 }
@@ -1993,7 +2364,10 @@ fn an_exchange_numbers_the_second_leg_after_the_first() {
     )
     .unwrap();
     assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(100));
-    assert_eq!(ctx.state.balance_of(eid(2), other_class()), Quantity::new(100));
+    assert_eq!(
+        ctx.state.balance_of(eid(2), other_class()),
+        Quantity::new(100)
+    );
     assert_eq!(ctx.state.total_supply(asset()), Quantity::new(100));
     assert_eq!(ctx.state.total_supply(other_class()), Quantity::new(100));
 }
@@ -2035,7 +2409,8 @@ fn a_lease_encumbers_the_object_and_the_lessee_releases_it() {
         ctx.submit(TxBody::Unlock { lock: lease_id }, &[(2, 2)]),
         Err(RejectionCode::NotLockOwner)
     );
-    ctx.submit(TxBody::Unlock { lock: lease_id }, &[(3, 3)]).unwrap();
+    ctx.submit(TxBody::Unlock { lock: lease_id }, &[(3, 3)])
+        .unwrap();
     assert!(ctx.state.objects[&o].lock.is_none());
     ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
     assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
@@ -2273,7 +2648,8 @@ fn a_pledge_encumbers_the_object_and_the_pledgee_releases_it() {
         ctx.submit(TxBody::Unlock { lock: pledge_id }, &[(2, 2)]),
         Err(RejectionCode::NotLockOwner)
     );
-    ctx.submit(TxBody::Unlock { lock: pledge_id }, &[(3, 3)]).unwrap();
+    ctx.submit(TxBody::Unlock { lock: pledge_id }, &[(3, 3)])
+        .unwrap();
     assert!(ctx.state.objects[&o].lock.is_none());
     ctx.transfer(vec![o], vec![(3, 1000)], (2, 2)).unwrap();
     assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(1000));
@@ -2465,7 +2841,10 @@ fn a_lend_moves_possession_and_the_borrower_may_spend() {
     ctx.at(
         TxBody::Transfer {
             inputs: vec![o],
-            outputs: vec![Output { to: eid(4), amount: Quantity::new(1000) }],
+            outputs: vec![Output {
+                to: eid(4),
+                amount: Quantity::new(1000),
+            }],
             memo: None,
         },
         &[(3, 3)],
@@ -2483,14 +2862,22 @@ fn a_second_loan_of_the_same_object_is_refused() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
     ctx.at(
-        TxBody::Lend { object: o, borrower: eid(3), due: 10_000 },
+        TxBody::Lend {
+            object: o,
+            borrower: eid(3),
+            due: 10_000,
+        },
         &[(2, 2)],
         500,
     )
     .unwrap();
     assert_eq!(
         ctx.at(
-            TxBody::Lend { object: o, borrower: eid(4), due: 10_000 },
+            TxBody::Lend {
+                object: o,
+                borrower: eid(4),
+                due: 10_000
+            },
             &[(3, 3)],
             501,
         ),
@@ -2506,7 +2893,11 @@ fn a_loan_to_its_own_owner_is_refused() {
     let o = ctx.issue(2, 1000);
     assert_eq!(
         ctx.at(
-            TxBody::Lend { object: o, borrower: eid(2), due: 10_000 },
+            TxBody::Lend {
+                object: o,
+                borrower: eid(2),
+                due: 10_000
+            },
             &[(2, 2)],
             500,
         ),
@@ -2523,7 +2914,11 @@ fn a_loan_to_an_unknown_borrower_is_refused() {
     let o = ctx.issue(2, 1000);
     assert_eq!(
         ctx.at(
-            TxBody::Lend { object: o, borrower: eid(99), due: 10_000 },
+            TxBody::Lend {
+                object: o,
+                borrower: eid(99),
+                due: 10_000
+            },
             &[(2, 2)],
             500,
         ),
@@ -2539,7 +2934,11 @@ fn only_the_owner_may_lend_its_object() {
     let o = ctx.issue(2, 1000);
     assert_eq!(
         ctx.at(
-            TxBody::Lend { object: o, borrower: eid(4), due: 10_000 },
+            TxBody::Lend {
+                object: o,
+                borrower: eid(4),
+                due: 10_000
+            },
             &[(3, 3)],
             500,
         ),
@@ -2555,16 +2954,40 @@ fn a_loan_due_now_or_in_the_past_is_refused() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
     assert_eq!(
-        ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 500 }, &[(2, 2)], 500),
+        ctx.at(
+            TxBody::Lend {
+                object: o,
+                borrower: eid(3),
+                due: 500
+            },
+            &[(2, 2)],
+            500
+        ),
         Err(RejectionCode::LoanDue)
     );
     assert_eq!(
-        ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 1 }, &[(2, 2)], 500),
+        ctx.at(
+            TxBody::Lend {
+                object: o,
+                borrower: eid(3),
+                due: 1
+            },
+            &[(2, 2)],
+            500
+        ),
         Err(RejectionCode::LoanDue)
     );
     // One unit of slack is enough: the same loan one second earlier is accepted.
-    ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 501 }, &[(2, 2)], 500)
-        .unwrap();
+    ctx.at(
+        TxBody::Lend {
+            object: o,
+            borrower: eid(3),
+            due: 501,
+        },
+        &[(2, 2)],
+        500,
+    )
+    .unwrap();
 }
 
 /// Negative: a borrower whose loan has run past its due date may not take on
@@ -2577,39 +3000,85 @@ fn a_borrower_in_default_may_not_borrow_again() {
     let second = ctx.issue(2, 500);
     let third = ctx.issue(2, 250);
     // Bob borrows `first`, due at 800, and does NOT return it.
-    ctx.at(TxBody::Lend { object: first, borrower: eid(3), due: 800 }, &[(2, 2)], 500)
-        .unwrap();
+    ctx.at(
+        TxBody::Lend {
+            object: first,
+            borrower: eid(3),
+            due: 800,
+        },
+        &[(2, 2)],
+        500,
+    )
+    .unwrap();
     // One tick before the term end he may still borrow.
-    ctx.at(TxBody::Lend { object: second, borrower: eid(3), due: 10_000 }, &[(2, 2)], 799)
-        .unwrap();
+    ctx.at(
+        TxBody::Lend {
+            object: second,
+            borrower: eid(3),
+            due: 10_000,
+        },
+        &[(2, 2)],
+        799,
+    )
+    .unwrap();
     // At the due date itself the term has arrived, so Bob is already in
     // default: the boundary is inclusive, matching `Loan::is_defaulted`.
     assert_eq!(
-        ctx.at(TxBody::Lend { object: third, borrower: eid(3), due: 10_000 }, &[(2, 2)], 800),
+        ctx.at(
+            TxBody::Lend {
+                object: third,
+                borrower: eid(3),
+                due: 10_000
+            },
+            &[(2, 2)],
+            800
+        ),
         Err(RejectionCode::BorrowerInDefault)
     );
     // A different borrower is unaffected: the refusal is about the identity,
     // not about the object.
-    ctx.at(TxBody::Lend { object: third, borrower: eid(4), due: 10_000 }, &[(2, 2)], 800)
-        .unwrap();
+    ctx.at(
+        TxBody::Lend {
+            object: third,
+            borrower: eid(4),
+            due: 10_000,
+        },
+        &[(2, 2)],
+        800,
+    )
+    .unwrap();
     // Returning the late object clears the default ...
     let returned = ctx
         .at(
             TxBody::Transfer {
                 inputs: vec![first],
-                outputs: vec![Output { to: eid(2), amount: Quantity::new(1000) }],
+                outputs: vec![Output {
+                    to: eid(2),
+                    amount: Quantity::new(1000),
+                }],
                 memo: None,
             },
             &[(3, 3)],
             801,
         )
         .unwrap();
-    assert!(!ctx.state.loans.contains_key(&first), "the returned loan is discharged");
+    assert!(
+        !ctx.state.loans.contains_key(&first),
+        "the returned loan is discharged"
+    );
     let _ = derive_object_id(asset(), Quantity::new(1000), eid(2), returned, 0);
     // ... and then Bob may borrow again.
     let fourth = ctx.issue(2, 125);
-    ctx.at(TxBody::Lend { object: fourth, borrower: eid(3), due: 10_000 }, &[(2, 2)], 802)
-        .unwrap();
+    ctx.at(
+        TxBody::Lend {
+            object: fourth,
+            borrower: eid(3),
+            due: 10_000,
+        },
+        &[(2, 2)],
+        802,
+    )
+    .unwrap();
 }
 
 /// Positive: a transfer that brings the lent object home to its lender
@@ -2620,14 +3089,25 @@ fn a_borrower_in_default_may_not_borrow_again() {
 fn returning_the_object_to_its_lender_discharges_the_loan() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 10_000 }, &[(2, 2)], 500)
-        .unwrap();
+    ctx.at(
+        TxBody::Lend {
+            object: o,
+            borrower: eid(3),
+            due: 10_000,
+        },
+        &[(2, 2)],
+        500,
+    )
+    .unwrap();
     assert!(ctx.state.loans.contains_key(&o));
     let back = ctx
         .at(
             TxBody::Transfer {
                 inputs: vec![o],
-                outputs: vec![Output { to: eid(2), amount: Quantity::new(1000) }],
+                outputs: vec![Output {
+                    to: eid(2),
+                    amount: Quantity::new(1000),
+                }],
                 memo: None,
             },
             &[(3, 3)],
@@ -2638,8 +3118,16 @@ fn returning_the_object_to_its_lender_discharges_the_loan() {
     assert_eq!(ctx.state.balance_of(eid(2), asset()), Quantity::new(1000));
     // The returned object is a fresh one, and it may be lent again.
     let returned = derive_object_id(asset(), Quantity::new(1000), eid(2), back, 0);
-    ctx.at(TxBody::Lend { object: returned, borrower: eid(3), due: 10_000 }, &[(2, 2)], 502)
-        .unwrap();
+    ctx.at(
+        TxBody::Lend {
+            object: returned,
+            borrower: eid(3),
+            due: 10_000,
+        },
+        &[(2, 2)],
+        502,
+    )
+    .unwrap();
     assert!(ctx.state.loans.contains_key(&returned));
 }
 
@@ -2650,12 +3138,23 @@ fn returning_the_object_to_its_lender_discharges_the_loan() {
 fn spending_a_lent_object_to_a_third_party_does_not_discharge_it() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 10_000 }, &[(2, 2)], 500)
-        .unwrap();
+    ctx.at(
+        TxBody::Lend {
+            object: o,
+            borrower: eid(3),
+            due: 10_000,
+        },
+        &[(2, 2)],
+        500,
+    )
+    .unwrap();
     ctx.at(
         TxBody::Transfer {
             inputs: vec![o],
-            outputs: vec![Output { to: eid(4), amount: Quantity::new(1000) }],
+            outputs: vec![Output {
+                to: eid(4),
+                amount: Quantity::new(1000),
+            }],
             memo: None,
         },
         &[(3, 3)],
@@ -2676,14 +3175,28 @@ fn spending_a_lent_object_to_a_third_party_does_not_discharge_it() {
 fn a_partial_repayment_does_not_discharge_the_loan() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
-    ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 10_000 }, &[(2, 2)], 500)
-        .unwrap();
+    ctx.at(
+        TxBody::Lend {
+            object: o,
+            borrower: eid(3),
+            due: 10_000,
+        },
+        &[(2, 2)],
+        500,
+    )
+    .unwrap();
     ctx.at(
         TxBody::Transfer {
             inputs: vec![o],
             outputs: vec![
-                Output { to: eid(2), amount: Quantity::new(600) },
-                Output { to: eid(4), amount: Quantity::new(400) },
+                Output {
+                    to: eid(2),
+                    amount: Quantity::new(600),
+                },
+                Output {
+                    to: eid(4),
+                    amount: Quantity::new(400),
+                },
             ],
             memo: None,
         },
@@ -2705,7 +3218,11 @@ fn a_loan_of_a_missing_spent_or_encumbered_object_is_refused() {
     let mut ctx = Ctx::new();
     assert_eq!(
         ctx.at(
-            TxBody::Lend { object: ObjectId::from_bytes([9u8; 32]), borrower: eid(3), due: 10_000 },
+            TxBody::Lend {
+                object: ObjectId::from_bytes([9u8; 32]),
+                borrower: eid(3),
+                due: 10_000
+            },
             &[(2, 2)],
             500,
         ),
@@ -2715,7 +3232,10 @@ fn a_loan_of_a_missing_spent_or_encumbered_object_is_refused() {
     ctx.at(
         TxBody::Transfer {
             inputs: vec![spent],
-            outputs: vec![Output { to: eid(3), amount: Quantity::new(1000) }],
+            outputs: vec![Output {
+                to: eid(3),
+                amount: Quantity::new(1000),
+            }],
             memo: None,
         },
         &[(2, 2)],
@@ -2723,19 +3243,35 @@ fn a_loan_of_a_missing_spent_or_encumbered_object_is_refused() {
     )
     .unwrap();
     assert_eq!(
-        ctx.at(TxBody::Lend { object: spent, borrower: eid(4), due: 10_000 }, &[(2, 2)], 502),
+        ctx.at(
+            TxBody::Lend {
+                object: spent,
+                borrower: eid(4),
+                due: 10_000
+            },
+            &[(2, 2)],
+            502
+        ),
         Err(RejectionCode::DoubleSpend)
     );
     let encumbered = ctx.issue(2, 700);
     ctx.at(
-        TxBody::Lock { objects: vec![encumbered], reason: "escrow".to_owned(), expires_at: None },
+        TxBody::Lock {
+            objects: vec![encumbered],
+            reason: "escrow".to_owned(),
+            expires_at: None,
+        },
         &[(2, 2)],
         503,
     )
     .unwrap();
     assert_eq!(
         ctx.at(
-            TxBody::Lend { object: encumbered, borrower: eid(4), due: 10_000 },
+            TxBody::Lend {
+                object: encumbered,
+                borrower: eid(4),
+                due: 10_000
+            },
             &[(2, 2)],
             504,
         ),
@@ -2764,7 +3300,15 @@ fn a_loan_of_a_foreign_domain_object_is_refused() {
         },
     );
     assert_eq!(
-        ctx.at(TxBody::Lend { object: foreign, borrower: eid(3), due: 10_000 }, &[(2, 2)], 500),
+        ctx.at(
+            TxBody::Lend {
+                object: foreign,
+                borrower: eid(3),
+                due: 10_000
+            },
+            &[(2, 2)],
+            500
+        ),
         Err(RejectionCode::DomainMismatch)
     );
 }
@@ -2778,9 +3322,21 @@ fn the_loans_registry_round_trips_and_changes_the_commitment() {
     let mut ctx = Ctx::new();
     let o = ctx.issue(2, 1000);
     let before = ctx.state.commitment();
-    ctx.at(TxBody::Lend { object: o, borrower: eid(3), due: 10_000 }, &[(2, 2)], 500)
-        .unwrap();
-    assert_ne!(before, ctx.state.commitment(), "the debt is part of the state");
+    ctx.at(
+        TxBody::Lend {
+            object: o,
+            borrower: eid(3),
+            due: 10_000,
+        },
+        &[(2, 2)],
+        500,
+    )
+    .unwrap();
+    assert_ne!(
+        before,
+        ctx.state.commitment(),
+        "the debt is part of the state"
+    );
     let bytes = ctx.state.to_bytes();
     let back = State::from_bytes(&bytes).expect("the state decodes");
     assert_eq!(back, ctx.state);
@@ -3013,11 +3569,18 @@ fn a_proof_presents_a_recorded_attestation_and_writes_nothing() {
     let seq_before = ctx.state.seq;
     ctx.submit(TxBody::Prove { attestation: id }, &[(2, 2)])
         .unwrap();
-    assert_eq!(ctx.state.attestations, registry_before, "the registry is untouched");
+    assert_eq!(
+        ctx.state.attestations, registry_before,
+        "the registry is untouched"
+    );
     assert_eq!(ctx.state.attestations.len(), 1, "no second record");
     assert_eq!(ctx.state.total_supply(asset()), supply_before);
     assert_eq!(ctx.state.objects[&o].state, ObjectState::Unspent);
-    assert_eq!(ctx.state.seq, seq_before + 1, "the presentation is a transaction");
+    assert_eq!(
+        ctx.state.seq,
+        seq_before + 1,
+        "the presentation is a transaction"
+    );
 }
 
 /// Positive: proving is REPEATABLE -- the same attestation may be presented as
@@ -3168,19 +3731,38 @@ fn a_valid_multi_hop_delegation_chain_authorises_a_transfer() {
     // Alice (2) delegates to mid (3); mid (3) delegates a narrower scope to
     // leaf (4); the leaf delegate moves Alice's object.
     let m1 = chain_mandate(2, 3, 1000, true, None, 1);
-    ctx.submit(TxBody::Delegate { mandate: m1.clone() }, &[(2, 2)])
-        .unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: m1.clone(),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     let m2 = chain_mandate(3, 4, 500, false, Some(m1.id), 2);
-    ctx.submit(TxBody::Delegate { mandate: m2.clone() }, &[(3, 3)])
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: m2.clone(),
+        },
+        &[(3, 3)],
+    )
+    .unwrap();
+    ctx.transfer(vec![o], vec![(5, 400), (2, 600)], (4, 4))
         .unwrap();
-    ctx.transfer(vec![o], vec![(5, 400), (2, 600)], (4, 4)).unwrap();
     assert_eq!(ctx.state.balance_of(eid(5), asset()), Quantity::new(400));
     assert_eq!(
-        ctx.state.mandate_spent.get(&m2.id).copied().unwrap_or(Quantity::ZERO),
+        ctx.state
+            .mandate_spent
+            .get(&m2.id)
+            .copied()
+            .unwrap_or(Quantity::ZERO),
         Quantity::new(400)
     );
     assert_eq!(
-        ctx.state.mandate_spent.get(&m1.id).copied().unwrap_or(Quantity::ZERO),
+        ctx.state
+            .mandate_spent
+            .get(&m1.id)
+            .copied()
+            .unwrap_or(Quantity::ZERO),
         Quantity::new(400)
     );
 }
@@ -3265,11 +3847,21 @@ fn a_valid_multi_hop_chain_authorises_an_exchange_leg() {
     let a = ctx.issue(2, 400);
     let b = issue_other(&mut ctx, 2, 300);
     let m1 = chain_mandate(2, 3, 1000, true, None, 1);
-    ctx.submit(TxBody::Delegate { mandate: m1.clone() }, &[(2, 2)])
-        .unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: m1.clone(),
+        },
+        &[(2, 2)],
+    )
+    .unwrap();
     let m2 = chain_mandate(3, 4, 800, false, Some(m1.id), 2);
-    ctx.submit(TxBody::Delegate { mandate: m2.clone() }, &[(3, 3)])
-        .unwrap();
+    ctx.submit(
+        TxBody::Delegate {
+            mandate: m2.clone(),
+        },
+        &[(3, 3)],
+    )
+    .unwrap();
     ctx.submit(
         TxBody::Exchange {
             leg_a: leg(vec![a], vec![(3, 400)]),
@@ -3279,5 +3871,8 @@ fn a_valid_multi_hop_chain_authorises_an_exchange_leg() {
     )
     .unwrap();
     assert_eq!(ctx.state.balance_of(eid(3), asset()), Quantity::new(400));
-    assert_eq!(ctx.state.balance_of(eid(3), other_class()), Quantity::new(300));
+    assert_eq!(
+        ctx.state.balance_of(eid(3), other_class()),
+        Quantity::new(300)
+    );
 }

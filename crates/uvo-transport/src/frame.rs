@@ -127,9 +127,9 @@ fn read_be(bytes: &[u8], pos: usize, n: usize) -> Result<u64, Refusal> {
     let end = pos
         .checked_add(n)
         .ok_or(Refusal::R4NotCanonical { offset: pos })?;
-    let slice = bytes
-        .get(pos..end)
-        .ok_or(Refusal::R4NotCanonical { offset: bytes.len() })?;
+    let slice = bytes.get(pos..end).ok_or(Refusal::R4NotCanonical {
+        offset: bytes.len(),
+    })?;
     let mut value = 0u64;
     for byte in slice {
         value = (value << 8) | u64::from(*byte);

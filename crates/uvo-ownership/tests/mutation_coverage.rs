@@ -25,7 +25,11 @@ fn every_right_round_trips_to_its_own_discriminant() {
     ];
     for (right, discriminant) in cases {
         let bytes = to_canonical(&right);
-        assert_eq!(bytes, vec![discriminant], "{right:?} must encode as its discriminant");
+        assert_eq!(
+            bytes,
+            vec![discriminant],
+            "{right:?} must encode as its discriminant"
+        );
         let back: Right = from_canonical(&bytes).expect("decodes");
         assert_eq!(back, right);
     }

@@ -234,7 +234,7 @@ impl Decode for ValueObject {
                 3 => amount = Some(Quantity::decode(decoder)?),
                 4 => owner = Some(EntityId::decode(decoder)?),
                 5 => domain = Some(DomainId::decode(decoder)?),
-            6 => lock = Some(Option::<LockId>::decode(decoder)?),
+                6 => lock = Some(Option::<LockId>::decode(decoder)?),
                 7 => state = Some(ObjectState::decode(decoder)?),
                 8 => created_by = Some(TxId::decode(decoder)?),
                 9 => {
@@ -308,7 +308,10 @@ mod tests {
             TxId::from_bytes([4u8; 32]),
             1,
         );
-        assert_ne!(a, b, "the output index must separate two otherwise equal outputs");
+        assert_ne!(
+            a, b,
+            "the output index must separate two otherwise equal outputs"
+        );
     }
 
     #[test]
