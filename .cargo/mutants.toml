@@ -216,8 +216,11 @@ exclude_re = [
   # the `==` and `<` spellings of the same comparison DO change behaviour and
   # are caught by `a_later_view_is_adopted_and_others_are_not`.
   'replace > with >= in adopt_view',
-  '^crates/uvo-hotstuff/src/lib\.rs:470:38: replace > with >=',
-  '^crates/uvo-hotstuff/src/lib\.rs:471:74: replace > with >=',
+  # Named by function, not by line: on 2026-12-31 a rustfmt pass moved the two
+  # lines from 470/471 to 467/468 and the line-pinned entries stopped matching,
+  # so the gate reported both as survivors. The function holds exactly these
+  # two `>` comparisons (the height and the digest of the `better` clause).
+  '^crates/uvo-hotstuff/src/lib\.rs:\d+:\d+: replace > with >= in ChainStore::deepest_chain_root',
   'replace \| with \^ in read_be',
   '^crates/uvo-transport/src/frame\.rs:67:9: replace Frame::is_empty -> bool with false',
   '^crates/uvo-transport/src/frame\.rs:224:9: delete match arm 1 in scan_item',

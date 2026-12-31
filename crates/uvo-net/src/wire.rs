@@ -865,7 +865,7 @@ fn run_protocol(
         // A catch-up (see `catch_up`) can carry this node past rounds: a round
         // whose height it already holds has nothing left to do and, as its
         // leader, nothing left to propose.
-        if head.height > round as u64 {
+        if round_is_already_held(head.height, round as u64) {
             continue;
         }
         let mut view = 0usize;
@@ -1488,6 +1488,16 @@ fn held_block_is_current(held_round: u64, round: u64) -> bool {
 /// reached round 2. That plan had three rounds, so nothing came of it there.
 fn held_block_is_ahead(held_round: u64, round: u64) -> bool {
     held_round > round
+}
+
+/// Whether this node already holds the height `round` produces.
+///
+/// Round `r` certifies height `r + 1`, so a node enters round `r` with its head
+/// at height `r`. A head above that means a certificate carried the node past
+/// the round (see `catch_up`): the round is skipped, and as its leader the node
+/// proposes nothing. A head AT `r` is the ordinary case and must run the round.
+fn round_is_already_held(head_height: u64, round: u64) -> bool {
+    head_height > round
 }
 
 /// True when a vote names the block the collector is certifying - **both** the
@@ -2141,6 +2151,24 @@ mod tests {
         assert!(
             !held_block_is_ahead(3, 3),
             "its own round is replayed, not kept for later"
+        );
+    }
+
+    /// A round is skipped only when the node's head is already above the
+    /// height the round starts from: at that height the round must run.
+    #[test]
+    fn a_round_whose_height_is_already_held_is_skipped() {
+        assert!(
+            round_is_already_held(3, 2),
+            "a head past the round skips it"
+        );
+        assert!(
+            !round_is_already_held(2, 2),
+            "a head at the round's starting height runs it"
+        );
+        assert!(
+            !round_is_already_held(1, 2),
+            "a head behind the round is not a reason to skip it"
         );
     }
 
