@@ -221,6 +221,66 @@ fn a_shutdown_releases_a_blocked_reader_instead_of_the_deadline() {
     assert!(outcome.is_err(), "a shut-down connection yields no frame");
 }
 
+/// Closing the sending half ends the stream FOR THE PEER, after everything
+/// already sent, and leaves the other direction open: the peer reads the frame,
+/// then the end of the stream (`Closed`, at once - not a deadline), and what it
+/// sends back still arrives at the end that closed.
+///
+/// This is what a carrier's teardown needs when its peer may still be sending:
+/// the frame sent just before the close must not be lost, which a close of both
+/// directions with unread bytes can do (see `a_broken_link_is_a_read_error`).
+#[test]
+fn finishing_the_sending_half_ends_the_peers_stream_and_keeps_the_other_direction() {
+    let listener = Listener::bind("127.0.0.1:0").expect("bind");
+    let addr = bound_addr(&listener);
+
+    let peer = thread::spawn(move || {
+        let mut connection = listener.accept().expect("accept");
+        // Short enough that a half that was NOT closed fails this test as a
+        // deadline in five seconds instead of passing.
+        connection.set_deadline_ms(5_000).expect("deadline");
+        let first = connection
+            .recv_bytes()
+            .expect("the frame sent before the close");
+        let second = connection.recv_bytes();
+        // The peer is not done: it still answers on its own half.
+        connection
+            .send_frame(&frame::encode(&String::from("the answer")))
+            .expect("the peer's half is still open");
+        (first, second)
+    });
+
+    let mut connection = Connection::connect(&addr.to_string()).expect("connect");
+    connection.set_deadline_ms(5_000).expect("deadline");
+    let last = frame::encode(&String::from("the last message"));
+    connection.send_frame(&last).expect("send");
+    connection.finish_sending().expect("finish sending");
+
+    let answer = connection
+        .recv_bytes()
+        .expect("the end that finished sending still reads");
+    assert_eq!(
+        frame::decode::<String>(&answer).expect("a canonical frame"),
+        "the answer"
+    );
+
+    let (first, second) = peer.join().expect("peer thread");
+    assert_eq!(
+        first,
+        last.as_bytes(),
+        "the frame before the close arrives whole"
+    );
+    assert_eq!(
+        second,
+        Err(LinkError::Closed),
+        "after it the peer reads the end of the stream, not a deadline"
+    );
+    assert!(
+        connection.send_frame(&last).is_err(),
+        "nothing can be sent on a finished half"
+    );
+}
+
 /// A link that breaks (the peer resets it) surfaces as a read error, **not** as
 /// a deadline: only a would-block or an elapsed timeout is a deadline, and
 /// calling every read failure one would hide a dead link behind the liveness

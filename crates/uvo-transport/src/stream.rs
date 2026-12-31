@@ -240,6 +240,23 @@ impl Connection {
             })
     }
 
+    /// Close the SENDING half only: the peer reads everything already sent and
+    /// then the end of the stream, while this end can still read what the peer
+    /// sends until the peer closes too.
+    ///
+    /// This is the close for an end that has finished its own work but whose
+    /// peer may still be sending. Closing both directions while bytes from the
+    /// peer are unread (or still arriving) makes the operating system reset the
+    /// connection, and a reset discards what this end had already sent and the
+    /// peer had not yet read - the last message of a run, typically.
+    pub fn finish_sending(&self) -> Result<(), LinkError> {
+        self.stream
+            .shutdown(std::net::Shutdown::Write)
+            .map_err(|_| LinkError::Io {
+                op: "close the sending half",
+            })
+    }
+
     fn read_exact_or(&mut self, buffer: &mut [u8]) -> Result<(), LinkError> {
         let mut filled = 0usize;
         while filled < buffer.len() {

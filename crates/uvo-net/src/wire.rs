@@ -55,9 +55,11 @@
 //! proposal for round `r + 1` that arrives before round `r`'s certificate is
 //! **held** (one slot), and **a member that falls behind is caught up**: every
 //! round's batch is a pure function of its height and the world (`batch_for`),
-//! so a certificate naming a height beyond this node's next one makes it
-//! rebuild the missed rounds itself and **require** the result to reproduce the
-//! certificate's block — a head it cannot rebuild is a `Protocol` fault. Before
+//! so a certificate above this node's head — from whichever member sends it,
+//! in whatever round this node is still in, since a certificate is judged on
+//! the quorum of signatures it carries — makes it rebuild the rounds it has
+//! not applied and **require** the result to reproduce the certificate's
+//! block — a head it cannot rebuild is a `Protocol` fault. Before
 //! that, out-of-order arrival cost a member its whole round (its later views
 //! belong to leaders that have already moved on), which a test caught as
 //! `a round ran out of views without a certificate` once in eight runs.
@@ -735,11 +737,21 @@ fn run_node(
     // Wind the readers down. A flag alone is not enough: a reader blocked in a
     // read cannot see it until its socket returns, which would be the whole
     // per-view deadline (measured: a clean run cost one deadline of wall time
-    // for this reason). Closing each socket wakes the blocked read, so the join
-    // is immediate.
+    // for this reason). So each link's SENDING half is closed: the peer reads
+    // what this node sent and then the end of the stream, and when the peer
+    // finishes it closes its half in turn, which ends this node's read.
+    //
+    // Only the sending half. This node is done, but a slower member may not be:
+    // its vote for the last round can still be on its way here after the quorum
+    // was reached without it. Closing both directions with that vote unread
+    // resets the connection, and the reset discards the certificate this node
+    // had just sent and the slow member had not yet read; that member then saw
+    // every link break, found nothing left to wait for, and burnt through its
+    // views at once (`a round ran out of views without a certificate`, in well
+    // under a second).
     stop.store(true, Ordering::SeqCst);
     for connection in writers.values() {
-        let _ = connection.shutdown();
+        let _ = connection.finish_sending();
     }
     for reader in readers {
         let _ = reader.join();
@@ -1109,7 +1121,12 @@ fn handle_as_follower(
     // used to cost the whole run), and every round's batch is a pure function
     // of its height, so the missed rounds are rebuilt locally and MUST
     // reproduce the certificate's block - `catch_up` refuses anything else.
-    if let Payload::Certificate { block, height, .. } = &envelope.body.payload {
+    if let Payload::Certificate {
+        block,
+        height,
+        votes,
+    } = &envelope.body.payload
+    {
         // The plan is bounded, so a certificate past its last round is
         // nonsense: this also bounds the rebuild below, which would otherwise
         // be linear in a height somebody else chose.
@@ -1118,11 +1135,54 @@ fn handle_as_follower(
                 "a certificate is past the plan's last round",
             ));
         }
-        if *height > head.height + 1 {
+        // A certificate above this node's head is judged on the signatures it
+        // carries, so it is taken from WHOEVER sends it, in whatever round and
+        // view this node happens to be: the leader, round and view filters
+        // below are for blocks and votes, whose meaning depends on them. A
+        // slow member is still in an early round when the pack finishes the
+        // last one; filtering the last certificate by this node's own leader
+        // dropped it, and with its peers done and their links closed the node
+        // had nothing left to wait for (measured 2026-12-31, 32 saturated
+        // lanes: `a round ran out of views without a certificate` in 10 of
+        // 1920 join runs; 8 of 10 traced runs were member 3, in round 0 with
+        // head 2 after a catch-up, dropping `CERT h3` from member 2).
+        //
+        // One exception: a node that voted for ANOTHER block at this very
+        // height in this view does not join a certificate for a block it did
+        // not vote for.
+        let voted_another = voted.as_ref().is_some_and(|(digest, _)| digest != block);
+        let declined = *height == head.height + 1 && voted_another;
+        if *height > head.height && !declined {
             verify_from(envelope, &members[peer])?;
-            catch_up(index, members, store, head, pending, *block, *height)?;
-            *voted = Some((*block, *height));
-            *view = envelope.body.view as usize;
+            // The signatures first: nothing of this node moves for a
+            // certificate that is below the quorum or carries a foreign vote.
+            let voters = certificate_voters(members, *block, *height, votes)?;
+            if voters.len() < quorum {
+                return Err(WireError::Protocol("a certificate is below the quorum"));
+            }
+            // The block this node applied when it voted is used as it is; any
+            // other is rebuilt from the height recipe, and `catch_up` refuses
+            // a head it cannot reproduce.
+            let applied = *height == head.height + 1 && pending.contains_key(block);
+            if !applied {
+                catch_up(index, members, store, head, pending, *block, *height)?;
+            }
+            for voter in voters {
+                store
+                    .record_vote(voter, *block)
+                    .map_err(|_| WireError::Protocol("a member voted twice at one height"))?;
+            }
+            store
+                .certify(*block)
+                .ok_or(WireError::Protocol("the vote book did not certify"))?;
+            let state = pending.remove(block).ok_or(WireError::Protocol(
+                "a certificate for a block never applied",
+            ))?;
+            head.state = state;
+            head.digest = *block;
+            head.height = *height;
+            commit_new(store, committed);
+            return Ok(Reaction::RoundDone);
         }
     }
     // The leader this node listens to is its current view's - or, for a block
@@ -1213,69 +1273,66 @@ fn handle_as_follower(
             *voted = Some((digest, *height));
             Ok(Reaction::Idle)
         }
-        Payload::Certificate {
-            block,
-            height,
-            votes,
-        } => {
+        Payload::Certificate { height, .. } => {
             if *height <= head.height {
                 // A message for a block this node already committed: done.
                 return Ok(Reaction::RoundDone);
             }
-            if voted.as_ref().map(|(digest, _)| *digest) != Some(*block) {
-                return Ok(Reaction::Idle);
-            }
-            let mut voters: BTreeSet<usize> = BTreeSet::new();
-            for vote in votes {
-                let Some(from) = members
-                    .iter()
-                    .position(|member| member.envelope_id == vote.body.sender)
-                else {
-                    return Err(WireError::Protocol("a certificate vote is not a member"));
-                };
-                verify_from(vote, &members[from])?;
-                // A certificate's votes name the round that certified this
-                // height; the correspondence is what makes a catch-up
-                // certificate (a round behind this node's) checkable.
-                if vote.body.round != *height - 1 {
-                    return Err(WireError::Protocol("a certificate carried a stale vote"));
-                }
-                let Payload::BlockVote {
-                    block: voted_block,
-                    height: voted_height,
-                } = &vote.body.payload
-                else {
-                    return Err(WireError::Protocol("a certificate carried a non-vote"));
-                };
-                if *voted_block != *block || *voted_height != *height {
-                    return Err(WireError::Protocol(
-                        "a certificate vote names another block",
-                    ));
-                }
-                store
-                    .record_vote(from, *block)
-                    .map_err(|_| WireError::Protocol("a member voted twice at one height"))?;
-                voters.insert(from);
-            }
-            if voters.len() < quorum {
-                return Err(WireError::Protocol("a certificate is below the quorum"));
-            }
-            store
-                .certify(*block)
-                .ok_or(WireError::Protocol("the vote book did not certify"))?;
-            let state = pending.remove(block).ok_or(WireError::Protocol(
-                "a certificate for a block never applied",
-            ))?;
-            head.state = state;
-            head.digest = *block;
-            head.height = *height;
-            commit_new(store, committed);
-            Ok(Reaction::RoundDone)
+            // Above the head, a certificate was taken at the top of this
+            // function - unless this node declined it, having voted for
+            // another block at this height.
+            Ok(Reaction::Idle)
         }
         Payload::Propose { .. } | Payload::Vote { .. } | Payload::BlockVote { .. } => {
             Ok(Reaction::Idle)
         }
     }
+}
+
+/// The members whose signed votes a certificate carries for `block` at
+/// `height`.
+///
+/// Every vote must come from a member, verify under that member's key, name
+/// the round that certified the height, and name this block at this height: a
+/// certificate carrying anything else is refused whole, not counted without
+/// it. Nothing is recorded here, so a caller can judge the quorum before any
+/// of its own state moves.
+fn certificate_voters(
+    members: &[Member],
+    block: Hash32,
+    height: u64,
+    votes: &[Envelope],
+) -> Result<BTreeSet<usize>, WireError> {
+    let mut voters: BTreeSet<usize> = BTreeSet::new();
+    for vote in votes {
+        let Some(from) = members
+            .iter()
+            .position(|member| member.envelope_id == vote.body.sender)
+        else {
+            return Err(WireError::Protocol("a certificate vote is not a member"));
+        };
+        verify_from(vote, &members[from])?;
+        // A certificate's votes name the round that certified this height;
+        // the correspondence is what makes a catch-up certificate (a round
+        // behind this node's) checkable.
+        if vote.body.round.checked_add(1) != Some(height) {
+            return Err(WireError::Protocol("a certificate carried a stale vote"));
+        }
+        let Payload::BlockVote {
+            block: voted_block,
+            height: voted_height,
+        } = &vote.body.payload
+        else {
+            return Err(WireError::Protocol("a certificate carried a non-vote"));
+        };
+        if *voted_block != block || *voted_height != height {
+            return Err(WireError::Protocol(
+                "a certificate vote names another block",
+            ));
+        }
+        voters.insert(from);
+    }
+    Ok(voters)
 }
 
 /// Rebuild the rounds this node missed, up to and including `height` - the
@@ -2129,6 +2186,231 @@ mod tests {
         assert_eq!(head.height, 3, "the node caught up to the certified height");
         assert_eq!(head.digest, digest, "and to the certified block");
         assert_eq!(head.state.commitment(), state.commitment());
+    }
+
+    /// A certificate for this node's very NEXT height, when the block itself
+    /// never reached it, carries the node forward too: it rebuilds the block
+    /// from the recipe and the certificate is judged on its signatures. A node
+    /// that voted for another block in this view still ignores it, and a
+    /// certificate below the quorum is still refused.
+    #[test]
+    fn a_certificate_for_the_next_height_carries_a_member_that_missed_the_block() {
+        let (members, mut store, mut head) = genesis_world();
+        let genesis = head.digest;
+        let state = apply_batch(&head.state, &batch_for(0)).expect("the recipe applies");
+        let digest = Block::new(head.digest, state.commitment(), 1).digest();
+        let vote = |signer: usize| {
+            Envelope::sign(
+                EnvelopeBody {
+                    sender: members[signer].envelope_id,
+                    round: 0,
+                    view: 0,
+                    payload: Payload::BlockVote {
+                        block: digest,
+                        height: 1,
+                    },
+                },
+                &members[signer].device(),
+            )
+        };
+        let certificate = |votes: Vec<Envelope>| {
+            Envelope::sign(
+                EnvelopeBody {
+                    sender: members[0].envelope_id,
+                    round: 0,
+                    view: 0,
+                    payload: Payload::Certificate {
+                        block: digest,
+                        height: 1,
+                        votes,
+                    },
+                },
+                &members[0].device(),
+            )
+        };
+        let drive = |envelope: &Envelope,
+                     store: &mut ChainStore,
+                     head: &mut Head,
+                     voted: &mut Option<(Hash32, u64)>| {
+            let mut view = 0usize;
+            let mut pending = BTreeMap::new();
+            let mut committed = Vec::new();
+            let mut writers = BTreeMap::new();
+            handle_as_follower(
+                0,
+                envelope,
+                0,
+                0,
+                &mut view,
+                3,
+                &members,
+                store,
+                head,
+                &mut pending,
+                &mut committed,
+                &mut writers,
+                3,
+                voted,
+                1,
+            )
+        };
+        let quorum = certificate(vec![vote(0), vote(1), vote(2)]);
+
+        // A node that voted for another block in this view does not join.
+        let mut voted = Some((Hash32::from_bytes([9; 32]), 1u64));
+        let outcome = drive(&quorum, &mut store, &mut head, &mut voted);
+        assert!(matches!(outcome, Ok(Reaction::Idle)), "{outcome:?}");
+        assert_eq!(head.digest, genesis, "its head does not move");
+        assert_eq!(head.height, 0);
+
+        // A node that cast no vote is not excused the quorum.
+        let (_, mut short_store, mut short_head) = genesis_world();
+        let mut voted = None;
+        let below = certificate(vec![vote(0), vote(1)]);
+        let outcome = drive(&below, &mut short_store, &mut short_head, &mut voted);
+        assert!(
+            matches!(
+                outcome,
+                Err(WireError::Protocol("a certificate is below the quorum"))
+            ),
+            "a below-quorum certificate must be refused by name: {outcome:?}"
+        );
+
+        // A node that cast no vote, shown a quorum: the round is done and its
+        // head is the certified block, with the state the recipe gives.
+        let mut voted = None;
+        let outcome = drive(&quorum, &mut store, &mut head, &mut voted);
+        assert!(matches!(outcome, Ok(Reaction::RoundDone)), "{outcome:?}");
+        assert_eq!(head.height, 1, "the node reached the certified height");
+        assert_eq!(head.digest, digest, "and the certified block");
+        assert_eq!(head.state.commitment(), state.commitment());
+
+        // The same certificate again names a height the node now holds: the
+        // round is done and nothing moves.
+        let mut voted = None;
+        let outcome = drive(&quorum, &mut store, &mut head, &mut voted);
+        assert!(matches!(outcome, Ok(Reaction::RoundDone)), "{outcome:?}");
+        assert_eq!(head.height, 1);
+        assert_eq!(head.digest, digest);
+    }
+
+    /// A certificate is taken from whoever sends it, whatever round this node
+    /// is in: it is judged on its signatures, not on its sender. The measured
+    /// case is a slow member still in round 0, listening to member 0, while
+    /// members 1 and 2 certify the next two heights - the second of those
+    /// certificates is one height above the head the first one gave it.
+    #[test]
+    fn a_certificate_is_taken_from_any_member_in_any_round() {
+        let (members, mut store, mut head) = genesis_world();
+        // The chain the pack certifies, one digest per height.
+        let mut state = head.state.clone();
+        let mut digest = head.digest;
+        let mut chain: Vec<Hash32> = Vec::new();
+        for round in 0..3usize {
+            state = apply_batch(&state, &batch_for(round)).expect("the recipe applies");
+            digest = Block::new(digest, state.commitment(), round as u64 + 1).digest();
+            chain.push(digest);
+        }
+        // A certificate for `block` at `height`, sent by `sender`, carrying the
+        // votes of members 0, 1 and 2.
+        let certificate = |sender: usize, block: Hash32, height: u64| {
+            let votes = (0..3usize)
+                .map(|signer| {
+                    Envelope::sign(
+                        EnvelopeBody {
+                            sender: members[signer].envelope_id,
+                            round: height - 1,
+                            view: 0,
+                            payload: Payload::BlockVote { block, height },
+                        },
+                        &members[signer].device(),
+                    )
+                })
+                .collect();
+            Envelope::sign(
+                EnvelopeBody {
+                    sender: members[sender].envelope_id,
+                    round: height - 1,
+                    view: 0,
+                    payload: Payload::Certificate {
+                        block,
+                        height,
+                        votes,
+                    },
+                },
+                &members[sender].device(),
+            )
+        };
+        // Member 3, in round 0 and view 0, whose leader is member 0.
+        let receive = |peer: usize,
+                       envelope: &Envelope,
+                       store: &mut ChainStore,
+                       head: &mut Head,
+                       pending: &mut BTreeMap<Hash32, State>,
+                       voted: &mut Option<(Hash32, u64)>| {
+            let mut view = 0usize;
+            let mut committed = Vec::new();
+            let mut writers = BTreeMap::new();
+            handle_as_follower(
+                peer,
+                envelope,
+                0,
+                0,
+                &mut view,
+                3,
+                &members,
+                store,
+                head,
+                pending,
+                &mut committed,
+                &mut writers,
+                3,
+                voted,
+                3,
+            )
+        };
+
+        // Member 1's certificate for height 2 carries the node past a round.
+        let mut pending = BTreeMap::new();
+        let mut voted = None;
+        let second = certificate(1, chain[1], 2);
+        let outcome = receive(1, &second, &mut store, &mut head, &mut pending, &mut voted);
+        assert!(matches!(outcome, Ok(Reaction::RoundDone)), "{outcome:?}");
+        assert_eq!((head.height, head.digest), (2, chain[1]));
+
+        // Member 2's certificate for height 3 - the very next height, from a
+        // member that does not lead this node's round - is taken as well.
+        let third = certificate(2, chain[2], 3);
+        let outcome = receive(2, &third, &mut store, &mut head, &mut pending, &mut voted);
+        assert!(matches!(outcome, Ok(Reaction::RoundDone)), "{outcome:?}");
+        assert_eq!((head.height, head.digest), (3, chain[2]));
+        assert_eq!(head.state.commitment(), state.commitment());
+
+        // A vote for another block at height 1 declines a certificate for
+        // height 1 only: one that is two heights ahead still carries the node.
+        let (_, mut store, mut head) = genesis_world();
+        let mut pending = BTreeMap::new();
+        let mut voted = Some((Hash32::from_bytes([9; 32]), 1u64));
+        let outcome = receive(1, &second, &mut store, &mut head, &mut pending, &mut voted);
+        assert!(matches!(outcome, Ok(Reaction::RoundDone)), "{outcome:?}");
+        assert_eq!((head.height, head.digest), (2, chain[1]));
+
+        // The block this node applied and voted for is certified as it is, not
+        // rebuilt: its digest need not be the one the recipe gives.
+        let (_, mut store, mut head) = genesis_world();
+        let applied = Block::new(head.digest, Hash32::from_bytes([9; 32]), 1);
+        let applied_digest = store.insert_block(applied);
+        assert_ne!(applied_digest, chain[0], "not the recipe's block");
+        let mut pending = BTreeMap::new();
+        pending.insert(applied_digest, head.state.clone());
+        store
+            .record_vote(3, applied_digest)
+            .expect("this node's own vote");
+        let mut voted = Some((applied_digest, 1u64));
+        let first = certificate(0, applied_digest, 1);
+        let outcome = receive(0, &first, &mut store, &mut head, &mut pending, &mut voted);
+        assert!(matches!(outcome, Ok(Reaction::RoundDone)), "{outcome:?}");
+        assert_eq!((head.height, head.digest), (1, applied_digest));
     }
 
     /// `run_member` refuses a plan it cannot serve before it dials anything.
