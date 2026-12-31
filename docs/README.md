@@ -51,6 +51,9 @@ Start here, then follow the path that matches what you need.
   search required (including the registers the 2026-12-11 reading could not reach), the evidence
   already in hand, and what a usable clearance opinion must contain. It is an instruction to
   counsel, not an opinion.
+- `legal/counsel-transmittal-OWN-1.md` — the package for the OWN-1 engagement: the cover,
+  the facts sheet, the question order and the attachment index, prepared so the owner can send
+  it once a firm is chosen. It adds no opinion of its own; the repository sends nothing.
 - `legal/mica-unit-description.md` — the per-unit description a MiCA classification attaches to,
   each field mapped to the gate it feeds; the regulation's article text stays in
   `legal/mica-classification-brief.md`. It describes no unit and classifies nothing.
